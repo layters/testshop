@@ -1,0 +1,76 @@
+// escrow.proto — wire messages for multisig escrow coordination.
+//
+// These travel over neroshop's existing encrypted DHT messaging
+// between buyer, seller, and (for 2-of-3) arbitrator. Generate with
+// the same protoc setup as the other files in proto/.
+
+syntax = "proto3";
+
+package neroshop;
+
+enum EscrowMode {
+    ESCROW_2OF3 = 0;
+    MULTISIG_2OF2 = 1;
+    FINALIZE = 2;
+}
+
+// Buyer -> seller (+ arbitrator): start an escrow for an order.
+message EscrowInit {
+    string order_id = 1;
+    EscrowMode mode = 2;
+    uint64 amount_atomic = 3;
+    string buyer_address = 4;
+    string seller_address = 5;
+    string arbitrator_address = 6; // empty unless ESCROW_2OF3
+}
+
+// Any participant -> peers: multisig key-exchange material.
+// round 1 = prepare_multisig() output; round 2 = make_multisig()
+// output (2-of-3 only). multisig_hex carries export_multisig_hex()
+// sync material after funding.
+message EscrowMultisigInfo {
+    string order_id = 1;
+    uint32 round = 2;
+    string info_hex = 3;
+    string multisig_hex = 4;
+}
+
+// Buyer -> peers: funding transaction sent to the multisig address.
+message EscrowFunding {
+    string order_id = 1;
+    string multisig_address = 2;
+    string funding_tx_hash = 3;
+}
+
+// Creator -> co-signer(s): settlement transaction awaiting signatures.
+// is_release=true pays the seller; false refunds the buyer.
+message EscrowSettlementRequest {
+    string order_id = 1;
+    bool is_release = 2;
+    string unsigned_tx_hex = 3;
+}
+
+// Co-signer -> creator/submitter: settlement tx with one more signature.
+message EscrowSettlementSignature {
+    string order_id = 1;
+    string signed_tx_hex = 2;
+}
+
+// Buyer/seller -> peers: open a dispute (2-of-3 only).
+message EscrowDispute {
+    string order_id = 1;
+    string reason = 2;
+}
+
+// Submitter -> peers: settlement relayed; escrow is terminal.
+message EscrowSettled {
+    string order_id = 1;
+    bool released_to_seller = 2;
+    string tx_hash = 3;
+}
+
+// Any participant -> peers: abort before funding.
+message EscrowAbort {
+    string order_id = 1;
+    string reason = 2;
+}
