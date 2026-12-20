@@ -15,13 +15,14 @@
 
 namespace neroshop {
 
-class Reticulum;
+//class Reticulum;
 class SamClient;
 class Socks5Client;
 class RoutingTable;
 class KeyMapper;
 struct BootstrapNode;
 class TorManager;
+//class LXMFRouter;
 
 enum class NetworkType { I2P, Tor, Reticulum, Clearnet };
 
@@ -94,7 +95,7 @@ public:
     
     // Getters
     std::string get_id() const; // get ID of this node
-    Reticulum * get_reticulum_client() const;
+    //Reticulum * get_reticulum_client() const;
     Socks5Client * get_socks5_client() const;
     std::shared_ptr<TorManager> get_tor_manager() const;
     SamClient * get_sam_client() const;
@@ -143,6 +144,7 @@ private:
     std::string get_i2p_address() const; // base32 public key
     std::string get_tor_address() const;
     std::string get_reticulum_address() const;
+    std::string get_lxmf_address() const;
     ////std::string get_clearnet_address() const;
     // Callbacks
     void on_ping(const std::vector<uint8_t>& buffer, const std::string& destination);
@@ -178,7 +180,8 @@ private:
     mutable std::shared_mutex providers_mutex;
     std::unique_ptr<SamClient> sam_client;
     std::unique_ptr<Socks5Client> socks5_client;
-    std::unique_ptr<Reticulum> reticulum_client;
+    /*std::unique_ptr<Reticulum> reticulum_client;
+    std::unique_ptr<LXMFRouter> lxmf_router;*/
     std::unique_ptr<RoutingTable> routing_table;
     std::unique_ptr<KeyMapper> key_mapper;
     std::atomic<bool> bootstrap;
@@ -191,6 +194,7 @@ private:
     void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port);
     void handle_reticulum_message(const std::vector<uint8_t>& message);
     void handle_reticulum_peer_discovered(const std::string& destination_hash_hex);
+    void handle_lxmf_message(const std::string& source_hash, const std::string& title, const std::string& content);
     std::chrono::steady_clock::time_point start_time;
     // For all background threads
     void stop_threads();

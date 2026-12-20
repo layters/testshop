@@ -10,6 +10,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ../build)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ../build)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ../build)
 
+option(RNS_DEBUG "Enable microReticulum debug settings" OFF)
+
 # -----------------------------------------------------------------------------
 # monero-cpp
 # -----------------------------------------------------------------------------
@@ -20,7 +22,7 @@ set(monero_include_dirs monero-cpp/external/monero-project/contrib/epee/include/
     monero-cpp/external/monero-project/external/ 
 )
 set(monero_cpp "monero-cpp")
-set(monero_cpp_srcs monero-cpp/src/utils/gen_utils.cpp monero-cpp/src/utils/monero_utils.cpp monero-cpp/src/daemon/monero_daemon_model.cpp monero-cpp/src/daemon/monero_daemon.cpp monero-cpp/src/wallet/monero_wallet_model.cpp monero-cpp/src/wallet/monero_wallet_keys.cpp monero-cpp/src/wallet/monero_wallet_full.cpp)
+set(monero_cpp_srcs monero-cpp/src/common/monero_rpc_connection.cpp monero-cpp/src/utils/gen_utils.cpp monero-cpp/src/utils/monero_utils.cpp monero-cpp/src/daemon/monero_daemon_model.cpp monero-cpp/src/daemon/monero_daemon.cpp monero-cpp/src/daemon/monero_daemon_rpc_model.cpp monero-cpp/src/daemon/monero_daemon_rpc.cpp monero-cpp/src/wallet/monero_wallet_model.cpp monero-cpp/src/wallet/monero_wallet_keys.cpp monero-cpp/src/wallet/monero_wallet_rpc_model.cpp monero-cpp/src/wallet/monero_wallet_rpc.cpp monero-cpp/src/wallet/monero_wallet_full.cpp)
 add_library(${monero_cpp} STATIC ${monero_cpp_srcs})
 target_include_directories(${monero_cpp} PUBLIC monero-cpp/src/ ${monero_include_dirs})
 target_compile_definitions(${monero_cpp} PUBLIC BOOST_DISABLE_PRAGMA_MESSAGE)
@@ -111,8 +113,7 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE) # used by i
 # -----------------------------------------------------------------------------
 # i2pd
 # -----------------------------------------------------------------------------
-#[[
-# both WITH_BINARY and WITH_LIBRARY options should be ON by default
+#[[# both WITH_BINARY and WITH_LIBRARY options should be ON by default
 add_subdirectory(i2pd/build)
 set_target_properties(libi2pd PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../build"
@@ -143,13 +144,15 @@ set_target_properties(i2pd PROPERTIES
 # -----------------------------------------------------------------------------
 # microReticulum
 # -----------------------------------------------------------------------------
-set(RNS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+#[[set(RNS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(RNS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(RNS_BUILD_INTEROP OFF CACHE BOOL "" FORCE)
 set(USTORE_USE_POSIXFS ON CACHE BOOL "" FORCE)
 set(RNS_USE_PROVISIONING OFF CACHE BOOL "" FORCE)
-set(RNS_DEBUG_MEMORY ON CACHE BOOL "" FORCE) # for debug purposes only
-set(RNS_SANITIZE ON CACHE BOOL "" FORCE) # for debug purposes only
+if(RNS_DEBUG)
+    set(RNS_DEBUG_MEMORY ON CACHE BOOL "" FORCE)
+    set(RNS_SANITIZE ON CACHE BOOL "" FORCE)
+endif()
 set(FETCHCONTENT_BASE_DIR "${CMAKE_SOURCE_DIR}/../build/_deps"
     CACHE PATH "FetchContent base directory" FORCE)
 add_subdirectory(microReticulum)
@@ -163,12 +166,9 @@ set_target_properties(CryptoLib PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../build"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/../build"
 )
-#target_compile_definitions(microReticulum PRIVATE USTORE_ENABLE_LOG) # for debug purposes only
-
-# -----------------------------------------------------------------------------
-# microLXMF
-# -----------------------------------------------------------------------------
-
+if(RNS_DEBUG)
+    #target_compile_definitions(microReticulum PRIVATE USTORE_ENABLE_LOG)
+endif()]]
 
 # cmake .
 # make -j$(nproc)

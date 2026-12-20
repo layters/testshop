@@ -1,6 +1,6 @@
 #include "node.hpp"
 
-#include "../../network/reticulum.hpp"
+//#include "../../network/reticulum.hpp"
 #include "../../network/sam_client.hpp"
 #include "../../network/socks5_client.hpp"
 #include "../../network/tor_manager.hpp"
@@ -10,6 +10,7 @@
 #include "../../crypto/sha3.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
+//#include "../rpc/lxmf.hpp"
 #include "../../database/database.hpp"
 #include "../../tools/logger.hpp"
 #include "../../tools/timestamp.hpp"
@@ -95,7 +96,7 @@ Node::Node(NetworkType network_type, std::shared_ptr<neroshop::TorManager> tor_m
 
             break;
         }
-        case NetworkType::Reticulum: {
+        /*case NetworkType::Reticulum: {
             reticulum_client = std::make_unique<Reticulum>();
             if (!reticulum_client->start()) {
                 throw std::runtime_error("Failed to start Reticulum");
@@ -122,10 +123,37 @@ Node::Node(NetworkType network_type, std::shared_ptr<neroshop::TorManager> tor_m
             });
 
             std::string dest_hash = reticulum_client->announce("neroshop");
+
+            lxmf_router = std::make_unique<neroshop::LXMFRouter>();
+            if (!lxmf_router->start(reticulum_client->identity, "neroshop")) {
+                log_warn("Failed to start LXMF router — continuing without LXMF interop");
+                lxmf_router.reset();
+            }
+            else {
+                lxmf_router->set_message_handler([this](const std::string& source_hash,
+                                                        const std::string& title,
+                                                        const std::string& content) {
+                    this->handle_lxmf_message(source_hash, title, content);
+                                                        });
+                lxmf_router->announce();
+                log_info("LXMF delivery address: {}", lxmf_router->delivery_address());
+
+
+                // TEMPORARY test call — remove after interop test
+                try {
+                    std::this_thread::sleep_for(std::chrono::seconds(3)); // let announces propagate first
+                    std::string msg_id = lxmf_router->send("3421c6abbafe17464b138659105d10c3", "hello from neroshop", "test");
+                    log_info("LXMF test message sent, id: {}", msg_id);
+                }
+                catch (const std::exception& e) {
+                    log_error("LXMF test send failed: {}", e.what());
+                }
+            }
+
             this->reticulum_address = dest_hash;   // new member, mirrors i2p_address/tor_address
             this->id = generate_node_id(this->reticulum_address);
             break;
-        }
+        }*/
 
         default:
             throw std::runtime_error("Unsupported network type");
@@ -161,12 +189,12 @@ Node::Node(const std::string& address, uint16_t port) : check_counter(0), start_
             this->port_ = port;
             break;
         }
-        case NetworkType::Reticulum: {
+        /*case NetworkType::Reticulum: {
             this->reticulum_address = address;
             this->id = generate_node_id(address);
             this->port_ = port; // unused for Reticulum, kept for signature consistency
             break;
-        }
+        }*/
     }
 
     log_debug("Node (remote): {} with ID {} created", get_address(), get_id());
@@ -645,12 +673,12 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
             log_info("SENT framed payload to {}:{}", destination, port);
             return;
         }
-        case NetworkType::Reticulum: {
+        /*case NetworkType::Reticulum: {
             if (!reticulum_client) throw std::runtime_error("Reticulum client is not initialized");
             reticulum_client->send(destination, payload);
             log_info("SENT packet to {} via Reticulum", destination);
             return;
-        }
+        }*/
         default:
             log_warn("send_query: Unsupported network type: {}", static_cast<int>(network_type));
             return;
@@ -2420,9 +2448,9 @@ void Node::run() {
         case NetworkType::Tor:
             run_tor();
             break;
-        case NetworkType::Reticulum:
+        /*case NetworkType::Reticulum:
             run_reticulum();
-            break;
+            break;*/
         default:
             throw std::runtime_error("Unsupported network type");
     }
@@ -2434,14 +2462,14 @@ void Node::run() {
 //-----------------------------------------------------------------------------
 
 void Node::run_reticulum() {
-    log_info("[run] Listening for Reticulum packets...");
+    /*log_info("[run] Listening for Reticulum packets...");
 
     while (running) {
         reticulum_client->loop();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
-    log_info("[run] Stopped listening for Reticulum packets.");
+    log_info("[run] Stopped listening for Reticulum packets.");*/
 }
 
 //-----------------------------------------------------------------------------
@@ -2500,6 +2528,12 @@ void Node::handle_reticulum_peer_discovered(const std::string& destination_hash_
     log_info("Discovered neroshop peer via Reticulum: {}", destination_hash_hex);
     auto node = std::make_unique<Node>(destination_hash_hex, 0); // port unused for Reticulum addressing
     routing_table->add_node(std::move(node));
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::handle_lxmf_message(const std::string& source_hash, const std::string& title, const std::string& content) {
+    log_info("LXMF message from {}: \"{}\" — {}", source_hash, title, content);
 }
 
 //-----------------------------------------------------------------------------
@@ -3148,9 +3182,9 @@ std::string Node::get_id() const {
 
 //-----------------------------------------------------------------------------
 
-Reticulum * Node::get_reticulum_client() const {
+/*Reticulum * Node::get_reticulum_client() const {
     return reticulum_client.get();
-}
+}*/
 
 //-----------------------------------------------------------------------------
 
@@ -3203,10 +3237,17 @@ std::string Node::get_tor_address() const {
 //-----------------------------------------------------------------------------
 
 std::string Node::get_reticulum_address() const {
-    if(reticulum_client) {
+    /*if(reticulum_client) {
         //return reticulum_client->get_destination();
     }
-    return reticulum_address;
+    return reticulum_address;*/
+    return "";
+}
+
+//-----------------------------------------------------------------------------
+
+std::string Node::get_lxmf_address() const {
+    return "";//return lxmf_router ? lxmf_router->delivery_address() : "";
 }
 
 //-----------------------------------------------------------------------------

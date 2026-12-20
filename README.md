@@ -83,8 +83,7 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
 | [protobuf](https://github.com/protocolbuffers/protobuf)            | ?                  | network data serialization                                             | :heavy_check_mark:                                 |
 | [tor](https://www.torproject.org/)                                 | ?                  | anonymous network                                                      | :heavy_check_mark:                                 |
 | [subprocess.h](https://github.com/sheredom/subprocess.h)           | ?                  | process management                                                     | :heavy_check_mark: :package:                       |
-| [microReticulum](https://github.com/attermann/microReticulum)      | ?                  | anonymous network                                                      | :heavy_check_mark: :package:                       |
-| [microLXMF](https://github.com/torlando-tech/microLXMF)            | ?                  | messaging protocol                                                     | :grey_question: :package:                          |
+| [microReticulum](https://github.com/attermann/microReticulum)      | ?                  | anonymous network                                                      | :grey_question: :package:                          |
 
 ### Compiling neroshop from source
 **0. Install prerequisites**
@@ -181,7 +180,7 @@ To build with [**CMake**](https://cmake.org/):
 # Build external libraries
 cd external/
 cmake .
-make -j$(nproc)
+make -j$(nproc) # <- This may need to be ran twice to reach 100%
 cd ..
 ```
 

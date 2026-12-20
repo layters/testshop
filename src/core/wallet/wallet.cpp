@@ -792,7 +792,7 @@ bool Wallet::daemon_connect_local(const std::string& username, const std::string
     auto wallet_network_type = get_wallet_network_type();
     const std::string port = WalletNetworkPortMap[wallet_network_type][0];
 	const std::string daemon_uri = "http://127.0.0.1:" + port;
-	monero_wallet_obj->set_daemon_connection(monero_rpc_connection(daemon_uri, username, password)); // connect to the daemon
+	monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(daemon_uri, username, password)); // connect to the daemon
     std::cout << "\033[1;90;49m" << "waiting for daemon" << "\033[0m" << std::endl;
     
     bool connected = false; bool synced = false;
@@ -835,7 +835,7 @@ void Wallet::daemon_connect_remote(const std::string& ip, const std::string& por
     if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
     
     const std::string node_uri = "http://" + ip + ":" + port;
-    monero_wallet_obj->set_daemon_connection(monero_rpc_connection(node_uri));//, username, password));
+    monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(node_uri));//, username, password));
     
     if(monero_wallet_obj.get()->is_connected_to_daemon()) {
         std::cout << "\033[1;90;49m" << "connected to daemon" << "\033[0m" << std::endl;

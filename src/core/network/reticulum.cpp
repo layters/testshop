@@ -293,12 +293,13 @@ std::string Reticulum::announce(const std::string& app_data) {
 //-----------------------------------------------------------------------------
 
 void Reticulum::send(const std::string& destination_hash_hex, const std::vector<uint8_t>& data) {
-    if (!identity) {
-        throw std::runtime_error("Reticulum: no identity; call create_identity() first");
-    }
-
     RNS::Bytes dest_hash;
     dest_hash.assignHex(destination_hash_hex.c_str());
+
+    RNS::Identity dest_identity = RNS::Identity::recall(dest_hash);
+    if (!dest_identity) {
+        throw std::runtime_error("Reticulum: no known identity for destination (no announce received yet?)");
+    }
 
     RNS::Bytes payload(data.data(), data.size());
 
@@ -308,7 +309,7 @@ void Reticulum::send(const std::string& destination_hash_hex, const std::vector<
     // Transport::has_path(dest_hash) / Transport::request_path(dest_hash)
     // before this call.
     RNS::Destination out_destination(
-        identity,
+        dest_identity,   // recipient's identity, not ours
         RNS::Type::Destination::OUT,
         RNS::Type::Destination::SINGLE,
         dest_hash

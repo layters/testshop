@@ -20,6 +20,7 @@ option(UUID_TIME_GENERATOR "Enable experimental time-based uuid generator" OFF)
 cmake_dependent_option(NEROSHOP_USE_SYSTEM_SOCKETS "Build neroshop with system sockets" ON "NOT NEROSHOP_USE_LIBZMQ" OFF)
 cmake_dependent_option(NEROSHOP_USE_LIBZMQ "Build neroshop with LibZMQ" ON "NOT NEROSHOP_USE_SYSTEM_SOCKETS" OFF)
 option(NEROSHOP_USE_PROTOBUF "Enable Protocol Buffers" ON)
+option(RNS_DEBUG "Enable microReticulum debug settings" OFF) # If microReticulum was built with RNS_DEBUG=ON, this must be ON too
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake" "${CMAKE_CURRENT_SOURCE_DIR}/external/monero-cpp/external/monero-project/cmake")
 ######################################
@@ -428,9 +429,6 @@ set(microreticulum_include_dir ${CMAKE_CURRENT_SOURCE_DIR}/external/microReticul
 set(microreticulum_src ${CMAKE_CURRENT_SOURCE_DIR}/build/libmicroReticulum.a ${CMAKE_CURRENT_SOURCE_DIR}/build/libCryptoLib.a)
 
 ######################################
-# microLXMF
-
-######################################
 # neroshop link directories
 link_directories(${CMAKE_CURRENT_SOURCE_DIR}/build) # TODO: Use target_link_directories
 
@@ -458,12 +456,12 @@ set(neroshop_market_src
 )
 
 set(neroshop_network_src
-    ${NEROSHOP_CORE_SRC_DIR}/network/reticulum.cpp
+    #${NEROSHOP_CORE_SRC_DIR}/network/reticulum.cpp
     ${NEROSHOP_CORE_SRC_DIR}/network/sam_client.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/network/socks5_client.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/network/tcp_interface.cpp
+    #${NEROSHOP_CORE_SRC_DIR}/network/tcp_interface.cpp
     ${NEROSHOP_CORE_SRC_DIR}/network/tor_manager.cpp
-    ${NEROSHOP_CORE_SRC_DIR}/network/udp_interface.cpp
+    #${NEROSHOP_CORE_SRC_DIR}/network/udp_interface.cpp
 )
 
 set(neroshop_price_src
@@ -485,6 +483,7 @@ set(neroshop_protocol_src
     ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp 
+    #${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/lxmf.cpp
     ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/msgpack.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/protobuf.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp 
@@ -515,17 +514,18 @@ endif()
 ######################################
 # neroshopd
 set(neroshop_daemon "neroshopd")
-set(neroshop_daemon_src ${neroshop_proto_src} ${neroshop_crypto_src} ${neroshop_database_src} ${neroshop_network_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/key_mapper.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/node.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/msgpack.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/protobuf.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/server.cpp ${NEROSHOP_CORE_SRC_DIR}/tools/base64.cpp ${NEROSHOP_CORE_SRC_DIR}/tools/timestamp.cpp)
+set(neroshop_daemon_src ${neroshop_proto_src} ${neroshop_crypto_src} ${neroshop_database_src} ${neroshop_network_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/key_mapper.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/node.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp #[[${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/lxmf.cpp]] ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/msgpack.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/protobuf.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/server.cpp ${NEROSHOP_CORE_SRC_DIR}/tools/base64.cpp ${NEROSHOP_CORE_SRC_DIR}/tools/timestamp.cpp)
 add_executable(${neroshop_daemon} src/daemon/main.cpp ${neroshop_daemon_src})
 install(TARGETS ${neroshop_daemon} DESTINATION bin)
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     target_compile_definitions(${neroshop_daemon} PRIVATE NEROSHOP_DEBUG)
-    # If microReticulum was built with RNS_SANITIZE=ON, this is required:
+endif()
+if(RNS_DEBUG)
     target_compile_options(${neroshop_daemon} PRIVATE -fsanitize=address -fno-omit-frame-pointer -g -O0)
     target_link_options(${neroshop_daemon} PRIVATE -fsanitize=address)
 endif()
-target_include_directories(${neroshop_daemon} PRIVATE #[[${CMAKE_CURRENT_SOURCE_DIR}/src/]] ${monero_include_dirs} ${monero_cpp_include_dir} ${sqlite_include_dir} ${json_include_dir} ${zlib_include_dir} #[[${i2pd_include_dirs}]] ${fmt_include_dir} ${microreticulum_include_dir} ${subprocess_include_dir} ${cxxopts_include_dir})
-target_link_libraries(${neroshop_daemon} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} ${microreticulum_src})#set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE} -ldl") # fixes undefined reference to symbol 'dlsym@@GLIBC_2.2.5' error
+target_include_directories(${neroshop_daemon} PRIVATE #[[${CMAKE_CURRENT_SOURCE_DIR}/src/]] ${monero_include_dirs} ${monero_cpp_include_dir} ${sqlite_include_dir} ${json_include_dir} ${zlib_include_dir} #[[${i2pd_include_dirs}]] ${fmt_include_dir} #[[${microreticulum_include_dir}]] ${subprocess_include_dir} ${cxxopts_include_dir})
+target_link_libraries(${neroshop_daemon} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} #[[${microreticulum_src}]])#set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE} -ldl") # fixes undefined reference to symbol 'dlsym@@GLIBC_2.2.5' error
 if(NEROSHOP_USE_PROTOBUF)
     target_compile_definitions(${neroshop_daemon} PRIVATE NEROSHOP_USE_PROTOBUF)
 endif()
