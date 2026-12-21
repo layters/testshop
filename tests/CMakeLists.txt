@@ -476,7 +476,7 @@ endif()
 ######################################
 # All Tests go here...
 
-# Routing Table Concurrency test
+# Routing Table Concurrency test by @steady-auditor-93
 set(test_routing_table "routing_table_concurrency_test")
 add_executable(${test_routing_table} test_routing_table_concurrency.cpp routing_table.cpp)
 target_sources(${test_routing_table} PUBLIC ${neroshop_daemon_src})
@@ -485,6 +485,12 @@ target_compile_definitions(${test_routing_table} PUBLIC NEROSHOP_DEBUG)
 if(NEROSHOP_USE_PROTOBUF)
     target_compile_definitions(${test_routing_table} PUBLIC NEROSHOP_USE_PROTOBUF)
 endif()
+
+# Encryption, Decryption, Signing, & Verifying tests by @yuriio147
+set(test_sign_verify_yuriio147 "sign_verify_test_yuriio147")
+add_executable(${test_sign_verify_yuriio147} sign_verify_test_yuriio147.cpp)
+target_sources(${test_sign_verify_yuriio147} PUBLIC ${neroshop_crypto_src})
+target_link_libraries(${test_sign_verify_yuriio147} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
 # Utility test
 set(test_utility "utility_test")
@@ -500,20 +506,19 @@ endif()
 set(test_uuid "uuid_test")
 add_executable(${test_uuid} uuid_test.cpp)
 
-# Encryption test
-#[[set(test_crypt "encryption_test")
-add_executable(${test_crypt} encryption_test.cpp ${neroshop_client_src})
-target_link_libraries(${test_crypt} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${lua_src})]]
+# Database test
 
-# Signing test
-#[[set(test_sign "signing_test")
-add_executable(${test_sign} signing_test.cpp ${neroshop_client_src})
-target_link_libraries(${test_sign} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${lua_src})]]
+# Encryption & Decryption test
+set(test_encrypt_decrypt "encrypt_decrypt_test")
+add_executable(${test_encrypt_decrypt} encrypt_decrypt_test.cpp)
+target_sources(${test_encrypt_decrypt} PUBLIC ${neroshop_crypto_src})
+target_link_libraries(${test_encrypt_decrypt} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
-# Sign-Verify test
-#[[set(test_sign_verify "sign_verify_test")
-add_executable(${test_sign_verify} sign_verify_test.cpp ${neroshop_client_src})
-target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${lua_src})]]
+# Signing & Verifying test
+set(test_sign_verify "sign_verify_test")
+add_executable(${test_sign_verify} sign_verify_test.cpp)
+target_sources(${test_sign_verify} PUBLIC ${neroshop_crypto_src})
+target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
 # GUI test (Qt)
 if(NEROSHOP_BUILD_GUI)
@@ -539,7 +544,7 @@ add_executable(${test_escrow} escrow.cpp)
 set(neroshop_client_src_no_escrow ${neroshop_client_src})
 list(REMOVE_ITEM neroshop_client_src_no_escrow "${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp" "${NEROSHOP_CORE_SRC_DIR}/market/escrow.hpp")
 target_sources(${test_escrow} PUBLIC ${neroshop_proto_src} ${neroshop_client_src_no_escrow})
-target_link_libraries(${test_escrow} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${fmt_src} ${lua_src})
+target_link_libraries(${test_escrow} ${monero_cpp_src} ${sqlite_src} ${curl_src} ${monero_src} ${fmt_src} ${lua_src})
 if(NEROSHOP_USE_PROTOBUF)
     target_compile_definitions(${test_escrow} PUBLIC NEROSHOP_USE_PROTOBUF)
 endif()
@@ -562,12 +567,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
 
     foreach(test_target
-        utility_test
-        #encryption_test
-        #sign_test
-        #sign_verify_test
-        gui_qt_test
-        escrow_test
+        ${test_utility}
+        #${test_uuid}
+        ${test_encrypt_decrypt}
+        ${test_sign_verify}
+        ${test_gui_qt}
+        ${test_escrow}
+
+        ${test_sign_verify_yuriio147}
         ${test_routing_table}
     )
         if(TARGET ${test_target})

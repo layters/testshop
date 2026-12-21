@@ -3,88 +3,53 @@
 #include <vector>
 
 #include "../src/core/crypto/rsa.hpp"
+using namespace neroshop;
 namespace neroshop_crypto = neroshop::crypto;
 
-EVP_PKEY *read_key_pub(const std::string &filepath)
-{
-    std::ifstream file(filepath);
-    std::string str;
-    std::string key;
-    while (std::getline(file, str)) {
-        key += str;
-        key += "\n";
-    }
-
-    BIO *bio_public = BIO_new(BIO_s_mem());
-    if (BIO_write(bio_public, key.c_str(), key.length()) <= 0) {
-        return nullptr;
-    }
-    return PEM_read_bio_PUBKEY(bio_public, nullptr, nullptr, nullptr);
+int main() {
+    std::string public_key =
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4IcJNHFqOofSOaZaijI8\n"
+    "AvDA+cYwUEpUWSXZ+NA2AtVObX2htLa3PhSSToQVUABbwPySgaHWL2xGSr/0b0Z4\n"
+    "zauCK/VGidYkx85nDsOm0YjcsDUwc5t3WrRKG5+gzqxJi9g5iLaLjVzK2iPqhCTQ\n"
+    "R45XtP7XBEIimZltfFW20TPC/jLIMqqKl/tkVQ1aHxqOP9k2DPPswa2JFqXF1Lnk\n"
+    "nmKLKHbmn/34CMbbPBwZssailxM+hJOa+KfTRO9nP03m8z0mvRRnxu0oZFx632L9\n"
+    "QX8eTHrYwYs6svbWOWE5wmfPKBAkhr94C8ricZXf8B/PAEQrF+aWrjgsLt0xtMtm\n"
+    "QQIDAQAB\n"
+    "-----END PUBLIC KEY-----\n";
+    // the private key
+    std::string private_key =
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDghwk0cWo6h9I5\n"
+    "plqKMjwC8MD5xjBQSlRZJdn40DYC1U5tfaG0trc+FJJOhBVQAFvA/JKBodYvbEZK\n"
+    "v/RvRnjNq4Ir9UaJ1iTHzmcOw6bRiNywNTBzm3datEobn6DOrEmL2DmItouNXMra\n"
+    "I+qEJNBHjle0/tcEQiKZmW18VbbRM8L+MsgyqoqX+2RVDVofGo4/2TYM8+zBrYkW\n"
+	"pcXUueSeYosoduaf/fgIxts8HBmyxqKXEz6Ek5r4p9NE72c/TebzPSa9FGfG7Shk\n"
+	"XHrfYv1Bfx5MetjBizqy9tY5YTnCZ88oECSGv3gLyuJxld/wH88ARCsX5pauOCwu\n"
+	"3TG0y2ZBAgMBAAECggEBALWrLTx8o+o16VhyDIITAVGTwWCYBpGAgt0a7lIPDhSe\n"
+	"yPV4mHWi/YNCm9rhrmjr0VHGSziOXMJERl/HDx1WFPq80feFXwy580qj6+kbT4fs\n"
+	"yDve3ZQ874a5p9jQAQoYhu2bB3ph0WqQ8SUtuFwxeUDcoIS3SfyNEnfbl6XpqKF9\n"
+	"TrnDINBlWDxc9clvs/3RauJMMPjlOLmtARbBQaZJQYp3LQGRn82/IFTUFxQLBpAJ\n"
+	"Q7iaPthg8Rc0rrLqScejg6sNRJXUVJiTfODCcfOCCDq4hKF9aDmp+YCK6KBN04O4\n"
+	"TEc9PL9o10CTrQww2qmt/Ci76w8GxrW0VAN5ZZU2kQ0CgYEA/PYMEM+/snsuX1O3\n"
+	"Nd83ubnRzf7Me2i6lRcT2OpQoSicHIKAc0VtKYww1iFL+yrFXsgYFBnmkeP4DsPK\n"
+	"ZN5mm4XoHeTC4AaH1SSRVdT7nEg6GVK1NbjFtbbEQaz7eKqnnpVniDK3RE3iOLjB\n"
+	"nHVWcsZJZlVJjcKAkw5vacGJ6Q8CgYEA4zmLYGXY1qpkc0EQonzBxXUkI8pwfPal\n"
+	"6w2/VUdmBmLD0DVRrugnVHnGNLmNk2QXoMqN40vhgD9tdY3BMVBmoRyZLgDpEhXz\n"
+	"0XlLiONRkEWsqgzYoC0IG4fSvAsFlPqrXiTg34H/s74CtJ+nLF3hO/HfSkfulM/C\n"
+	"dj9OFPgHm68CgYBr4ct3iAJrbhly0lM6iH5NmTAfOGGg6CNa3kK6qgPFF3qstgNu\n"
+	"JdfOdlmFmSG8dptCNvf96qXo5l6ufVXd+vOrtEowJZXu0RoxDq1k+7ZrCmqszhc2\n"
+	"WB0JyG6ey9VbuvxNp85FyctbOBQYuMLppSk/Pc2j9Q+vg5ouHWPqqH3WhQKBgCF+\n"
+	"8SHjwaRbd/VZiRc65uGx1AMGq7BwN6M/4o2yucKFOrJtub3b8ThNvz80fz9UCPum\n"
+	"AGaaYAKk1wD2RZ18abSkX5xde/4ziD6/77edMv/elYZ34FM0cDaGvjUENu1wSmTV\n"
+	"cOTh6AzaHNH9mwo6SKKqlC0CD5SWT+dYi60hpxV3AoGBAKJbh7ApcUzTvEKofrS7\n"
+	"xhzvnwW44cRdHNF25KMD+xkmw/4nrmifDrt+ZT5Zfa2PPBGRNDLP79mpxBnpaNLs\n"
+	"LMl2fZN7vg2xY/WurhSmQjl1OmW+wFbYU2Kfmsej1tmtaO4A9xpE5jsu+L5fmrt+\n"
+	"y/gd8YWuIVtUTY/HEOWneR/i\n"
+	"-----END PRIVATE KEY-----\n";
+	
+	const std::string message = "Turtles are cool";
+	auto signature = neroshop_crypto::rsa_private_sign(private_key, message);
+    auto result = neroshop_crypto::rsa_public_verify(public_key, message, signature);
+    std::cout << "public_verify() " << " result: " << (result == 1 ? "pass" : "fail") << std::endl;
 }
-
-EVP_PKEY *read_key_priv(const std::string &filepath)
-{
-    std::ifstream file(filepath);
-    std::string str;
-    std::string key;
-    while (std::getline(file, str)) {
-        key += str;
-        key += "\n";
-    }
-
-    BIO *bio_public = BIO_new(BIO_s_mem());
-    if (BIO_write(bio_public, key.c_str(), key.length()) <= 0) {
-        return nullptr;
-    }
-    return PEM_read_bio_PrivateKey(bio_public, nullptr, nullptr, nullptr);
-}
-
-void test_encrypt_decrypt()
-{
-    auto pkey = neroshop_crypto::rsa_generate_keys_get();
-    const std::string msg = "olla!";
-    auto enc = neroshop_crypto::rsa_encrypt_message(pkey, msg);
-    auto dec = neroshop_crypto::rsa_decrypt_message(pkey, enc);
-    std::cout << __FUNCTION__ << " result: " << (dec == msg ? "pass" : "fail") << std::endl;
-}
-
-void test_encrypt_decrypt_file()
-{
-    neroshop_crypto::rsa_generate_keys();
-    std::ifstream pub("public.pem");
-    std::string str;
-    std::string pub_key;
-    while (std::getline(pub, str)) {
-        pub_key += str;
-        pub_key += "\n";
-    }
-    std::ifstream priv("private.pem");
-    std::string priv_key;
-    while (std::getline(priv, str)) {
-        priv_key += str;
-        priv_key += "\n";
-    }
-
-    const std::string msg = "olla!";
-    auto enc = neroshop_crypto::rsa_public_encrypt(pub_key, msg);
-    auto dec = neroshop_crypto::rsa_private_decrypt(priv_key, enc);
-    std::cout << __FUNCTION__ << " result: " << (dec == msg ? "pass" : "fail") << std::endl;
-}
-
-void test_sign_verify()
-{
-    const std::string msg = "hello";
-    auto pkey = neroshop_crypto::rsa_generate_keys_get();
-    auto signature = neroshop_crypto::rsa_sign_message(pkey, msg);
-    auto result = neroshop_crypto::rsa_verify_signature(pkey, msg, signature);
-    std::cout << __FUNCTION__ << " result: " << (result == 1 ? "pass" : "fail") << std::endl;
-}
-
-int main()
-{
-    test_encrypt_decrypt();
-    test_encrypt_decrypt_file();
-    test_sign_verify();
-    return 0;
-}
-
