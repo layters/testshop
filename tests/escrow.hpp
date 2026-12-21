@@ -8,7 +8,7 @@
 // #define NDEBUG
 #include <cassert>
 
-#include "../src/core/wallet.hpp"
+#include "../src/core/wallet/wallet.hpp"
 
 namespace neroshop {
 

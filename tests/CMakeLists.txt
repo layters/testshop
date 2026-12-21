@@ -1,8 +1,15 @@
-cmake_minimum_required(VERSION 3.1.0 FATAL_ERROR)
+cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 project(test)
 
-set(neroshop_root ..)
-set(neroshop_src_dir ${neroshop_root}/src)
+set(NEROSHOP_ROOT ..)
+set(NEROSHOP_SRC_DIR ${NEROSHOP_ROOT}/src)
+set(NEROSHOP_CONSOLE_SRC_DIR ${NEROSHOP_SRC_DIR}/console)
+set(NEROSHOP_CORE_SRC_DIR ${NEROSHOP_SRC_DIR}/core)
+set(NEROSHOP_DAEMON_SRC_DIR ${NEROSHOP_SRC_DIR}/daemon)
+set(NEROSHOP_GUI_SRC_DIR ${NEROSHOP_SRC_DIR}/gui)
+
+set(NEROSHOP_PROTO_SRC_DIR ${NEROSHOP_ROOT}/build/pb)
+
 
 set(neroshop_crypto_src 
     ${NEROSHOP_CORE_SRC_DIR}/crypto/rsa.cpp
@@ -12,77 +19,84 @@ set(neroshop_crypto_src
 
 set(neroshop_database_src 
     ${NEROSHOP_CORE_SRC_DIR}/database/database.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/database/sqlite.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/database/sqlite3/sqlite3.cpp
+)
+
+set(neroshop_market_src
+    ${NEROSHOP_CORE_SRC_DIR}/market/cart.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/product.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/seller.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/user.cpp
 )
 
 set(neroshop_network_src 
-    ${NEROSHOP_CORE_SRC_DIR}/network/i2p.cpp 
-    #[[${NEROSHOP_CORE_SRC_DIR}/network/tor.cpp]]
+    ${NEROSHOP_CORE_SRC_DIR}/network/sam_client.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/network/socks5_client.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/network/tor_manager.cpp
 )
 
 set(neroshop_price_src 
-    ${NEROSHOP_CORE_SRC_DIR}/price/coincodex.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/coingecko.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/coinmarketcap.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/cointelegraph.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/cryptorank.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/cryptowatch.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/currency_converter.cpp     
-    ${NEROSHOP_CORE_SRC_DIR}/price/fawazahmed0.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/price/kraken.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/coincodex/coincodex.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/coingecko/coingecko.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/coinmarketcap/coinmarketcap.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/cointelegraph/cointelegraph.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptorank/cryptorank.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptowatch/cryptowatch.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/fawazahmed0/fawazahmed0.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/kraken/kraken.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp
 )
 
-set(neroshop_protocol_src 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/messages/msgpack.cpp
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/kademlia.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/mapper.cpp     
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/node.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/ip_address.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/server.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/zmq_client.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/zmq_server.cpp 
+set(neroshop_protocol_src
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/key_mapper.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/node.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/msgpack.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/protobuf.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/server.cpp
 )
 
-set(neroshop_tools_src 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/base64.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/downloader.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/extractor.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/logger.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/process.cpp     
-    ${NEROSHOP_CORE_SRC_DIR}/tools/regex.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/script.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/timestamp.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/tools/updater.cpp
+set(neroshop_tools_src
+    ${NEROSHOP_CORE_SRC_DIR}/tools/base64.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/tools/script.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/tools/timestamp.cpp
 )
+
+set(neroshop_wallet_src
+    ${NEROSHOP_CORE_SRC_DIR}/wallet/wallet.cpp
+    #[[${NEROSHOP_CORE_SRC_DIR}/wallet/monero/monero.cpp]]
+)
+
+
+
+set(neroshop_client_src ${neroshop_crypto_src} ${neroshop_database_src} ${neroshop_market_src} #[[${neroshop_network_src}]] ${neroshop_price_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${neroshop_tools_src} ${neroshop_wallet_src} ${NEROSHOP_CORE_SRC_DIR}/settings.cpp)
+set(neroshop_daemon_src ${neroshop_proto_src} ${neroshop_crypto_src} ${neroshop_database_src} ${neroshop_network_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/key_mapper.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/node.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp #[[${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/lxmf.cpp]] ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/msgpack.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/protobuf.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/server.cpp ${NEROSHOP_CORE_SRC_DIR}/tools/base64.cpp ${NEROSHOP_CORE_SRC_DIR}/tools/timestamp.cpp)
+
 
 set(neroshop_core_src 
-    ${NEROSHOP_CORE_SRC_DIR}/cart.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/listing.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/order.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/product.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/seller.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/settings.cpp  # TODO: move to tools or not?
-    ${NEROSHOP_CORE_SRC_DIR}/user.cpp 
-    ${NEROSHOP_CORE_SRC_DIR}/wallet.cpp 
-    ${neroshop_crypto_src} 
+    ${neroshop_crypto_src}
     ${neroshop_database_src} 
+    ${neroshop_market_src}
     ${neroshop_network_src}
     ${neroshop_price_src}
     ${neroshop_protocol_src}
     ${neroshop_tools_src}
-    #[[${neroshop_wallet_src}]]
+    ${neroshop_wallet_src}
 )
-set(neroshop_srcs ${neroshop_core_src})
-#set(neroshop_headers ) # not needed
-set(neroshop_include_dir ${neroshop_root}/include ${neroshop_root}/src)
+
+set(neroshop_include_dir ${NEROSHOP_ROOT}/include ${NEROSHOP_ROOT}/src)
 include_directories(${neroshop_include_dir})
-link_directories(${neroshop_root}/build)
+link_directories(${NEROSHOP_ROOT}/build)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ..) # will output to build/ instead of build/test/
+
 ######################################
 if(WIN32)
 endif()
@@ -100,22 +114,24 @@ endif()
 
 if(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
 endif()
+
 ######################################
-set(MONERO_PROJECT "${neroshop_root}/external/monero-cpp/external/monero-project")
-set(MONERO_PROJECT_SRC "${MONERO_PROJECT}/src")
+set(MONERO_ROOT_DIR "${NEROSHOP_ROOT}/external/monero-cpp/external/monero-project")
+set(MONERO_SRC_DIR "${MONERO_ROOT_DIR}/src")
 
 # header includes
-include_directories("${MONERO_PROJECT}/contrib/epee/include")
-include_directories("${MONERO_PROJECT}/external/")
-include_directories("${MONERO_PROJECT}/external/easylogging++")
-include_directories("${MONERO_PROJECT}/external/rapidjson/include")
-include_directories("${MONERO_PROJECT_SRC}/")
-include_directories("${MONERO_PROJECT_SRC}/wallet")
-include_directories("${MONERO_PROJECT_SRC}/wallet/api")
-include_directories("${MONERO_PROJECT_SRC}/crypto/crypto_ops_builder/include/")
+include_directories("${MONERO_ROOT_DIR}/contrib/epee/include")
+include_directories("${MONERO_ROOT_DIR}/external/")
+include_directories("${MONERO_ROOT_DIR}/external/easylogging++")
+include_directories("${MONERO_ROOT_DIR}/external/rapidjson/include")
+include_directories("${MONERO_SRC_DIR}/")
+include_directories("${MONERO_SRC_DIR}/wallet")
+include_directories("${MONERO_SRC_DIR}/wallet/api")
+include_directories("${MONERO_SRC_DIR}/crypto/crypto_ops_builder/include/")
 
-set(EXTERNAL_LIBS_DIR ${neroshop_root}/monero-cpp/external-libs)
+set(EXTERNAL_LIBS_DIR ${NEROSHOP_ROOT}/monero-cpp/external-libs)
 message(STATUS EXTERNAL_LIBS_DIR : ${EXTERNAL_LIBS_DIR})
+
 ######################################
 # Extra libraries
 if (APPLE)
@@ -152,10 +168,18 @@ set(LibUSB_LIBRARIES ${usb_LIBRARY})
 # Boost - sudo apt install libboost-dev, sudo apt-get install libboost-all-dev
 set(Boost_NO_BOOST_CMAKE 1)
 set(Boost_USE_MULTITHREADED ON)
-find_package(Boost 1.58 QUIET REQUIRED COMPONENTS chrono date_time filesystem program_options regex serialization wserialization system thread)
+set(Boost_COMPONENTS chrono date_time filesystem program_options regex serialization wserialization system thread)
+find_package(Boost 1.58 QUIET COMPONENTS ${Boost_COMPONENTS})
+# Remove 'system' if Boost 1.89+
+if(Boost_VERSION_MAJOR LESS 1 OR (Boost_VERSION_MAJOR EQUAL 1 AND Boost_VERSION_MINOR GREATER_EQUAL 89))
+    list(REMOVE_ITEM Boost_COMPONENTS system)
+endif()
+# Final REQUIRED find with corrected components
+find_package(Boost 1.58 QUIET REQUIRED COMPONENTS ${Boost_COMPONENTS})
 message(STATUS "Using Boost include dir at ${Boost_INCLUDE_DIR}")
-include_directories(${Boost_INCLUDE_DIR})
+add_definitions(-DBOOST_DISABLE_PRAGMA_MESSAGE)
 add_definitions(-DBOOST_BIND_GLOBAL_PLACEHOLDERS) # to ignore warnings
+
 ######################################
 # OpenSSL - sudo apt-get install libssl-dev
 if (APPLE AND NOT IOS)
@@ -177,15 +201,13 @@ if(STATIC AND NOT IOS)
     set(OPENSSL_LIBRARIES "${OPENSSL_LIBRARIES};${CMAKE_DL_LIBS};${CMAKE_THREAD_LIBS_INIT}")
   endif()
 endif()
+
 ######################################
 # libsodium
-include_directories(external/monero-cpp/external/libsodium/include)
-include_directories(external/monero-cpp/external/libsodium/include/sodium)
+set(SODIUM_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/external/monero-cpp/external/libsodium/include/sodium")
 find_library(SODIUM_LIBRARY sodium REQUIRED)
-message(STATUS "Using libsodium library at ${SODIUM_LIBRARY}")
-#[[include_directories(monero-cpp/external/libsodium/include/sodium) # export.h
-set(SODIUM_LIBRARIES monero-cpp/external/libsodium/src/crypto_verify/verify.c)]]
-#set(sodium_src /usr/lib/x86_64-linux-gnu/libsodium.so)
+message(STATUS "Using libsodium: ${SODIUM_LIBRARY}")
+
 ######################################
 # HIDAPI - https://github.com/libusb/hidapi/releases / sudo apt-get install libhidapi-dev / sudo apt-get install libusb-1.0-0-dev, sudo apt-get install libudev-dev (libudev.h)
 if(APPLE)
@@ -219,136 +241,157 @@ if(NOT HIDAPI_FOUND)
         set(HIDAPI_LIBRARY ${UDEV_LIBRARY} libhidapi-libusb.so) # or libhidapi-hidraw.so # has to be dynamically linked or you'll get "undefined reference to `libusb_get_device_address'" error
     endif()
 endif()
+
 ######################################
-# Monero
-set(MONERO_PROJECT_BUILD "${MONERO_PROJECT}/build/release" CACHE STRING "Monero project build directory")
-message(STATUS "Using monero-project build" : ${MONERO_PROJECT_BUILD})
-#[[
-add_library(wallet STATIC IMPORTED)
-set_target_properties(wallet PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/lib/libwallet.a)
-    
-# libwallet-crypto.a provides x86_64 asm for some wallet functions
-if (EXISTS ${MONERO_PROJECT_BUILD}/src/crypto/wallet/libwallet-crypto.a)
-  add_library(wallet_crypto_lib STATIC IMPORTED)
-  set_target_properties(wallet_crypto_lib PROPERTIES IMPORTED_LOCATION
-      ${MONERO_PROJECT_BUILD}/src/crypto/wallet/libwallet-crypto.a)
-  set(wallet_crypto wallet_crypto_lib)
-endif()
-    
-add_library(lmdb STATIC IMPORTED)
-set_target_properties(lmdb PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/external/db_drivers/liblmdb/liblmdb.a)
-    
-add_library(epee STATIC IMPORTED)
-set_target_properties(epee PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/contrib/epee/src/libepee.a)
-    
 # Unbound
-find_package(Unbound)
-include_directories(${UNBOUND_INCLUDE_DIR})
+#[[find_package(Unbound)
 if ("${UNBOUND_LIBRARIES}" MATCHES "libunbound")
   message(STATUS "Using libunbound: ${UNBOUND_LIBRARIES}")
   add_library(unbound SHARED IMPORTED)
   set_target_properties(unbound PROPERTIES IMPORTED_LOCATION
       ${UNBOUND_LIBRARIES})
+endif()]]
+
+######################################
+# Monero
+set(MONERO_BUILD_DIR "${MONERO_ROOT_DIR}/build/release" CACHE STRING "Monero project build directory")
+message(STATUS "Using monero-project build: " ${MONERO_BUILD_DIR})
+#[[
+add_library(wallet STATIC IMPORTED)
+set_target_properties(wallet PROPERTIES IMPORTED_LOCATION
+    ${MONERO_BUILD_DIR}/lib/libwallet.a)
+
+# libwallet-crypto.a provides x86_64 asm for some wallet functions
+if (EXISTS ${MONERO_BUILD_DIR}/src/crypto/wallet/libwallet-crypto.a)
+  add_library(wallet_crypto_lib STATIC IMPORTED)
+  set_target_properties(wallet_crypto_lib PROPERTIES IMPORTED_LOCATION
+      ${MONERO_BUILD_DIR}/src/crypto/wallet/libwallet-crypto.a)
+  set(wallet_crypto wallet_crypto_lib)
 endif()
+
+add_library(lmdb STATIC IMPORTED)
+set_target_properties(lmdb PROPERTIES IMPORTED_LOCATION
+    ${MONERO_BUILD_DIR}/external/db_drivers/liblmdb/liblmdb.a)
+
+add_library(epee STATIC IMPORTED)
+set_target_properties(epee PROPERTIES IMPORTED_LOCATION
+    ${MONERO_BUILD_DIR}/contrib/epee/src/libepee.a)
 
 add_library(rpc_base STATIC IMPORTED)
 set_target_properties(rpc_base PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/rpc/librpc_base.a)
+    ${MONERO_BUILD_DIR}/src/rpc/librpc_base.a)
 
 add_library(net STATIC IMPORTED)
 set_target_properties(net PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/net/libnet.a)
-    
+    ${MONERO_BUILD_DIR}/src/net/libnet.a)
+
 add_library(hardforks STATIC IMPORTED)
 set_target_properties(hardforks PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/hardforks/libhardforks.a)    
-    
+    ${MONERO_BUILD_DIR}/src/hardforks/libhardforks.a)
+
 add_library(easylogging STATIC IMPORTED)
 set_target_properties(easylogging PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/external/easylogging++/libeasylogging.a)
+    ${MONERO_BUILD_DIR}/external/easylogging++/libeasylogging.a)
 
 add_library(cryptonote_core STATIC IMPORTED)
 set_target_properties(cryptonote_core PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/cryptonote_core/libcryptonote_core.a)
-    
+    ${MONERO_BUILD_DIR}/src/cryptonote_core/libcryptonote_core.a)
+
     add_library(cryptonote_protocol STATIC IMPORTED)
 set_target_properties(cryptonote_protocol PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/cryptonote_protocol/libcryptonote_protocol.a)
+    ${MONERO_BUILD_DIR}/src/cryptonote_protocol/libcryptonote_protocol.a)
 
 add_library(cryptonote_basic STATIC IMPORTED)
 set_target_properties(cryptonote_basic PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/cryptonote_basic/libcryptonote_basic.a)
+    ${MONERO_BUILD_DIR}/src/cryptonote_basic/libcryptonote_basic.a)
 
 add_library(cryptonote_format_utils_basic STATIC IMPORTED)
 set_target_properties(cryptonote_format_utils_basic PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/cryptonote_basic/libcryptonote_format_utils_basic.a)
-    
+    ${MONERO_BUILD_DIR}/src/cryptonote_basic/libcryptonote_format_utils_basic.a)
+
 add_library(mnemonics STATIC IMPORTED)
 set_target_properties(mnemonics PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/mnemonics/libmnemonics.a)
+    ${MONERO_BUILD_DIR}/src/mnemonics/libmnemonics.a)
 
 add_library(common STATIC IMPORTED)
 set_target_properties(common PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/common/libcommon.a)
+    ${MONERO_BUILD_DIR}/src/common/libcommon.a)
 
 add_library(cncrypto STATIC IMPORTED)
 set_target_properties(cncrypto PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/crypto/libcncrypto.a)
+    ${MONERO_BUILD_DIR}/src/crypto/libcncrypto.a)
 
 add_library(ringct STATIC IMPORTED)
 set_target_properties(ringct PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/ringct/libringct.a)
+    ${MONERO_BUILD_DIR}/src/ringct/libringct.a)
 
 add_library(ringct_basic STATIC IMPORTED)
 set_target_properties(ringct_basic PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/ringct/libringct_basic.a)
+    ${MONERO_BUILD_DIR}/src/ringct/libringct_basic.a)
 
 add_library(blockchain_db STATIC IMPORTED)
 set_target_properties(blockchain_db PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/blockchain_db/libblockchain_db.a)
+    ${MONERO_BUILD_DIR}/src/blockchain_db/libblockchain_db.a)
 
 add_library(blocks STATIC IMPORTED)
 set_target_properties(blocks PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/blocks/libblocks.a)
+    ${MONERO_BUILD_DIR}/src/blocks/libblocks.a)
 
 add_library(checkpoints STATIC IMPORTED)
 set_target_properties(checkpoints PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/checkpoints/libcheckpoints.a)
+    ${MONERO_BUILD_DIR}/src/checkpoints/libcheckpoints.a)
 
 add_library(device STATIC IMPORTED)
 set_target_properties(device PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/device/libdevice.a)
-    
+    ${MONERO_BUILD_DIR}/src/device/libdevice.a)
+
 add_library(device_trezor STATIC IMPORTED)
 set_target_properties(device_trezor PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/device_trezor/libdevice_trezor.a)
+    ${MONERO_BUILD_DIR}/src/device_trezor/libdevice_trezor.a)
 
 add_library(multisig STATIC IMPORTED)
 set_target_properties(multisig PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/multisig/libmultisig.a)
+    ${MONERO_BUILD_DIR}/src/multisig/libmultisig.a)
 
 add_library(version STATIC IMPORTED)
 set_target_properties(version PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/src/libversion.a)
-    
+    ${MONERO_BUILD_DIR}/src/libversion.a)
+
 add_library(randomx STATIC IMPORTED)
 set_target_properties(randomx PROPERTIES IMPORTED_LOCATION
-    ${MONERO_PROJECT_BUILD}/external/randomx/librandomx.a)
+    ${MONERO_BUILD_DIR}/external/randomx/librandomx.a)
 ]]
 ######################################
-set(monero_src wallet rpc_base net lmdb unbound easylogging cryptonote_core cryptonote_protocol cryptonote_basic cryptonote_format_utils_basic mnemonics ringct ringct_basic common cncrypto blockchain_db blocks checkpoints device device_trezor multisig version randomx epee hardforks cncrypto ${wallet_crypto} 
-${UNBOUND_LIBRARIES} ${Boost_LIBRARIES} ${Protobuf_LIBRARY} ${LibUSB_LIBRARIES} ${OPENSSL_LIBRARIES} ${SODIUM_LIBRARY} ${HIDAPI_LIBRARY} ${EXTRA_LIBRARIES})
+
+set(monero_include_dirs ${MONERO_ROOT_DIR}/contrib/epee/include
+    ${MONERO_ROOT_DIR}/external/
+    ${MONERO_ROOT_DIR}/external/easylogging++
+    ${MONERO_ROOT_DIR}/external/rapidjson/include
+    ${MONERO_SRC_DIR}/
+    ${MONERO_SRC_DIR}/wallet
+    ${MONERO_SRC_DIR}/wallet/api
+    ${MONERO_SRC_DIR}/hardforks
+    ${MONERO_SRC_DIR}/crypto
+    ${MONERO_SRC_DIR}/crypto/crypto_ops_builder/include/
+    ${Protobuf_INCLUDE_DIR}
+    ${Boost_INCLUDE_DIR}
+    ${OPENSSL_INCLUDE_DIR}
+    ${SODIUM_INCLUDE_DIR}
+    #[[${CMAKE_CURRENT_SOURCE_DIR}/external/monero-cpp/external/openssl-sdk/include]]
+    ${HIDAPI_INCLUDE_DIR}
+    ${UNBOUND_INCLUDE_DIR}
+)
+set(monero_src wallet rpc_base net lmdb unbound easylogging cryptonote_core cryptonote_protocol cryptonote_basic cryptonote_format_utils_basic mnemonics ringct ringct_basic common blockchain_db blocks checkpoints device device_trezor cncrypto multisig version randomx epee hardforks ${wallet_crypto}
+${UNBOUND_LIBRARIES} ${Boost_LIBRARIES} ${Protobuf_LIBRARY} ${Abseil_LIBRARY} ${LibUSB_LIBRARIES} ${OPENSSL_LIBRARIES} ${SODIUM_LIBRARY} ${HIDAPI_LIBRARY} ${EXTRA_LIBRARIES})
+
 ######################################
 # monero-cpp (wrapper) v0.5.1 => v0.5.5 => v0.5.10 => v0.6.4 => v0.7.0
-include_directories(${neroshop_root}/external/monero-cpp/src/)
+include_directories(${monero_include_dirs} ${NEROSHOP_ROOT}/external/monero-cpp/src/)
 set(monero_cpp_src libmonero-cpp.a)#set(monero_cpp_src external/monero-cpp/src/utils/gen_utils.cpp external/monero-cpp/src/utils/monero_utils.cpp external/monero-cpp/src/daemon/monero_daemon_model.cpp external/monero-cpp/src/daemon/monero_daemon.cpp external/monero-cpp/src/wallet/monero_wallet_model.cpp external/monero-cpp/src/wallet/monero_wallet_keys.cpp external/monero-cpp/src/wallet/monero_wallet_full.cpp)
 
 ######################################
 # libbcrypt (optional)
-include_directories(${neroshop_root}/external/libbcrypt)
+include_directories(${NEROSHOP_ROOT}/external/libbcrypt)
 set(bcrypt_src libbcrypt.a)#set(bcrypt_src external/libbcrypt/crypt_blowfish/crypt_blowfish.c external/libbcrypt/crypt_blowfish/crypt_gensalt.c external/libbcrypt/crypt_blowfish/wrapper.c external/libbcrypt/bcrypt.c)
 
 ######################################
@@ -360,20 +403,20 @@ if(SQLite3_FOUND)
     set(sqlite_src ${SQLite3_LIBRARY}) # or ${SQLite3_LIBRARIES}
 endif()
 if(NOT SQLite3_FOUND)
-    include_directories(${neroshop_root}/external/sqlite)
-    set(sqlite_src ${neroshop_root}/external/sqlite/sqlite3.c) # amalgamation - runs a bit faster
+    include_directories(${NEROSHOP_ROOT}/external/sqlite)
+    set(sqlite_src ${NEROSHOP_ROOT}/external/sqlite/sqlite3.c) # amalgamation - runs a bit faster
 endif()]]
-include_directories(${neroshop_root}/external/sqlite)
-set(sqlite_src libsqlite3.a)#set(sqlite_src ${neroshop_root}/external/sqlite/sqlite3.c)
+include_directories(${NEROSHOP_ROOT}/external/sqlite)
+set(sqlite_src libsqlite3.a)#set(sqlite_src ${NEROSHOP_ROOT}/external/sqlite/sqlite3.c)
 
 ######################################
 # QR-Code-generator
-include_directories(${neroshop_root}/external/QR-Code-generator/cpp)
-set(qr_code_generator_src libqrcodegen.a)#set(qr_code_generator_src ${neroshop_root}/external/QR-Code-generator/cpp/qrcodegen.cpp) # or ${neroshop_root}/external/QR-Code-generator/c/qrcodegen.c
+include_directories(${NEROSHOP_ROOT}/external/QR-Code-generator/cpp)
+set(qr_code_generator_src libqrcodegen.a)#set(qr_code_generator_src ${NEROSHOP_ROOT}/external/QR-Code-generator/cpp/qrcodegen.cpp) # or ${NEROSHOP_ROOT}/external/QR-Code-generator/c/qrcodegen.c
 
 ######################################
 # json
-include_directories(${neroshop_root}/external/json/single_include)
+include_directories(${NEROSHOP_ROOT}/external/json/single_include)
 
 ######################################
 # curl
@@ -384,162 +427,166 @@ if(CURL_FOUND)
     set(curl_src ${CURL_LIBRARIES})
 endif()
 if(NOT CURL_FOUND)
-    include_directories(${neroshop_root}/external/curl/include ${neroshop_root}/external/curl/lib)
-    set(curl_src ${neroshop_root}/external/curl/lib/.libs/libcurl.a)
+    include_directories(${NEROSHOP_ROOT}/external/curl/include ${NEROSHOP_ROOT}/external/curl/lib)
+    set(curl_src ${NEROSHOP_ROOT}/external/curl/lib/.libs/libcurl.a)
     add_definitions(-DCURL_STATICLIB)
     set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE} -lldap -llber -lnghttp2 -lpsl -lidn2 -lbrotlidec -lzstd -lrtmp") # for Arch (Manjaro) # https://stackoverflow.com/questions/68368557/linking-nghttp2-static-library#comment120830125_68368557
 endif()
 
 ######################################
-# libuv (supports Android :D)
-find_package(LibUV)
-if(LIBUV_FOUND)
-    message(STATUS "Using LibUV: ${LibUV_LIBRARIES} (v${LibUV_VERSION})")
-    include_directories(${LibUV_INCLUDE_DIRS})
-    set(libuv_src ${LibUV_LIBRARIES})
-endif()
-if(NOT LIBUV_FOUND)
-    include_directories(${neroshop_root}/external/libuv/include ${neroshop_root}/external/libuv/src)
-    set(libuv_src ${neroshop_root}/external/libuv/.libs/libuv.a) # In case user chooses to build libuv themselves instead of installing it on the system
-endif()
-
-######################################
-# willemt/raft (BSD and has zero dependencies :D)
-include_directories(${neroshop_root}/external/raft/include)
-set(raft_src libraft.a)#set(raft_src ${neroshop_root}/external/raft/src/raft_log.c ${neroshop_root}/external/raft/src/raft_node.c ${neroshop_root}/external/raft/src/raft_server.c ${neroshop_root}/external/raft/src/raft_server_properties.c)
+# willemt/raft (BSD and has zero dependencies)
+include_directories(${NEROSHOP_ROOT}/external/raft/include)
+set(raft_src libraft.a)#set(raft_src ${NEROSHOP_ROOT}/external/raft/src/raft_log.c ${NEROSHOP_ROOT}/external/raft/src/raft_node.c ${NEROSHOP_ROOT}/external/raft/src/raft_server.c ${NEROSHOP_ROOT}/external/raft/src/raft_server_properties.c)
 
 ######################################
 # stduuid (header-only MIT library for generating uuids)
-include_directories(${neroshop_root}/external/stduuid ${neroshop_root}/external/stduuid/catch ${neroshop_root}/external/stduuid/include)
+include_directories(${NEROSHOP_ROOT}/external/stduuid ${NEROSHOP_ROOT}/external/stduuid/catch ${NEROSHOP_ROOT}/external/stduuid/include)
 
 ######################################
 # linenoise (BSD replacement for GNU readline)
-include_directories(${neroshop_root}/external/linenoise)
+include_directories(${NEROSHOP_ROOT}/external/linenoise)
 set(linenoise_src liblinenoise.a)
 
 ######################################
 # lua
-include_directories(${neroshop_root}/external/lua/src) # v5.4.4
+include_directories(${NEROSHOP_ROOT}/external/lua/src) # v5.4.4
 set(lua_src liblua.a)
 
 ######################################
 # libi2pd (and i2pd_client)
-include_directories(${neroshop_root}/external/i2pd/libi2pd ${neroshop_root}/external/i2pd/libi2pd_client)
+include_directories(${NEROSHOP_ROOT}/external/i2pd/libi2pd ${NEROSHOP_ROOT}/external/i2pd/libi2pd_client)
 set(i2pd_src libi2pd.a libi2pd_client.a)
 
 ######################################
-# i2psam
-#[[include_directories(${neroshop_root}/external/i2psam/)
-set(i2psam_src libi2psam.a)]]
+# fmt
+include_directories(${NEROSHOP_ROOT}/external/fmt/include) # v11.1.4
+set(fmt_src libfmt.a)
 
 ######################################
-# network_test
-set(test_network "network_test")
-add_executable(${test_network} network_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_network} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# network_uv test
-#[[set(test_network_uv "network_uv_test")
-add_executable(${test_network_uv} network_test_uv.cpp ${neroshop_srcs})
-target_link_libraries(${test_network_uv} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${libuv_src} ${curl_src} ${monero_src} ${lua_src})]]
-# utility test
+# subprocess
+include_directories(${NEROSHOP_ROOT}/external/subprocess.h)
+
+######################################
+# protoc-generated .pb.cc files
+if(EXISTS "${NEROSHOP_PROTO_SRC_DIR}/message.pb.cc" AND NEROSHOP_USE_PROTOBUF)
+    set(neroshop_proto_src ${NEROSHOP_PROTO_SRC_DIR}/message.pb.cc)
+    message(STATUS "Found PB files: ${neroshop_proto_src}")
+endif()
+
+######################################
+# All Tests go here...
+
+# Routing Table Concurrency test
+set(test_routing_table "routing_table_concurrency_test")
+add_executable(${test_routing_table} test_routing_table_concurrency.cpp routing_table.cpp)
+target_sources(${test_routing_table} PUBLIC ${neroshop_daemon_src})
+target_link_libraries(${test_routing_table} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${monero_src} #[[${zlib_src}]] ${fmt_src})
+target_compile_definitions(${test_routing_table} PUBLIC NEROSHOP_DEBUG)
+if(NEROSHOP_USE_PROTOBUF)
+    target_compile_definitions(${test_routing_table} PUBLIC NEROSHOP_USE_PROTOBUF)
+endif()
+
+# Utility test
 set(test_utility "utility_test")
-add_executable(${test_utility} utility_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_utility} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# auth_test
-set(test_auth "auth_test")
-add_executable(${test_auth} auth_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_auth} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# uuid_test
+add_executable(${test_utility} utility_test.cpp)
+target_sources(${test_utility} PUBLIC ${neroshop_proto_src} ${neroshop_client_src})
+target_link_libraries(${test_utility} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} #[[${qrcodegen_src}]] ${curl_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} ${lua_src} ${linenoise_src})
+target_compile_definitions(${test_utility} PUBLIC NEROSHOP_DEBUG)
+if(NEROSHOP_USE_PROTOBUF)
+    target_compile_definitions(${test_utility} PUBLIC NEROSHOP_USE_PROTOBUF)
+endif()
+
+# UUID test
 set(test_uuid "uuid_test")
 add_executable(${test_uuid} uuid_test.cpp)
-# qr_code_test
-set(test_qr_code "qr_test")
-add_executable(${test_qr_code} qr_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_qr_code} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# encryption_test
-set(test_crypt "encryption_test")
-add_executable(${test_crypt} encryption_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_crypt} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# signing_test
-set(test_sign "signing_test")
-add_executable(${test_sign} signing_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_sign} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# sign_verify_test
-set(test_sign_verify "sign_verify_test")
-add_executable(${test_sign_verify} sign_verify_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-# Qt gui_test
-set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
-set(CMAKE_AUTOUIC ON)
 
-set(test_gui_qt "gui_qt_test")
-add_executable(${test_gui_qt} main_window.ui main_window.cpp gui_qt_test.cpp ${neroshop_srcs})
-#[[target_]] 
-include_directories(#[[${test_gui_qt} ]] /usr/include/x86_64-linux-gnu/qt5/ /usr/include/x86_64-linux-gnu/qt5/QtWidgets/)
-#target_compile_definitions(${test_gui_qt} PRIVATE )
-target_link_libraries(${test_gui_qt} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
+# Encryption test
+#[[set(test_crypt "encryption_test")
+add_executable(${test_crypt} encryption_test.cpp ${neroshop_client_src})
+target_link_libraries(${test_crypt} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${lua_src})]]
 
-# escrow_test
+# Signing test
+#[[set(test_sign "signing_test")
+add_executable(${test_sign} signing_test.cpp ${neroshop_client_src})
+target_link_libraries(${test_sign} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${lua_src})]]
+
+# Sign-Verify test
+#[[set(test_sign_verify "sign_verify_test")
+add_executable(${test_sign_verify} sign_verify_test.cpp ${neroshop_client_src})
+target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${lua_src})]]
+
+# GUI test (Qt)
+if(NEROSHOP_BUILD_GUI)
+    set(CMAKE_AUTOMOC ON)
+    set(CMAKE_AUTORCC ON)
+    set(CMAKE_AUTOUIC ON)
+    set(test_gui_qt "gui_qt_test")
+    add_executable(${test_gui_qt} main_window.ui main_window.cpp gui_qt_test.cpp)
+    #target_sources(${test_gui_qt} PUBLIC ${neroshop_proto_src} ${NEROSHOP_GUI_SRC_DIR}/main.cpp ${NEROSHOP_GUI_SRC_DIR}/settings_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/wallet_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/user_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/image_loader.cpp ${NEROSHOP_GUI_SRC_DIR}/image_provider.cpp ${NEROSHOP_GUI_SRC_DIR}/wallet_qr_provider.cpp ${NEROSHOP_GUI_SRC_DIR}/currency_rate_provider.cpp ${NEROSHOP_GUI_SRC_DIR}/daemon_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/enum_wrapper.cpp ${NEROSHOP_GUI_SRC_DIR}/proxy_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/notification_manager.cpp ${NEROSHOP_GUI_SRC_DIR}/wallet_node_provider.cpp ${NEROSHOP_GUI_SRC_DIR}/backend.cpp]] ${neroshop_client_src})
+    include_directories(#[[${test_gui_qt} ]] /usr/include/x86_64-linux-gnu/qt5/ /usr/include/x86_64-linux-gnu/qt5/QtWidgets/)
+    target_include_directories(${test_gui_qt} PUBLIC #[[${CMAKE_CURRENT_SOURCE_DIR}/src/]] ${monero_include_dirs} ${monero_cpp_include_dir} ${sqlite_include_dir} ${json_include_dir} ${zlib_include_dir} #[[${i2pd_include_dirs}]] ${fmt_include_dir} ${lua_include_dir} ${qrcodegen_include_dir})
+    target_link_libraries(${test_gui_qt} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${qrcodegen_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} ${lua_src})
+    target_compile_definitions(${test_gui_qt} PUBLIC NEROSHOP_BUILD_GUI)
+    target_compile_definitions(${test_gui_qt} PUBLIC NEROSHOP_DEBUG)
+    if(NEROSHOP_USE_PROTOBUF)
+        target_compile_definitions(${test_gui_qt} PUBLIC NEROSHOP_USE_PROTOBUF)
+    endif()
+endif()
+
+# Escrow test
 set(test_escrow "escrow_test")
-add_executable(${test_escrow} escrow.cpp ${neroshop_srcs})
-target_link_libraries(${test_escrow} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-
-set(test_wallet "wallet_test")
-add_executable(${test_wallet} wallet_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_wallet} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
-
-#[[set(test_i2pd "i2pd_test")
-add_executable(${test_i2pd} i2pd_test.cpp ${neroshop_srcs})
-target_link_libraries(${test_i2pd} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${monero_src} ${lua_src} ${i2pd_src})]]
+add_executable(${test_escrow} escrow.cpp)
+set(neroshop_client_src_no_escrow ${neroshop_client_src})
+list(REMOVE_ITEM neroshop_client_src_no_escrow "${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp" "${NEROSHOP_CORE_SRC_DIR}/market/escrow.hpp")
+target_sources(${test_escrow} PUBLIC ${neroshop_proto_src} ${neroshop_client_src_no_escrow})
+target_link_libraries(${test_escrow} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${fmt_src} ${lua_src})
+if(NEROSHOP_USE_PROTOBUF)
+    target_compile_definitions(${test_escrow} PUBLIC NEROSHOP_USE_PROTOBUF)
+endif()
 
 #[[
 set(test_ "")
-add_executable(${test_} .cpp ${neroshop_srcs})
-target_link_libraries(${test_} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${raft_src} ${curl_src} ${monero_src} ${lua_src})
+add_executable(${test_} .cpp ${neroshop__srcs})
+target_link_libraries(${test_} ${monero_cpp_src} ${sqlite_src} ${qr_code_generator_src} ${curl_src} ${monero_src} ${fmt_src} ${lua_src})
 ]]
 
 ######################################
-# Reminder: only tests that use GUI features should link to X11, OpenGL and GLFW
 if(WIN32)
     set(winsock2_src ws2_32.lib) # -lglfw3 -lgdi32 -lopengl32 -limm32
-    target_link_libraries(${test_network} ${winsock2_src})
+    #target_link_libraries(${test_network} ${winsock2_src})
     #target_link_libraries(${test_network_uv} ${winsock2_src})
     #target_link_libraries(${test_} ${winsock2_src})
 endif()
 
-if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
-    set(posix_src libpthread.so libdl.so libm.so)
-    target_link_libraries(${test_network} ${posix_src})
-    #target_link_libraries(${test_network_uv} ${posix_src})
-    target_link_libraries(${test_utility} ${posix_src})
-    target_link_libraries(${test_auth} ${posix_src})
-    target_link_libraries(${test_qr_code} ${posix_src})
-    target_link_libraries(${test_crypt} ${posix_src})
-    target_link_libraries(${test_sign} ${posix_src})
-    target_link_libraries(${test_sign_verify} ${posix_src})
-    target_link_libraries(${test_gui_qt} ${posix_src})
-    target_link_libraries(${test_escrow} ${posix_src})
-    target_link_libraries(${test_wallet} ${posix_src})
-    #target_link_libraries(${test_i2pd} ${posix_src})
-    #target_link_libraries(${test_} ${posix_src})
-    find_package(X11 REQUIRED)
-    if(X11_FOUND)
-	    #target_link_libraries(${test_} ${X11_LIBRARIES})
-    endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Threads REQUIRED)
+
+    foreach(test_target
+        utility_test
+        #encryption_test
+        #sign_test
+        #sign_verify_test
+        gui_qt_test
+        escrow_test
+        ${test_routing_table}
+    )
+        if(TARGET ${test_target})
+            target_link_libraries(${test_target}
+                Threads::Threads
+                ${CMAKE_DL_LIBS}
+                m
+            )
+        endif()
+    endforeach()
 endif()
 
-#[[set(OpenGL_GL_PREFERENCE "LEGACY") # LEGACY (libGL.so) or GLVND (libOpenGL.so and libGLX.so)
-find_package(OpenGL REQUIRED)
-if(OPENGL_FOUND)
-    #target_compile_definitions(${test_} PRIVATE DOKUN_USE_OPENGL)
-	#target_link_libraries(${test_} ${OPENGL_LIBRARIES})
-endif()]]
-
 # Qt
-find_package(Qt5 COMPONENTS Widgets REQUIRED)
+if(NEROSHOP_BUILD_GUI)
+find_package(Qt5 COMPONENTS Widgets Qml Quick Gui Concurrent REQUIRED)
+qt5_add_resources(neroshop_res ${NEROSHOP_ROOT}/qml.qrc)
 if(Qt5_FOUND)
     message(STATUS "Using Qt5 Qt5::Widgets")
-    target_link_libraries(${test_gui_qt} Qt5::Widgets)
+    target_link_libraries(${test_gui_qt} Qt5::Widgets Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent)
+endif()
 endif()
 # refer to https://doc.qt.io/qt-5/cmake-get-started.html

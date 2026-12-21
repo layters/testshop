@@ -7,9 +7,9 @@ using namespace neroshop;
 
 int main() {
 
-    std::cout << neroshop::string::precision("1.123456789", 9) << std::endl;
-    std::cout << neroshop::string::lower("LOWER") << std::endl;
-    std::cout << neroshop::string::upper("upper") << std::endl;
+    std::cout << neroshop::string_tools::precision("1.123456789", 9) << std::endl;
+    std::cout << neroshop::string_tools::lower("LOWER") << std::endl;
+    std::cout << neroshop::string_tools::upper("upper") << std::endl;
     
     #if defined(__cplusplus) && (__cplusplus >= 201402L) // 14
     std::cout << "This project is using C++ 14\n";

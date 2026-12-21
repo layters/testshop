@@ -11,7 +11,7 @@ void neroshop::Escrow::test_create_multisig_wallet(int M, int N) {
     // create participating wallets
     std::vector<neroshop::Wallet *> wallets = {};
     for(int i = 0; i < N; i++) {
-        neroshop::Wallet *wallet = new neroshop::Wallet();
+        neroshop::Wallet *wallet = new neroshop::Wallet(neroshop::WalletType::Monero);
         wallet->create_random("", "", std::string("multisig_wallet_" + std::to_string(i)));
         wallets.push_back(wallet);
     }
@@ -56,7 +56,7 @@ void neroshop::Escrow::test_create_multisig_wallet(int M, int N) {
     // wallets are now multisig
     for(auto wallet : wallets) {
         std::string primary_address = wallet->get_monero_wallet()->get_address(0, 0);  
-        if(!monero_utils::is_valid_address(primary_address, wallet->get_network_type())) {
+        if(!monero_utils::is_valid_address(primary_address, static_cast<monero::monero_network_type>(wallet->get_network_type()))) {
             throw std::runtime_error("wallet address is not valid!");
         }
         std::cout << "multisig address: " << primary_address << std::endl;
@@ -75,7 +75,7 @@ int main() {
     neroshop::Escrow::test_create_multisig_wallet(2, 2); // funds are gone forever if both buyer and seller do not come to an agreement
     //neroshop::Escrow::test_multisig_participants({nullptr, nullptr}, 2, 3, false);
     
-    /*neroshop::Wallet * wallet = new neroshop::Wallet();
+    /*neroshop::Wallet * wallet = new neroshop::Wallet(neroshop::WalletType::Monero);
     wallet->open("multisig_wallet_1", "");
     // Do something with the wallet ...
     delete wallet;
