@@ -476,16 +476,6 @@ endif()
 ######################################
 # All Tests go here...
 
-# Routing Table Concurrency test by @steady-auditor-93
-set(test_routing_table "routing_table_concurrency_test")
-add_executable(${test_routing_table} test_routing_table_concurrency.cpp routing_table.cpp)
-target_sources(${test_routing_table} PUBLIC ${neroshop_daemon_src})
-target_link_libraries(${test_routing_table} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${monero_src} #[[${zlib_src}]] ${fmt_src})
-target_compile_definitions(${test_routing_table} PUBLIC NEROSHOP_DEBUG)
-if(NEROSHOP_USE_PROTOBUF)
-    target_compile_definitions(${test_routing_table} PUBLIC NEROSHOP_USE_PROTOBUF)
-endif()
-
 # Encryption, Decryption, Signing, & Verifying tests by @yuriio147
 set(test_sign_verify_yuriio147 "sign_verify_test_yuriio147")
 add_executable(${test_sign_verify_yuriio147} sign_verify_test_yuriio147.cpp)

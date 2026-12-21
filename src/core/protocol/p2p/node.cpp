@@ -265,17 +265,23 @@ bool Node::ping(const std::string& destination, uint16_t port) {
 
 //-----------------------------------------------------------------------------
 
-std::vector<Node*> Node::find_node(const std::string& target, int count) const {
+std::vector<std::shared_ptr<Node>> Node::find_node(const std::string& target, int count) const {
     if(!routing_table.get()) {
         return {};
     }
     // Get the nodes from the routing table that are closest to the target (node id or key)
-    std::vector<std::weak_ptr<Node>> closest_weak_nodes = routing_table->find_closest_nodes(target, count);
-    std::vector<Node*> nodes;
+    std::vector<std::weak_ptr<Node>> closest_weak_nodes;
+    try {
+        closest_weak_nodes = routing_table->find_closest_nodes(target, count);
+    } catch (const std::invalid_argument& e) { // target can come from the network
+        log_warn("find_node: invalid target: {}", e.what());
+        return {};
+    }
+    std::vector<std::shared_ptr<Node>> nodes;
 
     for (const auto& weak_node : closest_weak_nodes) {
         if (auto node = weak_node.lock()) { // Safe: avoids dangling pointers :D
-            nodes.push_back(node.get()); // node.get() returns Node*
+            nodes.push_back(std::move(node)); // caller shares ownership
         }
     }
 
@@ -1109,7 +1115,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
 
 
     // Determine which nodes get to put the key-value data in their hash table
-    std::vector<Node *> closest_nodes = find_node(key, NEROSHOP_DHT_REPLICATION_FACTOR); // 5=replication factor
+    std::vector<std::shared_ptr<Node>> closest_nodes = find_node(key, NEROSHOP_DHT_REPLICATION_FACTOR); // 5=replication factor
 
     std::random_device rd;
     std::mt19937 rng(rd());
@@ -1117,8 +1123,8 @@ int Node::send_put(const std::string& key, const std::string& value) {
     //-----------------------------------------------
     // Keep track of the number of nodes to which put messages have been sent
     size_t nodes_sent_count = 0;
-    std::unordered_set<Node*> sent_nodes;
-    std::unordered_set<Node*> failed_nodes;
+    std::unordered_set<std::shared_ptr<Node>> sent_nodes;
+    std::unordered_set<std::shared_ptr<Node>> failed_nodes;
     // Send put message to the closest nodes
     for(auto const& node : closest_nodes) {
         if (node == nullptr) continue;
@@ -1192,8 +1198,8 @@ int Node::send_put(const std::string& key, const std::string& value) {
         std::cout << "Nodes remaining: " << remaining_nodes << " out of " << NEROSHOP_DHT_REPLICATION_FACTOR << "\n";
         std::cout << "Routing table total node count: " << routing_table->get_node_count() << "\n";
 
-        std::vector<Node*> all_nodes = find_node(key, routing_table->get_node_count());
-        std::vector<Node*> replacement_nodes;
+        std::vector<std::shared_ptr<Node>> all_nodes = find_node(key, routing_table->get_node_count());
+        std::vector<std::shared_ptr<Node>> replacement_nodes;
 
         // Iterate over all the nodes in the routing table
         for (const auto& node : all_nodes) {
@@ -1495,7 +1501,7 @@ void Node::send_remove(const std::string& key) {
     #endif
 
 
-    std::vector<Node *> closest_nodes = find_node(key, NEROSHOP_DHT_MAX_CLOSEST_NODES);
+    std::vector<std::shared_ptr<Node>> closest_nodes = find_node(key, NEROSHOP_DHT_MAX_CLOSEST_NODES);
 
     std::random_device rd;
     std::mt19937 rng(rd());
@@ -1756,7 +1762,7 @@ std::deque<Peer> Node::send_get_providers(const std::string& key) {
     (*args_map)["key"] = key;
     #endif
 
-    std::vector<Node *> closest_nodes = find_node(key, NEROSHOP_DHT_MAX_CLOSEST_NODES);
+    std::vector<std::shared_ptr<Node>> closest_nodes = find_node(key, NEROSHOP_DHT_MAX_CLOSEST_NODES);
 
     std::random_device rd;
     std::mt19937 rng(rd());
@@ -1881,7 +1887,7 @@ void Node::refresh() {
                 // Choose a random_id within bucket[i] range to perform refresh on
                 std::string random_id = routing_table->generate_random_hex_string(i);
 
-                std::vector<Node *> closest_nodes = find_node(random_id, NEROSHOP_DHT_MAX_CLOSEST_NODES); // Note: routing_table->find_closest_nodes() which holds a shared_lock is called here
+                std::vector<std::shared_ptr<Node>> closest_nodes = find_node(random_id, NEROSHOP_DHT_MAX_CLOSEST_NODES); // Note: routing_table->find_closest_nodes() which holds a shared_lock is called here
 
                 for(const auto& neighbor : closest_nodes) {
                     log_debug("refresh: Sending FIND_NODE request to {} (bucket: {})", neighbor->get_address(), i);

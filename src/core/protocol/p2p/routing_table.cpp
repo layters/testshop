@@ -24,11 +24,7 @@ xor_id hex_string_to_node_id(const std::string& hex) {
 
     xor_id node_id;
     for (size_t i = 0; i < 32; ++i) {
-        try {
-            node_id[i] = (hex_char_to_byte(hex[2 * i]) << 4) | hex_char_to_byte(hex[2 * i + 1]);
-        } catch (const std::invalid_argument& e) {
-            log_error("hex_string_to_node_id: Error converting hex string: {}", e.what());
-        }
+        node_id[i] = (hex_char_to_byte(hex[2 * i]) << 4) | hex_char_to_byte(hex[2 * i + 1]);
     }
     return node_id;
 }
@@ -243,7 +239,7 @@ bool RoutingTable::remove_node(const std::string& node_addr, uint16_t node_port)
                 if (!node) return false; // safety check
                 const std::string& node_address = node->get_address();
                 log_trace("remove_node: Comparing: [{}] vs [{}]", node_address, node_addr);
-                return node_address == node_addr;
+                return node_address == node_addr && node->get_port() == node_port;
             });
 
         if (it != bucket.nodes.end()) {
@@ -272,6 +268,7 @@ bool RoutingTable::remove_node(const std::string& node_id_hex) { // faster since
     }
 
     int bucket_index = xor_distance_bit_index(id, node_id);
+    if (bucket_index >= BUCKET_COUNT) return false; // own ID
 
     Bucket& bucket = buckets[bucket_index];
     std::unique_lock lock(bucket.mutex);
@@ -306,7 +303,7 @@ std::vector<std::weak_ptr<Node>> RoutingTable::find_closest_nodes(const std::str
 
     struct ScoredNode {
         std::shared_ptr<Node> node;
-        uint32_t distance;
+        xor_id distance; // full XOR; std::array compares most significant byte first
         bool operator<(const ScoredNode& other) const {
             return distance < other.distance;
         }
@@ -319,8 +316,9 @@ std::vector<std::weak_ptr<Node>> RoutingTable::find_closest_nodes(const std::str
         std::shared_lock lock(bucket.mutex);
         for (const auto& node_ptr : bucket.nodes) {
             if (!node_ptr) continue;
-            uint32_t dist = xor_distance_bit_index(target_id, hex_string_to_node_id(node_ptr->get_id()));
-            if (dist == 256) continue; // Skip if distance is 256 (to prevent node from returning itself in the find_node response)
+            xor_id dist = hex_string_to_node_id(node_ptr->get_id());
+            if (dist == target_id) continue; // never return the target itself
+            for (size_t b = 0; b < dist.size(); ++b) dist[b] ^= target_id[b];
             scored_nodes.push_back({ node_ptr, dist });
         }
     }
@@ -340,6 +338,7 @@ std::vector<std::weak_ptr<Node>> RoutingTable::find_closest_nodes(const std::str
 std::weak_ptr<Node> RoutingTable::get_node(const std::string& node_id_hex) const {
     xor_id node_id = hex_string_to_node_id(node_id_hex);
     int bucket_index = xor_distance_bit_index(id, node_id);
+    if (bucket_index >= BUCKET_COUNT) return {}; // own ID
 
     const Bucket& bucket = buckets[bucket_index];
     std::shared_lock lock(bucket.mutex);
@@ -443,7 +442,7 @@ bool RoutingTable::has_node(const std::string& address, uint16_t port) {
         for (const auto& node : bucket.nodes) {
             if (!node) continue;
             const std::string& node_address = node->get_address();
-            if (node_address == address) {
+            if (node_address == address && node->get_port() == port) {
                 ////log_debug("has_node: {} found in bucket[{}]", address, i);
                 return true;
             }
@@ -457,6 +456,7 @@ bool RoutingTable::has_node(const std::string& address, uint16_t port) {
 bool RoutingTable::has_node(const std::string& node_id_hex) { // faster since it doesn't loop through all 256 buckets
     xor_id node_id = hex_string_to_node_id(node_id_hex);
     int bucket_index = xor_distance_bit_index(id, node_id);
+    if (bucket_index >= BUCKET_COUNT) return false; // own ID
 
     const Bucket& bucket = buckets[bucket_index];
     std::shared_lock lock(bucket.mutex);
