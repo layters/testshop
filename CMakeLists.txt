@@ -481,6 +481,7 @@ set(neroshop_protocol_src
     ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/key_mapper.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/node.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/routing_table.cpp 
+    ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/image_transfer.cpp
     ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp 
     #${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/lxmf.cpp
