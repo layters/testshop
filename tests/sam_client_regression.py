@@ -85,7 +85,7 @@ def main():
     source = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'src/core/network/sam_client.cpp'
     with tempfile.TemporaryDirectory() as build:
         executable = Path(build) / 'sam-regression'
-        subprocess.run([os.environ.get('CXX', 'g++'), '-std=c++17', '-I',
+        subprocess.run([os.environ.get('CXX', 'g++'), '-std=c++17', '-pthread', '-I',
                         str(ROOT / 'src/core/network'), str(source),
                         str(ROOT / 'tests/sam_client_regression.cpp'), '-lcrypto',
                         '-o', str(executable)], check=True)

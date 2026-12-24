@@ -6,6 +6,8 @@
 #include <fstream>
 #include <filesystem>
 #include <thread>
+#include <stdexcept>
+#include <cstdlib> // std::strtoul
 
 #include <openssl/sha.h>
 #include <openssl/bio.h>
@@ -299,6 +301,10 @@ SamReply SamClient::send_sam_command(const std::string& command, int sockfd) {
     std::cout << "\033[93m" << command << "\033[0m\n";
     
     std::string reply = read_sam_reply(sockfd);
+    while (reply.compare(0, 4, "PING") == 0) { // SAM 3.2+ routers may ping at any time, this is not our reply
+        send_line(sockfd, get_pong(reply));
+        reply = read_sam_reply(sockfd);
+    }
     std::cout << reply << "\n";
 
     // Return SamReply with both result and raw reply (not all replies have a "RESULT=")
@@ -364,6 +370,11 @@ void SamClient::session_create() {
         session_close();
         exit(1);
     }
+
+    // From here on the router ends the session unless its PINGs are answered,
+    // so the control socket needs a reader for as long as the session exists
+    session_alive = true;
+    control_thread = std::thread(&SamClient::control_loop, this);
 }
 
 //-----------------------------------------------------------------------------
@@ -371,12 +382,153 @@ void SamClient::session_create() {
 void SamClient::session_close() {
     if(session_socket >= 0) {
         ::shutdown(session_socket, SHUT_RDWR); // Tell the peer "we're done" // SHUT_RDWR means disallow sending and receiving
+        if(control_thread.joinable()) {
+            control_thread.join(); // shutdown() has woken it up. Must be gone before the descriptor is released
+        }
         ::close(session_socket);               // Actually release the socket
         session_socket = -1;
         #ifdef NEROSHOP_DEBUG
         std::cout << "SAM session (" << get_nickname() << ") closed\n";//log_debug("SAM: Session {}{}{} closed", color_yellow, get_nickname(), color_reset);
         #endif
     }
+}
+
+//-----------------------------------------------------------------------------
+
+bool SamClient::is_session_alive() const {
+    return session_alive;
+}
+
+//-----------------------------------------------------------------------------
+
+bool SamClient::send_line(int sockfd, const std::string& line) {
+    size_t sent = 0;
+    while (sent < line.size()) {
+        // MSG_NOSIGNAL: a router that went away must not kill the process with SIGPIPE
+        ssize_t n = ::send(sockfd, line.data() + sent, line.size() - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+//-----------------------------------------------------------------------------
+
+// "PING[ $text]" has to be answered with "PONG[ $text]"
+std::string SamClient::get_pong(const std::string& ping) {
+    return "PONG" + ping.substr(4) + "\n";
+}
+
+//-----------------------------------------------------------------------------
+
+void SamClient::control_loop() {
+    std::string buffer;
+    char chunk[1024];
+    while (true) {
+        ssize_t n = ::recv(session_socket, chunk, sizeof(chunk), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break; // Closed by the router or by session_close()
+        buffer.append(chunk, static_cast<size_t>(n));
+
+        size_t eol;
+        while ((eol = buffer.find('\n')) != std::string::npos) {
+            std::string line = buffer.substr(0, eol);
+            buffer.erase(0, eol + 1);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            control_handle_line(line);
+        }
+        if (buffer.size() > SAM_MAX_REPLY_LINE) {
+            std::cerr << "\033[91mSAM reply is too long\033[0m\n";
+            break;
+        }
+    }
+
+    session_alive = false;
+}
+
+//-----------------------------------------------------------------------------
+
+void SamClient::control_handle_line(const std::string& line) {
+    std::istringstream iss(line);
+    std::string command, subcommand;
+    iss >> command >> subcommand;
+
+    if (command == "PING") {
+        send_line(session_socket, get_pong(line));
+    } else if (command == "SESSION" && subcommand == "STATUS") {
+        // Only sent on failure once the session exists. The router closes the socket right after
+        std::cerr << "\033[91m" << line << "\033[0m\n";
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+std::string SamClient::lookup_command(int sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const {
+    if (!send_line(sockfd, command)) throw std::runtime_error("Failed to send command to SAM bridge");
+
+    std::string reply;
+    char chunk[1024];
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (!session_alive) throw std::runtime_error("SAM session is closed");
+        pollfd pfd = { sockfd, POLLIN, 0 };
+        if (::poll(&pfd, 1, 100) <= 0) continue; // wake up regularly so that session_close() is not held up
+        ssize_t n = ::recv(sockfd, chunk, sizeof(chunk), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) throw std::runtime_error("SAM bridge closed the connection");
+        reply.append(chunk, static_cast<size_t>(n));
+        const auto eol = reply.find('\n');
+        if (eol != std::string::npos) return reply.substr(0, eol);
+        if (reply.size() > SAM_MAX_REPLY_LINE) throw std::runtime_error("SAM reply is too long");
+    }
+    throw std::runtime_error("Timed out waiting for SAM bridge");
+}
+
+//-----------------------------------------------------------------------------
+
+std::string SamClient::naming_lookup(const std::string& name, std::chrono::milliseconds timeout) {
+    if (name.empty() || name.find_first_of(" \t\r\n") != std::string::npos) {
+        throw std::runtime_error("Invalid I2P name");
+    }
+    { // scoped lock
+        std::lock_guard<std::mutex> lock(resolved_mutex);
+        auto resolved = resolved_names.find(name);
+        if (resolved != resolved_names.end()) return resolved->second;
+    }
+    if (!session_alive) throw std::runtime_error("SAM session is closed");
+
+    // Every lookup has its own connection. On a shared one, i2pd silently drops commands that
+    // arrive while it is busy with a previous lookup, and one offline peer would delay all others
+    struct Socket {
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        ~Socket() { if (fd >= 0) ::close(fd); }
+    } sock;
+    sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(SAM_DEFAULT_PORT_TCP);
+    inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &addr.sin_addr);
+    if (sock.fd < 0 || ::connect(sock.fd, (sockaddr*)&addr, sizeof(addr)) < 0) {
+        throw std::runtime_error("Error connecting to SAM bridge");
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    std::string reply = lookup_command(sock.fd, "HELLO VERSION MIN=3.1 MAX=3.3\n", deadline);
+    if (get_result(reply) != SamResultType::Ok) throw std::runtime_error("SAM handshake failed: " + reply);
+    reply = lookup_command(sock.fd, "NAMING LOOKUP NAME=" + name + "\n", deadline);
+    const std::string destination = parse_sam_reply(reply)["VALUE"];
+    if (get_result(reply) != SamResultType::Ok || destination.empty()) {
+        throw std::runtime_error("Could not resolve " + name + ": " + get_result_as_string(get_result(reply)));
+    }
+    cache_destination(name, destination);
+    return destination;
+}
+
+//-----------------------------------------------------------------------------
+
+void SamClient::cache_destination(const std::string& name, const std::string& destination) {
+    std::lock_guard<std::mutex> lock(resolved_mutex);
+    if (resolved_names.size() >= SAM_MAX_CACHED_NAMES) resolved_names.clear(); // anyone can send us datagrams from new addresses
+    resolved_names[name] = destination;
 }
 
 //-----------------------------------------------------------------------------
@@ -437,7 +589,13 @@ void SamClient::send_raw_datagram(const std::string& destination, const uint8_t*
         throw std::runtime_error("not in DATAGRAM session mode");
     }
 
-    std::string header = "3.0 " + nickname + " " + destination + "\n";
+    // Java I2P and i2pd >= 2.59 resolve names in the header themselves, older i2pd only
+    // takes a base64 destination there ("Identity: Buffer length 45 is too small")
+    const std::string suffix = ".i2p";
+    const bool is_name = destination.size() > suffix.size() &&
+        destination.compare(destination.size() - suffix.size(), suffix.size(), suffix) == 0;
+
+    std::string header = "3.0 " + nickname + " " + (is_name ? naming_lookup(destination) : destination) + "\n";
 
     std::vector<uint8_t> datagram;
     datagram.reserve(header.size() + size);
@@ -470,10 +628,10 @@ std::vector<uint8_t> SamClient::datagram_receive() {
         throw std::runtime_error("not in DATAGRAM session mode");
     }
 
-    char buffer[SAM_BUFSIZE] = {0};
+    std::vector<char> buffer(SAM_DATAGRAM_BUFSIZE);
     sockaddr_in sender_addr = {};
     socklen_t addr_len = sizeof(sender_addr);
-    ssize_t received_bytes = ::recvfrom(client_socket, buffer, SAM_BUFSIZE - 1, 0, (sockaddr*)&sender_addr, &addr_len);
+    ssize_t received_bytes = ::recvfrom(client_socket, buffer.data(), buffer.size(), 0, (sockaddr*)&sender_addr, &addr_len);
 
     if (received_bytes < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -483,13 +641,13 @@ std::vector<uint8_t> SamClient::datagram_receive() {
     }
 
     // Optional: parse the payload (depends on SAM protocol specifics)
-    std::string message(buffer, received_bytes);
+    std::string message(buffer.data(), received_bytes);
     std::cout << "Received datagram: " << message << " (" << received_bytes << " bytes): " << std::endl;
 
     // You could parse the SAM message format here if needed
     // e.g., extract source/destination/payload, etc.
     
-    return std::vector<uint8_t>(buffer, buffer + received_bytes);
+    return std::vector<uint8_t>(buffer.begin(), buffer.begin() + received_bytes);
 }
 /*
 std::vector<uint8_t> data = sam_client->datagram_receive();
@@ -512,12 +670,19 @@ SamDatagram SamClient::datagram_parse(const std::string& message) {
     // If payload were a string: datagram.payload = message.substr(header_end + 1);
     datagram.payload = std::vector<uint8_t>(message.begin() + header_end + 1, message.end());
 
-    // Extract destination (everything before " FROM_PORT=")
-    auto from_pos = datagram.header.find(" FROM_PORT=");
-    if (from_pos != std::string::npos) {
-        datagram.destination = datagram.header.substr(0, from_pos);
-    } else {
-        throw std::runtime_error("Malformed SAM header: missing FROM_PORT");
+    // SAM 3.2+: "$destination FROM_PORT=nnn TO_PORT=nnn". SAM 3.1 and every version of i2pd: "$destination"
+    std::istringstream iss(datagram.header);
+    iss >> datagram.destination;
+    if (datagram.destination.empty()) {
+        throw std::runtime_error("Malformed SAM header: missing destination");
+    }
+    std::string option;
+    while (iss >> option) {
+        if (option.compare(0, 10, "FROM_PORT=") == 0) {
+            datagram.from_port = static_cast<uint16_t>(std::strtoul(option.c_str() + 10, nullptr, 10));
+        } else if (option.compare(0, 8, "TO_PORT=") == 0) {
+            datagram.to_port = static_cast<uint16_t>(std::strtoul(option.c_str() + 8, nullptr, 10));
+        }
     }
 
     return datagram;

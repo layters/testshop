@@ -592,22 +592,10 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
         case NetworkType::I2P: {
             if(!sam_client) throw std::runtime_error("SAM client is not connected");
             if(sam_client->get_socket() < 0) throw std::runtime_error("SAM client socket is closed");
+            if(!sam_client->is_session_alive()) throw std::runtime_error("SAM session is closed");
 
-            // Construct SAM header line for datagram
-            std::string header = "3.0 " + sam_client->get_nickname() + " " + destination + "\n";
-
-            // Compose datagram: header + payload
-            std::vector<uint8_t> datagram;
-            datagram.reserve(header.size() + payload.size()); // optional: improves performance
-            datagram.insert(datagram.end(), header.begin(), header.end());
-            datagram.insert(datagram.end(), payload.begin(), payload.end());
-
-            // Send datagram to SAM UDP bridge (port 7655)
-            ssize_t sent_bytes = ::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
-                                          (sockaddr*)&sam_client->server_addr, sizeof(sam_client->server_addr));
-            if (sent_bytes < 0) {
-                throw std::runtime_error("Failed to send datagram to SAM bridge");
-            }
+            // Resolves b32.i2p addresses, then sends the datagram to the SAM UDP bridge (port 7655)
+            sam_client->datagram_send(destination, payload);
 
             log_info("SENT datagram to {}", destination);
             return;
@@ -2549,8 +2537,15 @@ void Node::run_i2p() {
 
     unsigned int threads = std::thread::hardware_concurrency();
     ThreadPool pool(threads);
+    std::vector<char> buffer(SAM_DATAGRAM_BUFSIZE);
+    bool session_lost = false;
 
     while (running) {
+        if(!session_lost && !sam_client->is_session_alive()) {
+            session_lost = true;
+            log_error("run: The I2P router has closed the SAM session. Restart the daemon to rejoin the network");
+        }
+
         fd_set readfds;
         FD_ZERO(&readfds);
         FD_SET(sam_client->get_socket(), &readfds);
@@ -2570,10 +2565,9 @@ void Node::run_i2p() {
         }
 
         if (FD_ISSET(sam_client->get_socket(), &readfds)) {
-            char buffer[SAM_BUFSIZE] = {0};
             sockaddr_in from_addr = {};
             socklen_t addr_len = sizeof(from_addr);
-            ssize_t received_bytes = ::recvfrom(sam_client->get_socket(), buffer, SAM_BUFSIZE - 1, 0, (sockaddr*)&from_addr, &addr_len);
+            ssize_t received_bytes = ::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
 
             if (received_bytes < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -2583,7 +2577,7 @@ void Node::run_i2p() {
                 } else {
                     perror("recvfrom");
                     // Handle actual error
-                    ////continue; // or break (depending on your use case)
+                    continue; // or break (depending on your use case)
                 }
             }
             if (received_bytes == 0) {
@@ -2596,35 +2590,27 @@ void Node::run_i2p() {
             }
 
             // Convert buffer to string (safely)
-            std::string message(buffer, received_bytes);
+            std::string message(buffer.data(), received_bytes);
             std::string sender_ip = inet_ntoa(from_addr.sin_addr);
             int sender_port = ntohs(from_addr.sin_port);
 
-            pool.enqueue([message, sender_ip, sender_port, this, from_addr, addr_len] { // Capture by reference (&) modifies the original variable (use 'mutable' to modify variables captured by value)
+            pool.enqueue([message, sender_ip, sender_port, this] { // Capture by reference (&) modifies the original variable (use 'mutable' to modify variables captured by value)
                 log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_ip, sender_port, message.size()/*received_bytes*/, message);
 
                 // Parse SAM message format and extract destination and payload
-                std::string payload, dest_b64, sender_i2p;
-                auto header_end = message.find('\n');
-                if (header_end != std::string::npos) {
-                    std::string sam_header = message.substr(0, header_end);
-                    payload = message.substr(header_end + 1);
-
-                    ////std::cout << "\033[1;34m[DEBUG]\033[0m Payload (" << payload.size() << " bytes):\n" << payload << "\n";
-
-                    // Get the base64 destination
-                    auto from_pos = sam_header.find(" FROM_PORT=");
-                    dest_b64 = sam_header.substr(0, from_pos);
-
-                    ////std::cout << "\033[1;34m[DEBUG]\033[0m Base64 Destination:\n" << dest_b64 << "\n";
-
+                std::string dest_b64, sender_i2p;
+                std::vector<uint8_t> payload_bytes;
+                try {
+                    SamDatagram datagram = SamClient::datagram_parse(message);
+                    dest_b64 = std::move(datagram.destination);
+                    payload_bytes = std::move(datagram.payload);
                     // Convert base64 destination to I2P address
                     sender_i2p = SamClient::to_i2p_address(dest_b64);
-                } else {
-                    std::cerr << "\033[1;33m[WARN]\033[0m Could not find SAM header line break (\\n)\n";
+                    sam_client->cache_destination(sender_i2p, dest_b64); // the callbacks below send to this address
+                } catch (const std::exception& e) {
+                    log_warn("run: ignoring malformed SAM datagram: {}", e.what());
+                    return;
                 }
-
-                std::vector<uint8_t> payload_bytes(payload.begin(), payload.end());
 
                 //-----------------------------------------------------------
                 // Transition from nlohmann-json to Protobuf
@@ -2642,19 +2628,11 @@ void Node::run_i2p() {
                     // Process query and obtain response bytes
                     std::vector<uint8_t> response = neroshop::rpc::protobuf_process(payload_bytes, *this, false);
 
-                    // Compose SAM header and datagram
-                    std::string header = "3.0 " + sam_client->get_nickname() + " " + dest_b64 + "\n";
-
-                    std::vector<uint8_t> datagram;
-                    datagram.reserve(header.size() + response.size());
-                    datagram.insert(datagram.end(), header.begin(), header.end());
-                    datagram.insert(datagram.end(), response.begin(), response.end());
-
                     // Send response
-                    int bytes_sent = ::sendto(sam_client->get_socket(), datagram.data(), (int)datagram.size(), 0,
-                                             (sockaddr*)&from_addr, addr_len);
-                    if (bytes_sent < 0) {
-                        perror("sendto");
+                    try {
+                        sam_client->datagram_send(dest_b64, response);
+                    } catch (const std::exception& e) {
+                        log_error("run: {}", e.what());
                     }
 
                     // Run callbacks
@@ -2731,24 +2709,8 @@ void Node::run_i2p() {
                         // Process the request & get response as MessagePack bytes
                         std::vector<uint8_t> response = neroshop::rpc::msgpack_process(request_bytes, *this, false);
 
-                        // Compose and send UDP datagram response as before
-                        // ...
-                        // Now we need to construct a new SAM message for the SAM UDP bridge (port 7655)
-                        // Construct SAM header
-                        std::string header = "3.0 " + sam_client->get_nickname() + " " + dest_b64 + "\n";
-
-                        // Compose datagram: header + response
-                        std::vector<uint8_t> datagram;
-                        datagram.reserve(header.size() + response.size()); // optional: improves performance
-                        datagram.insert(datagram.end(), header.begin(), header.end());
-                        datagram.insert(datagram.end(), response.begin(), response.end());
-
-                        // Send back a response to the same from_addr we recvfrom (SAM UDP bridge at port 7655)
-                        int bytes_sent = ::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
-                                        (sockaddr*)&from_addr, addr_len);
-                        if (bytes_sent < 0) {
-                            perror("sendto");
-                        }
+                        // Send response (exceptions are handled below)
+                        sam_client->datagram_send(dest_b64, response);
 
                         // Run callbacks here
                         // ...
