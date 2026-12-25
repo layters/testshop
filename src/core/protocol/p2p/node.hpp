@@ -72,7 +72,8 @@ public:
     std::string send_find_value(const std::string& key);
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
-    void send_map_v2(const std::string& destination, uint16_t port);
+    void send_map_v2(const std::string& destination, uint16_t port, std::unordered_map<std::string, size_t>* announced = nullptr); // Skips what is in announced and adds what the node confirms
+    void announce(Node& peer); // Sends our index to a node in the routing table, except for what it already has
     std::deque<Peer> send_get_providers(const std::string& data_hash);
 
     // DHT Query Types
@@ -173,6 +174,8 @@ private:
     std::string tor_address;
     std::string reticulum_address;
     std::atomic<uint16_t> port_;
+    std::unordered_map<std::string, size_t> announced; // (remote node) key and hash of each value that this node has confirmed
+    std::mutex announced_mutex;
     static NetworkType network_type_;
     std::unordered_map<std::string, std::string> data; // internal hash table that stores key-value pairs 
     mutable std::shared_mutex data_mutex;

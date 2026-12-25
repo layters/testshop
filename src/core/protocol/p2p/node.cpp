@@ -251,6 +251,11 @@ void Node::join() {
         }
     }
 
+    // We are already in the routing tables of the nodes we just pinged, so they will not ask us again. Tell them what we have
+    for (const auto& weak_node : routing_table->get_nodes()) {
+        if (auto node = weak_node.lock()) announce(*node);
+    }
+
     // Print the contents of the routing table
     ////routing_table->print_table();
 }
@@ -1634,7 +1639,7 @@ void Node::send_map(const std::string& destination, uint16_t port) {
 
 //-----------------------------------------------------------------------------
 
-void Node::send_map_v2(const std::string& destination, uint16_t port) {
+void Node::send_map_v2(const std::string& destination, uint16_t port, std::unordered_map<std::string, size_t>* announced) {
     if(is_hardcoded()) return; // Hardcoded nodes cannot run this function
 
     db::Sqlite3 * database = neroshop::get_database();
@@ -1652,10 +1657,6 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
         if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
             log_error("sqlite3_prepare_v2: {}", std::string(sqlite3_errmsg(database->get_handle())));
             return;
-        }
-        // Check if there is any data returned by the statement
-        if(sqlite3_column_count(stmt) > 0) {
-            log_info("{}Sending MAP of hash table from cache ...{}", "\033[35;1m", color_reset);
         }
         // Get all table values row by row
         while(sqlite3_step(stmt) == SQLITE_ROW) {
@@ -1677,6 +1678,17 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
         sqlite3_finalize(stmt);
     } // Mutex released here
 
+    // Skip everything that this node has already confirmed
+    if(announced) {
+        for (const auto& [key, value_hash] : *announced) {
+            auto it = hash_table.find(key);
+            if(it != hash_table.end() && std::hash<std::string>{}(it->second) == value_hash) hash_table.erase(it);
+        }
+    }
+    if(hash_table.empty()) return;
+    log_info("{}Sending MAP of hash table from cache ...{}", "\033[35;1m", color_reset);
+    int timeouts = 0;
+
     //-----------------------------------------------------------
     // Transition from nlohmann-json to Protobuf
     //-----------------------------------------------------------
@@ -1694,6 +1706,7 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
     //-----------------------------------------------------------
     #if defined(NEROSHOP_USE_PROTOBUF)
     for (const auto& [key, value] : hash_table) {
+        if(!running || timeouts >= NEROSHOP_DHT_MAX_HEALTH_CHECKS) return; // The rest is sent on a later heartbeat
         (*args_map)["key"] = key;
         (*args_map)["value"] = value;
         std::string transaction_id = generate_transaction_id();
@@ -1725,6 +1738,7 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
 
         if (future.wait_for(std::chrono::milliseconds(NEROSHOP_DHT_RECV_TIMEOUT)) != std::future_status::ready) {
             log_warn("send_map_v2: Timeout occurred. No response received for transaction ID: {}", transaction_id);
+            timeouts++;
             std::scoped_lock lock(pending_mutex);
             pending_requests.erase(transaction_id);
             continue;
@@ -1733,11 +1747,21 @@ void Node::send_map_v2(const std::string& destination, uint16_t port) {
         std::vector<uint8_t> map_response;
         try {
             map_response = future.get();
+            if(announced) (*announced)[key] = std::hash<std::string>{}(value);
         } catch (const std::exception& e) {
             log_error("send_map_v2: Failed to parse future result for node: {}", destination);
         }
     }
     #endif
+}
+
+//-----------------------------------------------------------------------------
+
+void Node::announce(Node& peer) {
+    std::unique_lock<std::mutex> lock(peer.announced_mutex, std::try_to_lock);
+    if(!lock.owns_lock()) return; // Another thread is already sending to this peer
+
+    send_map_v2(peer.get_address(), peer.get_port(), &peer.announced);
 }
 
 //-----------------------------------------------------------------------------
@@ -2251,6 +2275,7 @@ void Node::heartbeat() {
                 if (pinged) {
                     node->check_counter.store(0);
                     total_successes += 1; // Count this success
+                    announce(*node); // Only sends what is new since the last time
                 } else {
                     node->check_counter.fetch_add(1);
                     total_failures += 1; // Count this failure
@@ -2346,7 +2371,8 @@ void Node::on_ping(const std::vector<uint8_t>& buffer, const std::string& sender
             persist_routing_table(sender_addr, sender_port);
 
             // Announce your node as a data provider to the new node
-            send_map_v2(sender_addr, sender_port);
+            if (auto node = routing_table->get_node(sender_id).lock()) announce(*node);
+            else send_map_v2(sender_addr, sender_port); // Its bucket is full
         }
     }
     #endif
