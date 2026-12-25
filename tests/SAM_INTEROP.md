@@ -19,6 +19,15 @@ Java I2P stops searching for an address for up to two minutes after three
 failures, even if the peer is online by then. `neroshopd` tries once per query,
 because one offline peer must not hold up the others.
 
+Messages that do not mean the session timed out:
+
+- `DUPLICATED_DEST` or `DUPLICATED_ID`: Java I2P needs a second or more to clean
+  up after a client that was just stopped. `session_create()` tries again for
+  about 12 seconds. If it still fails, another program is using the same
+  `i2p.key` or session ID.
+- `The I2P router closed the SAM session`: the router was stopped or restarted.
+  There is no automatic reconnect, restart the program.
+
 `neroshopd` built and parsed datagrams itself in `node.cpp`. It now goes
 through `SamClient`, so it gets the same fixes.
 

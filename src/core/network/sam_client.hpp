@@ -13,6 +13,8 @@ inline constexpr std::size_t SAM_MAX_CACHED_NAMES     = 4096;
 inline constexpr int SAM_DEFAULT_LOOKUP_TIMEOUT       = 15000; // Measured in milliseconds. Routers need several seconds to fetch the lease set of a b32 address
 inline constexpr int SAM_DEFAULT_RESOLVE_TIMEOUT      = 200000; // Measured in milliseconds. A peer that has just been started takes a while to become resolvable. Must outlast 3 attempts plus the 2 minutes below
 inline constexpr int SAM_LOOKUP_INTERVAL              = 20000; // Measured in milliseconds. After 3 failures Java I2P does not search for a key again for up to 2 minutes
+inline constexpr int SAM_CREATE_RETRIES               = 4; // If the router still has a session with our key or ID
+inline constexpr int SAM_CREATE_INTERVAL              = 3000; // Measured in milliseconds
 inline constexpr const char* SAM_DEFAULT_ADDRESS      = "127.0.0.1";
 inline constexpr std::uint16_t SAM_DEFAULT_PORT_TCP   = 7656;
 inline constexpr std::uint16_t SAM_DEFAULT_PORT_UDP   = 7655;
@@ -164,6 +166,7 @@ public:
     // Friends
     friend class Node;
 private:
+    void connect_session_socket();
     static SamReply send_sam_command(const std::string& command, int sockfd);
     static std::string read_sam_reply(int sockfd);
     static std::map<std::string, std::string> parse_sam_reply(const std::string& reply);
@@ -179,6 +182,7 @@ private:
     std::string lookup_command(int sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const;
     std::thread control_thread;
     std::atomic<bool> session_alive{false};
+    std::atomic<bool> closing{false}; // session_close() was called, so the end of the session is no surprise
     std::mutex resolved_mutex; // guards resolved_names
     std::map<std::string, std::string> resolved_names;
     sockaddr_in server_addr;

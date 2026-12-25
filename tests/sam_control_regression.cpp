@@ -103,6 +103,8 @@ int main(int argc, char** argv) {
             }
             for (auto& thread : threads) thread.join();
             require(resolved == 16, "concurrent lookups");
+        } else if (mode == "session-in-use") {
+            require(client.is_session_alive(), "no session after the retry");
         } else if (mode == "router-exit") {
             require(throws([&] { client.naming_lookup(PEER); }), "pending lookup must fail");
             require(!client.is_session_alive(), "session is gone");

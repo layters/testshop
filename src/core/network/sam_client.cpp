@@ -19,18 +19,7 @@ namespace neroshop {
 //-----------------------------------------------------------------------------
 
 SamClient::SamClient(SamSessionStyle style, const std::string& nickname) : session_socket(-1), server_addr({}), style(style), nickname(nickname), client_socket(-1), client_port(((style == SamSessionStyle::Datagram) || (style == SamSessionStyle::Raw)) ? SAM_DEFAULT_CLIENT_UDP : SAM_DEFAULT_CLIENT_TCP) {
-    session_socket = ::socket(AF_INET, SOCK_STREAM, 0); // Always use TCP for the control socket
-    if (session_socket < 0) {
-        throw std::runtime_error("Error creating socket");
-    }
-    // Connect to SAM bridge TCP address + port
-    memset(&server_addr, 0, sizeof(server_addr)); // Clear all bytes to 0
-    server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(SAM_DEFAULT_PORT_TCP); // Always TCP control socket (7656)
-    inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &server_addr.sin_addr);
-    if (::connect(session_socket, (sockaddr*)&server_addr, sizeof(server_addr)) < 0) {
-        throw std::runtime_error("Error connecting to SAM bridge");
-    }
+    connect_session_socket();
     // Re-use server_addr for SAM bridge UDP port
     memset(&server_addr, 0, sizeof(server_addr)); // Clear all bytes to 0
     server_addr.sin_family = AF_INET;
@@ -77,6 +66,27 @@ SamClient::SamClient(SamSessionStyle style, const std::string& nickname) : sessi
     }
     if (fcntl(client_socket, F_SETFL, flags | O_NONBLOCK) == -1) {
         throw std::runtime_error("Failed to set socket to non-blocking mode");
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void SamClient::connect_session_socket() {
+    session_socket = ::socket(AF_INET, SOCK_STREAM, 0); // Always use TCP for the control socket
+    if (session_socket < 0) {
+        throw std::runtime_error("Error creating socket");
+    }
+    // Connect to SAM bridge TCP address + port
+    sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(SAM_DEFAULT_PORT_TCP); // Always TCP control socket (7656)
+    inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &addr.sin_addr);
+    if (::connect(session_socket, (sockaddr*)&addr, sizeof(addr)) < 0) {
+        const std::string reason = strerror(errno);
+        ::close(session_socket);
+        session_socket = -1;
+        throw std::runtime_error("Error connecting to SAM bridge at " + std::string(SAM_DEFAULT_ADDRESS) + ":" + std::to_string(SAM_DEFAULT_PORT_TCP) +
+            " (" + reason + "). Is the I2P router running? Java I2P: SAM has to be started at http://127.0.0.1:7657/configclients");
     }
 }
 
@@ -365,8 +375,26 @@ void SamClient::session_create() {
     std::string command = "SESSION CREATE STYLE=" + style_ + " ID=" + nickname + " DESTINATION=" + private_key + 
         (((style == SamSessionStyle::Datagram) || (style == SamSessionStyle::Raw)) ? " PORT=" + std::to_string(client_port) + " HOST=127.0.0.1" + " i2cp.leaseSetEncType=4,0\n" : " i2cp.leaseSetEncType=4,0\n"); // PORT=$port is required for DATAGRAM* and RAW, invalid for STREAM
     auto reply = send_sam_command(command, session_socket);
+    // Java I2P needs a second or more to clean up after a client that was just stopped, and refuses
+    // its key or ID until then. If only the router behind the SAM bridge still knows the key, the
+    // answer is I2P_ERROR. New connection, because i2pd closes this one after a refusal
+    auto is_duplicate = [&reply] {
+        return reply.result == SamResultType::DuplicatedId || reply.result == SamResultType::DuplicatedDest ||
+            reply.raw_reply.find("duplicate destination") != std::string::npos;
+    };
+    for (int retry = 0; retry < SAM_CREATE_RETRIES && is_duplicate(); ++retry) {
+        std::cerr << "\033[1;33mThe router still has a session with this key or ID, trying again\033[0m\n";
+        std::this_thread::sleep_for(std::chrono::milliseconds(SAM_CREATE_INTERVAL));
+        ::close(session_socket);
+        connect_session_socket();
+        hello(session_socket);
+        reply = send_sam_command(command, session_socket);
+    }
     if(reply.result != SamResultType::Ok) {
         std::cerr << "\033[91m" << reply.raw_reply << "\033[0m\n";
+        if (is_duplicate()) {
+            std::cerr << "\033[91mAnother program on this router is using " << SAM_DEFAULT_PRIVKEY_PATH << " or the ID " << nickname << ". Every program needs its own\033[0m\n";
+        }
         session_close();
         exit(1);
     }
@@ -381,6 +409,7 @@ void SamClient::session_create() {
 
 void SamClient::session_close() {
     if(session_socket >= 0) {
+        closing = true;
         ::shutdown(session_socket, SHUT_RDWR); // Tell the peer "we're done" // SHUT_RDWR means disallow sending and receiving
         if(control_thread.joinable()) {
             control_thread.join(); // shutdown() has woken it up. Must be gone before the descriptor is released
@@ -445,6 +474,9 @@ void SamClient::control_loop() {
     }
 
     session_alive = false;
+    if (!closing) {
+        std::cerr << "\033[91mThe I2P router closed the SAM session (" << nickname << "). Was it stopped or restarted? Restart this program to connect again\033[0m\n";
+    }
 }
 
 //-----------------------------------------------------------------------------

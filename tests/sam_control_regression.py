@@ -53,6 +53,9 @@ class Router:
         assert rest == b'', f'unexpected control traffic: {rest!r}'
 
     def open_session(self, before_status=lambda: None):
+        self.expect_create(f'SESSION STATUS RESULT=OK DESTINATION={PRIVATE}\n', before_status)
+
+    def expect_create(self, status, before_status=lambda: None):
         assert self.lines.readline().startswith(b'HELLO VERSION ')
         self.send(HELLO)
         self.expect('DEST GENERATE SIGNATURE_TYPE=7')
@@ -61,8 +64,7 @@ class Router:
         assert create.startswith('SESSION CREATE STYLE=DATAGRAM '), create
         self.client_port = int(create.split(' PORT=')[1].split()[0])
         before_status()
-        self.send(f'SESSION STATUS RESULT=OK DESTINATION={PRIVATE}\n')
-
+        self.send(status)
 
     def accept_lookup(self, name='peer.b32.i2p'):
         """Lookups must not use the control connection: i2pd only handles the
@@ -195,6 +197,20 @@ def router_exit(router):
         query.expect_close()
 
 
+def session_in_use(router):
+    """Java I2P refuses the key of a client that was stopped a moment ago."""
+    with router:
+        router.expect_create('SESSION STATUS RESULT=DUPLICATED_DEST\n')
+    for status in ('I2P_ERROR MESSAGE="Disconnected from router while waiting for tunnels: duplicate destination"',
+                   f'OK DESTINATION={PRIVATE}'):
+        with Router(router.listener, router.udp) as retry:
+            assert retry.lines.readline().startswith(b'HELLO VERSION ')
+            retry.send(HELLO)
+            assert retry.lines.readline().startswith(b'SESSION CREATE STYLE=DATAGRAM ')
+            retry.send(f'SESSION STATUS RESULT={status}\n')
+            retry.expect_close()
+
+
 def close_while_pending(router):
     router.open_session()
     with router.accept_lookup() as query:
@@ -221,6 +237,7 @@ CASES = {
     'late-peer-close': late_peer_close,
     'lookup-timeout': lookup_timeout,
     'lookup-concurrent': lookup_concurrent,
+    'session-in-use': session_in_use,
     'router-exit': router_exit,
     'close-while-pending': close_while_pending,
     'large': large,
@@ -257,6 +274,9 @@ def run_case(executable, mode, script):
         stderr = result.stderr.decode(errors='replace').strip()
         assert not errors, f'{errors} / client: {stderr}'
         assert result.returncode == 0, f'exit status {result.returncode}: {stderr}'
+        # A lost session must not go unnoticed, but closing it ourselves is no error
+        lost = mode in ('ping', 'ping-during-create', 'router-exit')
+        assert ('closed the SAM session' in stderr) == lost, f'client: {stderr}'
 
 
 def main():
