@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 #include <utility> // std::pair
+#include <mutex>
 #include <shared_mutex>
 
 namespace neroshop {
@@ -19,6 +20,7 @@ public:
     std::pair<std::string, std::string> serialize(); // Converts mapping data to JSON format
 private:
     void clear_cache();
+    std::mutex add_mutex;
     mutable std::shared_mutex user_mutex;
     mutable std::shared_mutex listing_mutex;
     mutable std::shared_mutex order_mutex;
