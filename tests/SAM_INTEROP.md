@@ -17,14 +17,34 @@ every 20 seconds and throws after 200 seconds. Peer B no longer has to be runnin
 first: starting it within a minute of A is enough. The time is that long because
 Java I2P stops searching for an address for up to two minutes after three
 failures, even if the peer is online by then. `neroshopd` tries once per query,
-because one offline peer must not hold up the others.
+because one offline peer must not hold up the others. This does not help if B was
+stopped within the last ten minutes, see below.
+
+## Restarting one side
+
+Start B first, then A. If B is restarted, restart A as well.
+
+If B is restarted while A keeps running, A's datagrams get lost for about nine
+minutes (Java I2P 2.14.1 and 2.10.0, i2pd 3.0.0). A's router keeps B's old lease
+set until it expires and does not look for a new one when sending fails. This is
+the same with the client from before this change. Looking the name up again before
+every datagram or closing the session properly on exit made no difference.
+
+Datagrams get through again within seconds if A is restarted too. On Java I2P it is
+also enough if B sends something to A first, because that carries the new lease set.
+
+Do not start A first if B was stopped a moment ago. A still finds the old lease set,
+so a program that sends only one datagram has to be started again.
+
+With i2pd 2.56.0, wait ten seconds before starting a program again. After three
+seconds the router answered `RESULT=OK`, but the new session never received anything.
 
 Messages that do not mean the session timed out:
 
-- `DUPLICATED_DEST` or `DUPLICATED_ID`: Java I2P needs a second or more to clean
-  up after a client that was just stopped. `session_create()` tries again for
-  about 12 seconds. If it still fails, another program is using the same
-  `i2p.key` or session ID.
+- `DUPLICATED_DEST` or `DUPLICATED_ID`: the router has not cleaned up yet after a
+  client that was just stopped. i2pd 3.0.0 answered this when a client was started
+  again 3 seconds later. `session_create()` tries again for about 12 seconds. If it
+  still fails, another program is using the same `i2p.key` or session ID.
 - `The I2P router closed the SAM session`: the router was stopped or restarted.
   There is no automatic reconnect, restart the program.
 
