@@ -369,6 +369,7 @@ ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms)
 void Socks5Client::adopt_socket(int fd) {
     if (sockfd_ != -1) ::close(sockfd_);
     sockfd_ = fd;
+    connected_.store(fd != -1); // so that send() can be used to reply
 }
 
 //-----------------------------------------------------------------------------
