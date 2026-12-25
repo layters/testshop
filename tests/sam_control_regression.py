@@ -140,6 +140,32 @@ def lookup_failure(router):
     router.expect_close()
 
 
+def late_peer(router):
+    """The peer was started after us, so the router does not find it at first."""
+    router.open_session()
+    with router.accept_lookup() as query:
+        query.send('NAMING REPLY RESULT=KEY_NOT_FOUND NAME=peer.b32.i2p\n')
+        query.expect_close()
+        started = time.monotonic()
+    router.send('PING 1\n')  # must be answered while waiting for the next attempt
+    router.expect('PONG 1')
+    router.listener.settimeout(25)
+    with router.accept_lookup() as query:
+        # Java I2P stops looking up a key after 3 failures in 2 minutes
+        assert time.monotonic() - started > 15, 'retried too fast'
+        query.found()
+    router.expect_datagram('QUFB', b'hello')
+    router.expect_close()
+
+
+def late_peer_close(router):
+    router.open_session()
+    with router.accept_lookup() as query:
+        query.send('NAMING REPLY RESULT=KEY_NOT_FOUND NAME=peer.b32.i2p\n')
+        query.expect_close()
+    router.expect_close()
+
+
 def lookup_timeout(router):
     router.open_session()
     with router.accept_lookup() as query:
@@ -191,6 +217,8 @@ CASES = {
     'ping-during-create': ping_during_create,
     'lookup': lookup,
     'lookup-failure': lookup_failure,
+    'late-peer': late_peer,
+    'late-peer-close': late_peer_close,
     'lookup-timeout': lookup_timeout,
     'lookup-concurrent': lookup_concurrent,
     'router-exit': router_exit,
@@ -222,9 +250,9 @@ def run_case(executable, mode, script):
         if worker:
             worker.start()
         result = subprocess.run([str(executable), mode], cwd=directory,
-                                capture_output=True, timeout=20)
+                                capture_output=True, timeout=40)
         if worker:
-            worker.join(timeout=6)
+            worker.join(timeout=30)
             assert not worker.is_alive(), 'mock router did not stop'
         stderr = result.stderr.decode(errors='replace').strip()
         assert not errors, f'{errors} / client: {stderr}'

@@ -12,6 +12,13 @@ symptoms open.
 | i2pd: datagrams are not received | i2pd forwards datagrams as `$destination\n$payload`. It never adds `FROM_PORT`, not even in 3.0.0, but `datagram_parse()` required it. | The ports are optional and exposed as `from_port`/`to_port`. |
 | i2pd: `SAM: Read error: End of file` on exit | Closing the control socket is how a client ends its SAM session. | None, this is harmless. |
 
+If the router cannot find the peer yet, `datagram_send()` looks it up again
+every 20 seconds and throws after 200 seconds. Peer B no longer has to be running
+first: starting it within a minute of A is enough. The time is that long because
+Java I2P stops searching for an address for up to two minutes after three
+failures, even if the peer is online by then. `neroshopd` tries once per query,
+because one offline peer must not hold up the others.
+
 `neroshopd` built and parsed datagrams itself in `node.cpp`. It now goes
 through `SamClient`, so it gets the same fixes.
 

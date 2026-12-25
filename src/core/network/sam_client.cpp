@@ -525,6 +525,28 @@ std::string SamClient::naming_lookup(const std::string& name, std::chrono::milli
 
 //-----------------------------------------------------------------------------
 
+// Repeats naming_lookup() until the peer can be found
+std::string SamClient::resolve(const std::string& name, std::chrono::milliseconds timeout) {
+    using std::chrono::milliseconds;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (true) {
+        const auto next = std::chrono::steady_clock::now() + milliseconds(SAM_LOOKUP_INTERVAL);
+        const auto left = std::chrono::duration_cast<milliseconds>(deadline - std::chrono::steady_clock::now());
+        try {
+            return naming_lookup(name, std::min(left, milliseconds(SAM_DEFAULT_LOOKUP_TIMEOUT)));
+        } catch (const std::exception& e) {
+            if (!session_alive || next >= deadline) throw;
+            std::cerr << "\033[1;33m" << e.what() << ", trying again\033[0m\n";
+        }
+        while (std::chrono::steady_clock::now() < next) {
+            if (!session_alive) throw std::runtime_error("SAM session is closed");
+            std::this_thread::sleep_for(milliseconds(100)); // wake up regularly so that session_close() is not held up
+        }
+    }
+}
+
+//-----------------------------------------------------------------------------
+
 void SamClient::cache_destination(const std::string& name, const std::string& destination) {
     std::lock_guard<std::mutex> lock(resolved_mutex);
     if (resolved_names.size() >= SAM_MAX_CACHED_NAMES) resolved_names.clear(); // anyone can send us datagrams from new addresses
@@ -584,7 +606,7 @@ The first line of a datagram sent through this port must be in the following for
     $nickname
     $destination
 */
-void SamClient::send_raw_datagram(const std::string& destination, const uint8_t* data, size_t size) {
+void SamClient::send_raw_datagram(const std::string& destination, const uint8_t* data, size_t size, std::chrono::milliseconds resolve_timeout) {
     if (style != SamSessionStyle::Datagram) {
         throw std::runtime_error("not in DATAGRAM session mode");
     }
@@ -595,7 +617,7 @@ void SamClient::send_raw_datagram(const std::string& destination, const uint8_t*
     const bool is_name = destination.size() > suffix.size() &&
         destination.compare(destination.size() - suffix.size(), suffix.size(), suffix) == 0;
 
-    std::string header = "3.0 " + nickname + " " + (is_name ? naming_lookup(destination) : destination) + "\n";
+    std::string header = "3.0 " + nickname + " " + (is_name ? resolve(destination, resolve_timeout) : destination) + "\n";
 
     std::vector<uint8_t> datagram;
     datagram.reserve(header.size() + size);
@@ -611,14 +633,14 @@ void SamClient::send_raw_datagram(const std::string& destination, const uint8_t*
 
 //-----------------------------------------------------------------------------
 
-void SamClient::datagram_send(const std::string& destination, const std::string& payload) {
-    send_raw_datagram(destination, reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+void SamClient::datagram_send(const std::string& destination, const std::string& payload, std::chrono::milliseconds resolve_timeout) {
+    send_raw_datagram(destination, reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), resolve_timeout);
 }
 
 //-----------------------------------------------------------------------------
 
-void SamClient::datagram_send(const std::string& destination, const std::vector<uint8_t>& payload) {
-    send_raw_datagram(destination, payload.data(), payload.size());
+void SamClient::datagram_send(const std::string& destination, const std::vector<uint8_t>& payload, std::chrono::milliseconds resolve_timeout) {
+    send_raw_datagram(destination, payload.data(), payload.size(), resolve_timeout);
 }
 
 //-----------------------------------------------------------------------------

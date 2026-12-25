@@ -11,6 +11,8 @@ inline constexpr std::size_t SAM_DATAGRAM_BUFSIZE     = 65536; // Repliable data
 inline constexpr std::size_t SAM_MAX_REPLY_LINE       = 65536;
 inline constexpr std::size_t SAM_MAX_CACHED_NAMES     = 4096;
 inline constexpr int SAM_DEFAULT_LOOKUP_TIMEOUT       = 15000; // Measured in milliseconds. Routers need several seconds to fetch the lease set of a b32 address
+inline constexpr int SAM_DEFAULT_RESOLVE_TIMEOUT      = 200000; // Measured in milliseconds. A peer that has just been started takes a while to become resolvable. Must outlast 3 attempts plus the 2 minutes below
+inline constexpr int SAM_LOOKUP_INTERVAL              = 20000; // Measured in milliseconds. After 3 failures Java I2P does not search for a key again for up to 2 minutes
 inline constexpr const char* SAM_DEFAULT_ADDRESS      = "127.0.0.1";
 inline constexpr std::uint16_t SAM_DEFAULT_PORT_TCP   = 7656;
 inline constexpr std::uint16_t SAM_DEFAULT_PORT_UDP   = 7655;
@@ -121,8 +123,9 @@ public:
     void stream_accept(bool silent = false);
     void stream_forward(uint16_t port, std::string host = "127.0.0.1", bool silent = false); // use default client TCP port (7666) not SamBridge port (7656)!! // not really used in most apps // whether SILENT is true or false, the SAM bridge always answers with a STREAM STATUS message. // the port is mandatory
     // Datagram
-    void datagram_send(const std::string& destination, const std::string& payload);
-    void datagram_send(const std::string& destination, const std::vector<uint8_t>& payload);
+    // If the destination is a name that is not in the cache, this blocks until it is resolved. Throws if that takes longer than resolve_timeout
+    void datagram_send(const std::string& destination, const std::string& payload, std::chrono::milliseconds resolve_timeout = std::chrono::milliseconds(SAM_DEFAULT_RESOLVE_TIMEOUT));
+    void datagram_send(const std::string& destination, const std::vector<uint8_t>& payload, std::chrono::milliseconds resolve_timeout = std::chrono::milliseconds(SAM_DEFAULT_RESOLVE_TIMEOUT));
     std::vector<uint8_t> datagram_receive(); // non-blocking; empty if no datagram is queued
     static SamDatagram datagram_parse(const std::string& message);
     static SamDatagram datagram_parse(const std::vector<uint8_t>& buffer);
@@ -166,7 +169,8 @@ private:
     static std::map<std::string, std::string> parse_sam_reply(const std::string& reply);
     static std::string generate_session_id();
     static std::string generate_nickname();
-    void send_raw_datagram(const std::string& destination, const uint8_t* data, size_t size);
+    std::string resolve(const std::string& name, std::chrono::milliseconds timeout);
+    void send_raw_datagram(const std::string& destination, const uint8_t* data, size_t size, std::chrono::milliseconds resolve_timeout);
     // Control socket. Once the session exists, control_thread is its only reader
     void control_loop();
     void control_handle_line(const std::string& line);

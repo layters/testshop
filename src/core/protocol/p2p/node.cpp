@@ -595,7 +595,8 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
             if(!sam_client->is_session_alive()) throw std::runtime_error("SAM session is closed");
 
             // Resolves b32.i2p addresses, then sends the datagram to the SAM UDP bridge (port 7655)
-            sam_client->datagram_send(destination, payload);
+            // Only one lookup: queries go to several peers in turn, and any of them may be offline
+            sam_client->datagram_send(destination, payload, std::chrono::milliseconds(SAM_DEFAULT_LOOKUP_TIMEOUT));
 
             log_info("SENT datagram to {}", destination);
             return;

@@ -74,9 +74,21 @@ int main(int argc, char** argv) {
             client.datagram_send("sender.b32.i2p", "known sender");
             require(client.is_session_alive(), "session was closed");
         } else if (mode == "lookup-failure") {
-            require(throws([&] { client.datagram_send(PEER, "lost"); }), "unresolved name must throw");
-            require(throws([&] { client.datagram_send(PEER, "lost"); }), "unanswered lookup must throw");
+            const milliseconds once(SAM_DEFAULT_LOOKUP_TIMEOUT); // what neroshopd uses
+            require(throws([&] { client.datagram_send(PEER, "lost", once); }), "unresolved name must throw");
+            require(throws([&] { client.datagram_send(PEER, "lost", once); }), "unanswered lookup must throw");
             client.datagram_send(PEER, "retry"); // a failure is not cached
+        } else if (mode == "late-peer") {
+            client.datagram_send(PEER, "hello"); // same call as main.cpp in #330, which does not catch anything
+        } else if (mode == "late-peer-close") {
+            std::atomic<bool> threw{false};
+            std::thread sender([&] { threw = throws([&] { client.datagram_send(PEER, "lost"); }); });
+            std::this_thread::sleep_for(milliseconds(1000));
+            const auto start = std::chrono::steady_clock::now();
+            client.session_close();
+            sender.join();
+            require(threw, "send must fail");
+            require(std::chrono::steady_clock::now() - start < milliseconds(2000), "session_close() hangs");
         } else if (mode == "lookup-timeout") {
             require(throws([&] { client.naming_lookup(PEER, milliseconds(1000)); }), "must time out");
             require(client.naming_lookup(PEER, milliseconds(5000)) == "QUFB", "retry must start over");
