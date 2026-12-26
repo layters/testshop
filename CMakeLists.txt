@@ -500,6 +500,8 @@ set(neroshop_tools_src
 set(neroshop_wallet_src 
     ${NEROSHOP_CORE_SRC_DIR}/wallet/wallet.cpp 
     #[[${NEROSHOP_CORE_SRC_DIR}/wallet/monero/monero.cpp]]
+    ${NEROSHOP_CORE_SRC_DIR}/wallet/monero/multisig_file.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/wallet/monero/multisig_wallet.cpp
 )
 
 set(neroshop_client_src ${neroshop_crypto_src} ${neroshop_database_src} ${neroshop_market_src} #[[${neroshop_network_src}]] ${neroshop_price_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${neroshop_tools_src} ${neroshop_wallet_src} ${NEROSHOP_CORE_SRC_DIR}/settings.cpp)

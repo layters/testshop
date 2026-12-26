@@ -344,7 +344,9 @@ neroshop_tools_srcs = [
 ]
 
 neroshop_wallet_srcs = [
-    neroshop_core_src_dir + '/wallet/wallet.cpp'
+    neroshop_core_src_dir + '/wallet/wallet.cpp',
+    neroshop_core_src_dir + '/wallet/monero/multisig_file.cpp',
+    neroshop_core_src_dir + '/wallet/monero/multisig_wallet.cpp'
 ]
 
 neroshop_client_srcs = [
