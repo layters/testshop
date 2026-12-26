@@ -53,8 +53,8 @@ public:
         }
     }
 
-    void join(); // Sends a join message to the bootstrap peer to join the network
-    void join_until_connected(); // Repeats join() until the routing table has a peer or the node is stopped
+    bool join(); // Sends a join message to the bootstrap peer to join the network. False if a peer that it named did not answer
+    void join_until_connected(); // Repeats join() until the routing table has peers, and again when all are lost. Returns when the node is stopped
     void run(); // Main loop that listens for incoming messages
     void republish_once();
     bool validate(const std::string& key, const std::string& value); // Validates data before storing it

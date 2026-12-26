@@ -222,13 +222,14 @@ std::string Node::generate_node_id(const std::string& address, int port) {
 
 //-----------------------------------------------------------------------------
 
-void Node::join() {
+bool Node::join() {
+    bool all_answered = true;
     log_info("{}Joining neroshop network ...{}", color_magenta, color_reset);
 
     std::vector<BootstrapNode> bootstrap_nodes = get_bootstrap_nodes(get_network_type());
 
     for (const auto& bootstrap_node : bootstrap_nodes) {
-        if (!running) return; // Do not delay the exit
+        if (!running) return true; // Do not delay the exit
         // Ping each known node to confirm that it is online - the main bootstrapping primitive. If a node replies, and if there is space in the routing table, it will be inserted.
         if (!ping(bootstrap_node.address, bootstrap_node.port)) {
             log_error("join: failed to ping bootstrap node {}", bootstrap_node.address);
@@ -248,6 +249,7 @@ void Node::join() {
             std::string node_dest = node->get_address();
             uint16_t node_port = node->get_port();
             if(!ping(node_dest, node_port)) {
+                all_answered = false;
                 continue; // Skip the node and continue with the next iteration
             }
             // Process the response and update the routing table if necessary
@@ -257,6 +259,7 @@ void Node::join() {
 
     // Print the contents of the routing table
     ////routing_table->print_table();
+    return all_answered;
 }
 
 //-----------------------------------------------------------------------------
@@ -265,15 +268,22 @@ void Node::join_until_connected() {
     // The first attempt can fail because Tor or I2P is still starting up, the bootstrap node is offline,
     // or the peers it knows are not reachable yet
     auto delay = std::chrono::seconds(5);
+    int incomplete = 0;
     while (running) {
-        join();
-        if (get_peer_count() > 0) break;
-        log_warn("join: No peers yet, trying again in {} seconds", delay.count());
-        auto retry_at = std::chrono::steady_clock::now() + delay;
-        while (running && std::chrono::steady_clock::now() < retry_at) {
+        const bool all_answered = join();
+        // A peer that started at the same time is often not reachable yet. Without another attempt the two may
+        // never get to know each other. But some peers are gone for good, so be content after about 5 minutes
+        const bool joined = get_peer_count() > 0 && (all_answered || ++incomplete >= 7);
+        if (!joined) {
+            log_warn("join: {}, trying again in {} seconds", get_peer_count() > 0 ? "Not all peers answered" : "No peers yet", delay.count());
+        }
+        const auto retry_at = std::chrono::steady_clock::now() + delay;
+        // Once joined, only join again if all peers were lost, which happens after 15 minutes without a network
+        while (running && (joined ? get_peer_count() > 0 : std::chrono::steady_clock::now() < retry_at)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-        delay = std::min(delay * 2, std::chrono::seconds(300));
+        delay = joined ? std::chrono::seconds(5) : std::min(delay * 2, std::chrono::seconds(300));
+        if (joined) incomplete = 0;
     }
 }
 
