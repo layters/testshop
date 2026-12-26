@@ -6,6 +6,7 @@
 
 #include <cstring> // memset
 #include <cassert>
+#include <mutex>
 
 #include <nlohmann/json.hpp>
 
@@ -222,7 +223,11 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
 
 //-----------------------------------------------------------------------------
 
+// A request and its reply must not interleave with those of another thread
+static std::mutex request_mutex;
+
 void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
+    const std::lock_guard<std::mutex> lock(request_mutex); // threads share the connection
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::Query query;
     query.set_version(NEROSHOP_DHT_VERSION);
@@ -259,6 +264,7 @@ void Client::put(const std::string& key, const std::string& value, std::vector<u
 //-----------------------------------------------------------------------------
 
 void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
+    const std::lock_guard<std::mutex> lock(request_mutex); // threads share the connection
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::Query query;
     query.set_version(NEROSHOP_DHT_VERSION);
@@ -294,6 +300,7 @@ void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
 //-----------------------------------------------------------------------------
 
 void Client::set(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
+    const std::lock_guard<std::mutex> lock(request_mutex); // threads share the connection
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::Query query;
     query.set_version(NEROSHOP_DHT_VERSION);
@@ -330,6 +337,7 @@ void Client::set(const std::string& key, const std::string& value, std::vector<u
 //-----------------------------------------------------------------------------
 
 void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
+    const std::lock_guard<std::mutex> lock(request_mutex); // threads share the connection
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::Query query;
     query.set_version(NEROSHOP_DHT_VERSION);
@@ -365,6 +373,7 @@ void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
 //-----------------------------------------------------------------------------
 
 void Client::clear(std::vector<uint8_t>& reply) {
+    const std::lock_guard<std::mutex> lock(request_mutex); // threads share the connection
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::Query query;
     query.set_version(NEROSHOP_DHT_VERSION);
