@@ -73,6 +73,8 @@ Item {
             color: icon.visible ? "black" : ((NeroshopComponents.Style.darkTheme) ? "black" : "white")
             font.pointSize: 10
             text: ""
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: (toastType === NeroshopComponents.Toast.ToastType.Err) ? qsTr("Error: %1").arg(text) : (toastType === NeroshopComponents.Toast.ToastType.Warn) ? qsTr("Warning: %1").arg(text) : text // the icon is the only other cue
             //onTextChanged: console.log("message.contentWidth",message.contentWidth)
         }
     }

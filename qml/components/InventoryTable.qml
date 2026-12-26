@@ -42,6 +42,7 @@ Item {
                 radius: table.titleBoxRadius
                 NeroshopComponents.CheckBox {
                     id: parentBox
+                    Accessible.name: qsTr("Select all items")
                     anchors.centerIn: parent
                     checkState: childGroup.checkState
                     contentItem: null
@@ -197,6 +198,7 @@ Item {
                     id: delegateRow
                     anchors.fill: parent
                     NeroshopComponents.CheckBox {
+                        Accessible.name: qsTr("Select %1").arg(modelData.product_name)
                         x: checkBoxColumn.x + (checkBoxColumn.width - this.width) / 2//checkBoxColumn.x
                         anchors.verticalCenter: parent.verticalCenter
                         ButtonGroup.group: childGroup
@@ -259,6 +261,7 @@ Item {
                         width: children[0].width; height: children[0].height
                         TextField {
                             id: quantityField
+                            Accessible.name: qsTr("Quantity of %1").arg(modelData.product_name)
                             width: contentWidth + 20
                             text: modelData.quantity
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
@@ -300,6 +303,7 @@ Item {
                         }
                         Button {
                             id: saveQuantityButton
+                            Accessible.name: qsTr("Save quantity of %1").arg(modelData.product_name)
                             anchors.right: parent.right
                             anchors.rightMargin: -(width + 5)
                             anchors.verticalCenter: parent.verticalCenter
@@ -349,6 +353,9 @@ Item {
                             timeout: 1000; delay: 0
                         }
                         MouseArea { 
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Remove %1").arg(modelData.product_name)
+                            Accessible.onPressAction: clicked(null)
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
@@ -378,6 +385,9 @@ Item {
                             timeout: 1000; delay: 0
                         }
                         MouseArea {
+                            Accessible.role: Accessible.Button
+                            Accessible.name: editIcon.activated ? qsTr("Stop editing %1").arg(modelData.product_name) : qsTr("Edit %1").arg(modelData.product_name)
+                            Accessible.onPressAction: clicked(null)
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
@@ -394,6 +404,8 @@ Item {
                     // Clock
                     Text {
                         id: expirationIcon
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: message
                         x: /*!editIcon.visible ? (removeButton.x + removeButton.width + 10) : */(editIcon.x + editIcon.width + 10)
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.clock)

@@ -24,6 +24,7 @@ Row {//RowLayout {
         id: backButton
         text: (!showDirectionalIcons) ? qsTr("Previous") : qsTr("%1  Previous").arg(FontAwesome.arrowAltCircleLeft)//.arg(FontAwesome.angleLeft)//qsTr("<")
         width: paginationBar.buttonWidth
+        Accessible.name: qsTr("Previous") // text may carry an icon glyph
         property bool disabled: (paginationBar.currentIndex == 0)//visible: (paginationBar.currentIndex != 0)
         background: Rectangle {
             color: paginationBar.buttonColor
@@ -47,6 +48,7 @@ Row {//RowLayout {
         id: currentPageTextField
         width: 50
         //readOnly: true
+        Accessible.name: qsTr("Page number")
         text: qsTr((parent.currentIndex + 1).toString())
         //horizontalAlignment: TextInput.AlignHCenter
         verticalAlignment: TextInput.AlignVCenter
@@ -64,6 +66,7 @@ Row {//RowLayout {
         id: forwardButton
         text: (!showDirectionalIcons) ? qsTr("Next") : qsTr("Next  %1").arg(FontAwesome.arrowAltCircleRight)//.arg(FontAwesome.angleRight)//qsTr(">")
         width: paginationBar.buttonWidth
+        Accessible.name: qsTr("Next")
         property bool disabled: (paginationBar.currentIndex == (count - 1))
         background: Rectangle {
             color: paginationBar.buttonColor

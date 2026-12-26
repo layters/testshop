@@ -67,6 +67,9 @@ ListView {
                 }
                     
                 MouseArea {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.product_name
+                    Accessible.onPressAction: clicked(null)
                     anchors.fill: parent
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton

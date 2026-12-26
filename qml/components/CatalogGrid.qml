@@ -85,6 +85,9 @@ GridView {
                 }
                     
                 MouseArea {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.product_name
+                    Accessible.onPressAction: clicked(null)
                     anchors.fill: parent
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton
@@ -186,6 +189,7 @@ GridView {
                 
             TextArea {
                 id: productNameText
+                Accessible.ignored: true // the image above already says the name
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter
                 width: parent.width
                 property int maximumHeight: 100
@@ -239,6 +243,7 @@ GridView {
                                 
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
+                        Accessible.name: qsTr("Price in XMR")
                         text: {
                             if(modelData.currency == "XMR") {
                                 return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
@@ -261,6 +266,7 @@ GridView {
                         
                 TextField {
                     id: priceFiat
+                    Accessible.name: qsTr("Price")
                     states: [
                         State {
                             name: "left"
@@ -305,6 +311,8 @@ GridView {
             // TODO: Ratings stars and ratings count
             Rectangle {
                 id: starsRect
+                Accessible.role: Accessible.StaticText
+                Accessible.name: (star_ratings_count <= 0) ? qsTr("No reviews yet") : qsTr("Rating: %1 out of 5, %2 reviews").arg(avg_stars).arg(star_ratings_count)
                 color: "transparent"
                 //border.color: "blue" // <- for debug
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter

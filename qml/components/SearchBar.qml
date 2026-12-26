@@ -17,6 +17,7 @@ Item {
         width: 400; height: 40
         selectByMouse: true
         placeholderText: qsTr("Search")
+        Accessible.name: placeholderText
         
         background: Rectangle { 
             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
@@ -112,6 +113,9 @@ Item {
                 color: hovered ? NeroshopComponents.Style.getColorsFromTheme()[1] : NeroshopComponents.Style.getColorsFromTheme()[0]
                 property bool hovered: false
                 property var popup: suggestionsPopup
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData
+                Accessible.onPressAction: suggestionArea.clicked(null)
                 
                 Text {
                     text: modelData
@@ -124,6 +128,7 @@ Item {
                 }
                 
                 MouseArea {
+                    id: suggestionArea
                     anchors.fill: parent
                     property var popup: parent.popup // propagate popup from delegate into MouseArea scope
                     hoverEnabled: true

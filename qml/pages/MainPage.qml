@@ -416,6 +416,7 @@ Page {
            // wallet file field
             TextField {
                 id: walletFileField
+                Accessible.name: qsTr("Wallet file")
                 width: parent.width
                 height: 50
                 text: (settingsDialog.rememberWallet) ? settingsDialog.lastOpenedWallet : ""//walletFileDialog.file
@@ -511,6 +512,7 @@ Page {
                             Layout.fillHeight: true//width: 500; height: 500
                             TextArea {
                                 id: seedInput
+                                Accessible.name: qsTr("Seed phrase")
                                 wrapMode: TextEdit.Wrap
                                 selectByMouse: true      
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"                  
@@ -525,6 +527,7 @@ Page {
                     
                         TextField {
                             id: walletRestoreHeightField
+                            Accessible.name: qsTr("Restore height")
                             Layout.fillWidth: true
                             Layout.preferredHeight: 50
                             placeholderText: qsTr("Restore Height (default: 1580000)"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -731,6 +734,7 @@ Page {
 
             Button {
                 id: walletPageBackButton
+                Accessible.name: qsTr("Back")
                 anchors.verticalCenter: parent.verticalCenter//Layout.alignment: Qt.AlignVCenter | Qt::AlignRight
                 anchors.left: parent.left
                 anchors.leftMargin: 20
@@ -763,6 +767,7 @@ Page {
             
             Button {
                 id: walletPageNextButton
+                Accessible.name: qsTr("Next")
                 anchors.verticalCenter: parent.verticalCenter//Layout.alignment: Qt.AlignVCenter | Qt::AlignRight
                 anchors.right: parent.right
                 anchors.rightMargin: 20
@@ -868,6 +873,7 @@ Page {
                                     // wallet name creation field
                                     TextField {
                                         id: walletNameField
+                                        Accessible.name: qsTr("Wallet name")
                                         width: parent.parent.width//500
                                         height: 50
                                         placeholderText: qsTr("wallet"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -923,6 +929,7 @@ Page {
                                         // wallet password visibility toggle
                                         Button {
                                             id: walletPasswordVisibilityToggle
+                                            Accessible.name: qsTr("Hide password")
                                             text: (checked) ? FontAwesome.eye : FontAwesome.eyeSlash//icon.source:
                                             anchors.right: parent.right
                                             anchors.rightMargin: 15
@@ -967,6 +974,8 @@ Page {
                                         // wallet password validation status mark
                                         Text {
                                             id: walletPasswordStatusMark
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: (walletPasswordConfirmField.text != walletPasswordField.text) ? qsTr("Passwords do not match") : qsTr("Passwords match")
                                             property string validColor: "#50b954"
                                             property string invalidColor: "#f17982"
                                             anchors.right: parent.right
@@ -1000,6 +1009,7 @@ Page {
                                     // wallet path field
                                     TextField {
                                         id: walletPathField
+                                        Accessible.name: qsTr("Wallet path")
                                         width: parent.parent.width; height: 50
                                         text: walletFolderDialog.folder////(walletNameField.text) ? qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.text) : qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.placeholderText)
                                         color: "#000000"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000" // textColor                
@@ -1093,6 +1103,7 @@ Page {
                             // important wallet message box
                             TextArea {
                                 id: walletMessageArea
+                                Accessible.name: (messageCode == 1) ? qsTr("Warning") : qsTr("Information") // same as the icon
                                 visible: true////false
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout
@@ -1143,6 +1154,7 @@ Page {
                             // wallet seed message box
                             TextArea {
                                 id: seedMessageArea
+                                Accessible.name: (messageCode == 1) ? qsTr("Warning") : qsTr("Information") // same as the icon
                                 visible: (walletSeedRepeater.model != null)
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout
@@ -1195,6 +1207,8 @@ Page {
                                     delegate: Rectangle {
                                         width: 130; height: 40
                                         Text { 
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: text
                                             text: (index + 1) + ".   " + modelData
                                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                             anchors.verticalCenter: parent.verticalCenter//verticalAlignment: Text.AlignVCenter
@@ -1254,6 +1268,7 @@ Page {
 
             Button {
                 id: registrationPageBackButton
+                Accessible.name: qsTr("Back")
                 anchors.verticalCenter: parent.verticalCenter//Layout.alignment: Qt.AlignVCenter | Qt::AlignLeft
                 anchors.left: parent.left
                 anchors.leftMargin: 20
@@ -1309,6 +1324,7 @@ Page {
                         }
                     }
                     Button {
+                        Accessible.name: qsTr("Choose avatar image")
                         text: qsTr("Choose")
                         visible: (avatarImage.status !== Image.Ready)
                         width: parent.width - 20
@@ -1329,6 +1345,7 @@ Page {
                     // Position the close button
                     Button {
                         id: removeAvatarImageButton
+                        Accessible.name: qsTr("Remove avatar image")
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.margins: 8
@@ -1368,6 +1385,7 @@ Page {
             	// optional pseudonym edit
             	TextField {
                 	id: optNameField
+                	Accessible.name: placeholderText
                 	Layout.preferredWidth: 500
                 	Layout.preferredHeight: 50
                 	placeholderText: qsTr("Display name (optional)")

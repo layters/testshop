@@ -30,6 +30,7 @@ ComboBox {
             verticalAlignment: Text.AlignVCenter
         }
         highlighted: control.highlightedIndex === index
+        Accessible.name: contentItem.text
     }
 
     indicator: Rectangle {
@@ -77,6 +78,7 @@ ComboBox {
     }
 
     contentItem: TextField {
+        Accessible.ignored: !control.editable
         leftPadding: 15//0
         //rightPadding: control.indicator.width + control.spacing
         readOnly: !control.editable

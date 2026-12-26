@@ -63,6 +63,8 @@ Page {
                         property string boxColor: "#ffffff"////(NeroshopComponents.Style.darkTheme) ? "#384364" : "#ffffff"
                         // Products (listed)
                         Rectangle {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Products: %1").arg(User.productsCount)
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#e9eefc"
@@ -116,6 +118,8 @@ Page {
                         }
                         // Sales (the total number of completed orders)
                         Rectangle {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Sales: %1").arg("0")
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#eff5ef"
@@ -169,6 +173,8 @@ Page {
                         }
                         // Ratings/Feedback/Reputation
                         Rectangle {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Reputation: %1").arg(User.getReputation() + "%")
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#fffbe5"

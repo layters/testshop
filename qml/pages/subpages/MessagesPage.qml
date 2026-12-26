@@ -95,6 +95,11 @@ Page {
                         }
                     
                         MouseArea {
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: senderNameIdText.text
+                            Accessible.selectable: true
+                            Accessible.selected: senderList.currentIndex === index
+                            Accessible.onPressAction: clicked(null)
                             id: mouseArea
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
@@ -127,6 +132,8 @@ Page {
                 clip: true
 
                 Text {
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
                     visible: (senderList.count < 1)
                     anchors.centerIn: parent
                     text: "No messages found"
@@ -171,6 +178,10 @@ Page {
                                     color: "#4169e1"
                             
                                     MouseArea {
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: qsTr("View profile of %1").arg(senderNameText.text)
+                                        Accessible.description: modelData.sender_id // names can repeat
+                                        Accessible.onPressAction: clicked(null)
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         onClicked: {
@@ -186,6 +197,7 @@ Page {
                     
                             TextArea {
                                 id: contentText
+                                Accessible.name: qsTr("Message from %1").arg(senderNameText.text)
                                 Layout.preferredWidth: parent.width//Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 text: modelData.content

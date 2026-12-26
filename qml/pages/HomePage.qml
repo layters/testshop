@@ -30,6 +30,8 @@ Page {
                 Layout.row: 0 // sets the row position
 
                 NeroshopComponents.BannerItem {
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("Welcome to neroshop. Buy and sell with Monero")
                     Rectangle {
                         id: firstPage
                         anchors.fill: parent
@@ -139,6 +141,9 @@ Page {
                             }
                         }
                         MouseArea { 
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("%1, %2 listings").arg(qsTr(modelData.name)).arg(Backend.getCategoryProductCount(modelData.id))
+                            Accessible.onPressAction: clicked(null)
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
@@ -197,6 +202,9 @@ Page {
                                         }
                                     }
                                     MouseArea {
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: modelData.product_name
+                                        Accessible.onPressAction: clicked(null)
                                         anchors.fill: parent
                                         //hoverEnabled: true
                                         acceptedButtons: Qt.LeftButton

@@ -118,6 +118,11 @@ Item {
                 }
 
                 MouseArea {
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: (typeof modelData !== "object") ? "" : qsTr("%1, %2, distance %3").arg(modelData.address).arg((modelData.status == 2) ? qsTr("Online") : qsTr("Offline")).arg(modelData.distance)
+                    Accessible.selectable: true
+                    Accessible.selected: index === root.selectedIndex
+                    Accessible.onPressAction: clicked(null)
                     anchors.fill: parent
                     hoverEnabled: true
                     onEntered: parent.hovered = true
@@ -140,6 +145,7 @@ Item {
                     
                     Label {
                         id: peerStatusIcon
+                        Accessible.ignored: true // part of the row name
                         text: (typeof modelData !== "object") ? qsTr("\uf1ce") : ((modelData.status == 2) ? qsTr("\uf14a") : qsTr(FontAwesome.squareXmark))
                         color: (typeof modelData !== "object") ? "royalblue" : ((status == 2) ? "#698b22" : "#dd4b4b")
                         font.bold: true
@@ -150,6 +156,7 @@ Item {
 
                     Label {
                         id: peerAddressLabel
+                        Accessible.ignored: true // part of the row name
                         Layout.fillWidth: true
                         text: (typeof modelData !== "object") ? "" : modelData.address//(modelData.address + ":" + modelData.port.toString())
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"//(index === root.selectedIndex) ? "#471d00" : ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000")
@@ -177,6 +184,7 @@ Item {
 
                     Label {
                         id: peerStatusLabel
+                        Accessible.ignored: true // part of the row name
                         visible: statusTitle.visible
                         Layout.minimumWidth: statusTitle.width
                         Layout.maximumWidth: statusTitle.width
@@ -190,6 +198,7 @@ Item {
                     
                     Label {
                         id: peerDistanceLabel
+                        Accessible.ignored: true // part of the row name
                         Layout.minimumWidth: distanceTitle.width
                         Layout.maximumWidth: distanceTitle.width
                         text: (typeof modelData !== "object") ? "- -" : modelData.distance
