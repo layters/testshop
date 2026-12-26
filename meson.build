@@ -299,6 +299,10 @@ neroshop_database_srcs = [
 neroshop_market_srcs = [
     neroshop_core_src_dir + '/market/cart.cpp',
     neroshop_core_src_dir + '/market/escrow.cpp',
+    neroshop_core_src_dir + '/market/escrow_envelope.cpp',
+    neroshop_core_src_dir + '/market/escrow_session.cpp',
+    neroshop_core_src_dir + '/market/escrow_session_adapter.cpp',
+    neroshop_core_src_dir + '/market/escrow_session_factory.cpp',
     neroshop_core_src_dir + '/market/listing.cpp',
     neroshop_core_src_dir + '/market/order.cpp',
     neroshop_core_src_dir + '/market/product.cpp',
