@@ -76,6 +76,8 @@ public:
 	// Interactions with the DHT node, which only exists on the client side via IPC server
 	void put(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
 	void get(const std::string& key, std::vector<uint8_t>& response);
+	void get(const std::string& key, std::vector<uint8_t>& response, int timeout_ms); // for background threads, which can wait until the whole network has been asked
+	void get_local(const std::string& key, std::vector<uint8_t>& response); // only what our own node has, so the answer is immediate
 	void set(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
 	void remove(const std::string& key, std::vector<uint8_t>& response);
 	void clear(std::vector<uint8_t>& response);
@@ -100,7 +102,7 @@ private:
 	bool awaiting_reply = false; // a request timed out and its answer is still to come
 	bool connection_lost = false;
 	// Sends a query and waits for the answer to that query; reply is left empty otherwise
-	void request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms);
+	void request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms = 5000);
 	friend class Server;
 };
 }

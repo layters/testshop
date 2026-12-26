@@ -117,6 +117,27 @@ void rpc_server(const std::string& address) {
 
 //-----------------------------------------------------------------------------
 
+void ipc_session(Node& node, Client& client) {
+    while (node.is_running() && client.is_connected()) { // Keep accepting messages from the client until running is false
+        std::vector<uint8_t> request;
+        // wait for incoming message from client
+        if (client.receive(request, 500) < 0) continue; // No data available right now, or connection closed by client
+        std::vector<uint8_t> response;
+        // Perform both read and write operations on the node object (Node should be thread-safe internally)
+        #if defined(NEROSHOP_USE_MSGPACK)
+        response = neroshop::rpc::msgpack_process(request, node, true);
+        #elif defined(NEROSHOP_USE_PROTOBUF)
+        response = neroshop::rpc::protobuf_process(request, node, true);
+        #else
+        #error "Serialization backend not defined"
+        #endif
+        // Send response to client
+        client.send(response);
+    }
+}
+
+//-----------------------------------------------------------------------------
+
 void ipc_server(Node& node) {
     // Prevent seed node from being accepted by IPC server 
     // since its only meant to act as an initial contact point for new nodes joining the network
@@ -128,42 +149,36 @@ void ipc_server(Node& node) {
     Server server("127.0.0.1", NEROSHOP_IPC_DEFAULT_PORT);
     server.listen();
     
+    // Each connection has its own thread, so a slow "get" only holds up the connection that asked for it
+    std::atomic<int> connections(0);
+    bool had_client = false;
+    auto last_connected = std::chrono::steady_clock::now();
+    
     while (node.is_running()) {
-        if(server.accept()) { // ONLY accepts a single client
-            while (node.is_running()) { // Keep accepting messages from the client until running is false
-                std::vector<uint8_t> request;
-                // wait for incoming message from client
-                int recv_size = server.receive(request);
-                if (recv_size == -1) {
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                        // No data available right now, continue to the next loop iteration
-                        continue;
-                    }
-                }
-                if (recv_size == 0) {
-                    // Republish data before exiting (or in case of client app crashes)
-                    node.republish_once();
-                    // Send signal to stop both DHT and IPC servers
-                    raise(SIGINT);
-                    // Connection closed by client, break out of loop (so we don't process invalid bytes)
-                    break;
-                }
-                std::vector<uint8_t> response;
-                {
-                    // Perform both read and write operations on the node object (Node should be thread-safe internally)
-                    #if defined(NEROSHOP_USE_MSGPACK)
-                    response = neroshop::rpc::msgpack_process(request, node, true);
-                    #elif defined(NEROSHOP_USE_PROTOBUF)
-                    response = neroshop::rpc::protobuf_process(request, node, true);
-                    #else
-                    #error "Serialization backend not defined"
-                    #endif
-                }      
-                // Send response to client
-                server.send(response);
-            }
+        if (connections > 0) last_connected = std::chrono::steady_clock::now();
+        // The client app was closed (or has crashed). It may only be replacing a connection, so wait a little
+        if (had_client && std::chrono::steady_clock::now() - last_connected > std::chrono::seconds(2)) {
+            // Republish data before exiting
+            node.republish_once();
+            // Send signal to stop both DHT and IPC servers
+            raise(SIGINT);
+            break;
         }
-    }  
+        if (connections >= NEROSHOP_IPC_MAX_CONNECTIONS) { // Others wait until one is closed
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            continue;
+        }
+        struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
+        if (::poll(&pfd, 1, 500) <= 0 || !server.accept()) continue;
+        had_client = true;
+        ++connections;
+        std::thread([&node, &connections, client = server.take_client()]() mutable {
+            ipc_session(node, *client);
+            client.reset();
+            --connections; // Nothing after this line, since ipc_server() may return now
+        }).detach();
+    }
+    while (connections > 0) std::this_thread::sleep_for(std::chrono::milliseconds(50)); // They use the node
     // Close the server socket before exiting // TODO: implement SIGINT (Ctrl+C)
     neroshop::log_info("[ipc_server] Closing local IPC server");
     server.close();

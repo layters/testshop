@@ -146,6 +146,13 @@ bool Server::accept() {
     return true;
 }
 ////////////////////
+std::unique_ptr<Client> Server::take_client() {
+    if (clients.empty()) return nullptr;
+    auto client = std::move(clients.back());
+    clients.pop_back();
+    return client;
+}
+////////////////////
 void Server::write(const std::string& message) {
     #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
 	ssize_t write_result = ::write(clients.back()->sockfd, message.c_str(), message.length()/*buffer, strlen(buffer)*/);

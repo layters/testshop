@@ -161,7 +161,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             code = static_cast<int>(DhtResultCode::ParseError);
         } else {
             std::string key = it->second;
-            if (!ipc_mode) {
+            if (!ipc_mode || args_map.count("local") > 0) { // Only what this node has, without asking other nodes
                 std::string value;
                 if (!node.has_key(key)) {
                     if (node.has_key_cached(key)) {

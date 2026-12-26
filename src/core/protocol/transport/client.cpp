@@ -17,7 +17,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 
 //-----------------------------------------------------------------------------
 
-Client::Client(int sockfd, struct sockaddr_in client_addr) {
+Client::Client(int sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
     this->sockfd = sockfd;
     this->addr = client_addr;
 }
@@ -240,7 +240,7 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
 
 //-----------------------------------------------------------------------------
 
-void Client::request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms) {
+void Client::request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms) {
     reply.clear();
     #if defined(NEROSHOP_USE_PROTOBUF)
     std::lock_guard<std::mutex> lock(mutex);
@@ -273,7 +273,7 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
     send(packed_data);
 
     // Receive response
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (true) {
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
         if (receive(response, (remaining > 0) ? static_cast<int>(remaining) : 0) < 0) {
@@ -303,6 +303,18 @@ void Client::put(const std::string& key, const std::string& value, std::vector<u
 
 void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
     request("get", {{"key", key}}, reply, 5000);
+}
+
+//-----------------------------------------------------------------------------
+
+void Client::get_local(const std::string& key, std::vector<uint8_t>& reply) {
+    request("get", {{"key", key}, {"local", "1"}}, reply, 5000);
+}
+
+//-----------------------------------------------------------------------------
+
+void Client::get(const std::string& key, std::vector<uint8_t>& reply, int timeout_ms) {
+    request("get", {{"key", key}}, reply, timeout_ms, timeout_ms);
 }
 
 //-----------------------------------------------------------------------------
