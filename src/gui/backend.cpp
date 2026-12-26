@@ -46,6 +46,7 @@
 #include "../core/protocol/p2p/file_piece_hasher.hpp"
 #include "../core/market/location.hpp"
 #include "currency_rate_provider.hpp"
+#include "search_query.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
 #include <future>
@@ -1224,7 +1225,10 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is NULL");
     
-    std::string command = "SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ?1 OR search_term MATCH ?1 || '*') AND (content = 'listing') LIMIT ?2;";//"SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ? OR search_term LIKE '%' || ? || '%' COLLATE NOCASE) AND (content MATCH 'listing');";//"SELECT DISTINCT key FROM mappings WHERE search_term MATCH ? AND content MATCH 'listing';";
+    std::vector<std::string> words = neroshop::get_search_words(searchTerm);
+    if(words.empty()) return {};
+    
+    std::string command = neroshop::get_search_command(words.size());
     sqlite3_stmt * stmt = nullptr;
     // Prepare (compile) statement
     if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -1233,16 +1237,15 @@ QVariantList neroshop::Backend::getListingsBySearchTerm(const QString& searchTer
     }
     //-------------------------------------------------------
     // Bind value to parameter arguments
-    QByteArray searchTermByteArray = searchTerm.toUtf8(); // Convert QString to std::string equivalent
-    // Wrap searchTerm in double quotes for exact matching tokens with colon
-    std::string quotedSearchTerm = std::string("\"") + searchTermByteArray.constData() + "\"";
-    if(sqlite3_bind_text(stmt, 1, quotedSearchTerm.c_str(), quotedSearchTerm.length(), SQLITE_STATIC) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
-        sqlite3_finalize(stmt);
-        return {};//database->execute("ROLLBACK;"); return {};
-    }        
+    for(size_t i = 0; i < words.size(); i++) {
+        if(sqlite3_bind_text(stmt, i + 2, words[i].c_str(), words[i].length(), SQLITE_STATIC) != SQLITE_OK) {
+            neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
+            sqlite3_finalize(stmt);
+            return {};//database->execute("ROLLBACK;"); return {};
+        }
+    }
     
-    if(sqlite3_bind_int(stmt, 2, NEROSHOP_MAX_SEARCH_RESULTS) != SQLITE_OK) {
+    if(sqlite3_bind_int(stmt, 1, NEROSHOP_MAX_SEARCH_RESULTS) != SQLITE_OK) {
         neroshop::log_error("sqlite3_bind_int: " + std::string(sqlite3_errmsg(database->get_handle())));
         sqlite3_finalize(stmt);
         return {};//database->execute("ROLLBACK;"); return {};
