@@ -337,6 +337,7 @@ QVariantList neroshop::UserManager::getOrders() const {
     sqlite3_finalize(stmt);
     Client * client = Client::get_main_client();
     const auto get = [client](const std::string& key) -> std::string {
+        if (const std::string late = client->take_late_value(key); !late.empty()) return late; // orders never change
         std::vector<uint8_t> response;
         client->get(key, response);
         #if defined(NEROSHOP_USE_PROTOBUF)

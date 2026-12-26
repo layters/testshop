@@ -89,7 +89,8 @@ static bool publish_order(const Order& order, const std::string& key, const std:
     #if defined(NEROSHOP_USE_PROTOBUF)
     const PutResult result = put_with_retry([&] {
         response.clear();
-        Client::get_main_client()->put(key, value, response);
+        // Over Tor the daemon takes longer than usual if one of its peers is gone. A repeated put waits for the same answer
+        Client::get_main_client()->put(key, value, response, 15000);
         return put_result(response);
     });
     if(result == PutResult::Sent || result == PutResult::OnlyHere) return true;

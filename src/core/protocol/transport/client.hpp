@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <string>
 #include <utility> // std::pair
 #include <memory> // std::unique_ptr
@@ -75,7 +76,9 @@ public:
     ssize_t receive_from(std::vector<uint8_t>& message, const struct sockaddr_in& addr); // udp
 	// Interactions with the DHT node, which only exists on the client side via IPC server
 	void put(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
+	void put(const std::string& key, const std::string& value, std::vector<uint8_t>& response, int timeout_ms); // the same again after a timeout goes on waiting for the first answer
 	void get(const std::string& key, std::vector<uint8_t>& response);
+	std::string take_late_value(const std::string& key); // an answer to get() that came after the timeout, once. Only for values that never change
 	void get(const std::string& key, std::vector<uint8_t>& response, int timeout_ms); // for background threads, which can wait until the whole network has been asked
 	void get_local(const std::string& key, std::vector<uint8_t>& response); // only what our own node has, so the answer is immediate
 	void set(const std::string& key, const std::string& value, std::vector<uint8_t>& response);
@@ -100,7 +103,11 @@ private:
 	std::vector<uint8_t> inbox; // received bytes that are not yet a whole message
 	uint64_t last_tid = 0;
 	bool awaiting_reply = false; // a request timed out and its answer is still to come
+	std::string last_method; // of the request that awaiting_reply is about
+	std::vector<std::pair<std::string, std::string>> last_args;
+	std::map<std::string, std::string> late_values; // key -> value
 	bool connection_lost = false;
+	void keep_late_value(const std::string& key, const std::vector<uint8_t>& response);
 	// Sends a query and waits for the answer to that query; reply is left empty otherwise
 	void request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms, int timeout_ms = 5000);
 	friend class Server;
