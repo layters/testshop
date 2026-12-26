@@ -133,7 +133,7 @@ ApplicationWindow {
             } else if(pageStack.currentItem instanceof CatalogPage) {
                 console.log("Current page is Catalog (on back clicked)")
                 lastPushedSource = "qrc:/qml/pages/CatalogPage.qml"
-                lastPushedProperties = pageStack.get(depth - 1).model // still pushes to StackView (:/) but that's ok // Note: pageStack.currentItem.model returns false when compared to `lastPushedProperties` whereas pageStack.get(depth - 1) returns true
+                lastPushedProperties = null
             } else if(pageStack.currentItem instanceof MessagesPage) {
                 console.log("Current page is Messages (on back clicked)")
                 navBar.checkButtonByIndex(2)

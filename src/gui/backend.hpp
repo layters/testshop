@@ -115,8 +115,8 @@ public:
     
     Q_INVOKABLE void createOrder(UserManager * user_manager, const QString& shipping_address);
 
-    bool hasNsfwTag(const QVariantMap& listing);
-    bool isIllicitItem(const QVariantMap& listing);
+    static bool hasNsfwTag(const QVariantMap& listing);
+    static bool isIllicitItem(const QVariantMap& listing);
     
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
