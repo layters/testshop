@@ -54,6 +54,7 @@ public:
     }
 
     void join(); // Sends a join message to the bootstrap peer to join the network
+    void join_until_connected(); // Repeats join() until the routing table has a peer or the node is stopped
     void run(); // Main loop that listens for incoming messages
     void republish_once();
     bool validate(const std::string& key, const std::string& value); // Validates data before storing it
@@ -190,8 +191,12 @@ private:
     std::mutex pending_mutex;
     // Connection pool
     std::unordered_map<std::string, std::unique_ptr<Socks5Client>> tor_peers;
+    std::unordered_map<std::string, std::vector<uint8_t>> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex
     std::mutex tor_peers_mutex;
-    void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port);
+    uint64_t tor_connection_count = 0; // Makes tor_peers keys unique. Guarded by tor_peers_mutex
+    void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port, const std::string& connection);
+    std::vector<uint8_t> frame_tor_message(const std::vector<uint8_t>& payload) const;
+    bool send_tor_reply(const std::string& connection, const std::vector<uint8_t>& payload); // Answers on the connection that the query came from
     void handle_reticulum_message(const std::vector<uint8_t>& message);
     void handle_reticulum_peer_discovered(const std::string& destination_hash_hex);
     void handle_lxmf_message(const std::string& source_hash, const std::string& title, const std::string& content);
