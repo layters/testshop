@@ -287,7 +287,8 @@ cxx_flags += project_link_args
 neroshop_crypto_srcs = [
     neroshop_core_src_dir + '/crypto/rsa.cpp',
     neroshop_core_src_dir + '/crypto/sha256.cpp',
-    neroshop_core_src_dir + '/crypto/sha3.cpp'
+    neroshop_core_src_dir + '/crypto/sha3.cpp',
+    neroshop_core_src_dir + '/market/order_seal.cpp'
 ]
 
 neroshop_database_srcs = [

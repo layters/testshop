@@ -27,6 +27,7 @@ set(neroshop_market_src
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/order_seal.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/product.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/seller.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/user.cpp

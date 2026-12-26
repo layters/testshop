@@ -438,6 +438,7 @@ set(neroshop_crypto_src
     ${NEROSHOP_CORE_SRC_DIR}/crypto/rsa.cpp
     ${NEROSHOP_CORE_SRC_DIR}/crypto/sha256.cpp
     ${NEROSHOP_CORE_SRC_DIR}/crypto/sha3.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/order_seal.cpp
 )
 
 set(neroshop_database_src 
