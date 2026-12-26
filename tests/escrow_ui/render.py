@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Renders the orders page and the checkout page offscreen with a fake backend,
+saves screenshots and a report of the buttons offered in every state. Exits
+with 1 if a check in check() fails.
+
+    python3 tests/escrow_ui/render.py --out shots
+"""
+
+import argparse
+import http.server
+import json
+import os
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+
+from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
+from PyQt5.QtGui import QFont, QFontDatabase, QGuiApplication
+from PyQt5.QtQml import QQmlApplicationEngine
+from PyQt5.QtQuick import QQuickItem
+from PyQt5.QtTest import QTest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from fake_backend import Settings, User
+from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
+
+ROOT = Path(__file__).resolve().parents[2]
+ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
+CHECKOUT = ROOT / "qml/pages/OrderCheckoutPage.qml"
+ESCROW = "Escrow, 2-of-3 with an arbiter (experimental)"
+MULTISIG = "Multisig, 2-of-2, no arbiter (experimental)"
+DIRECT = "Finalize, pay the seller directly"
+HOST = """
+import QtQuick 2.12
+import QtQuick.Controls 2.12
+import "%s" as NeroshopComponents
+
+ApplicationWindow {
+    id: host
+    visible: true
+    width: %d
+    height: %d
+    color: NeroshopComponents.Style.getColorsFromTheme()[0]
+    Rectangle { anchors.fill: parent; color: host.color; z: -1 }
+    Loader { anchors.fill: parent; source: "%s" }
+}
+"""
+
+warnings = []
+
+
+def wait(ms=80):
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec_()
+
+
+class Page:
+    def __init__(self, page, size, dark=True, **backend):
+        self.user, self.settings = User(**backend), Settings(dark)
+        self.engine = QQmlApplicationEngine()
+        context = self.engine.rootContext()
+        context.setContextProperty("User", self.user)
+        context.setContextProperty("Settings", self.settings)
+        host = HOST % (QUrl.fromLocalFile(str(ROOT / "qml/components")).toString(),
+                       size[0], size[1], QUrl.fromLocalFile(str(page)).toString())
+        self.engine.loadData(host.encode(), QUrl.fromLocalFile(tempfile.gettempdir() + "/Host.qml"))
+        if not self.engine.rootObjects():
+            raise RuntimeError("cannot load " + str(page))
+        self.window = self.engine.rootObjects()[0]
+        wait(200)
+
+    def items(self, root=None):
+        """Visible items, including popups (they live in the window overlay)."""
+        root = root or self.window.contentItem()
+        for child in root.childItems():
+            if child.isVisible():
+                yield child
+                yield from self.items(child)
+
+    def buttons(self):
+        found = []
+        for item in self.items():
+            name = item.metaObject().className()
+            if ("Button" in name or "CheckBox" in name) and item.property("text"):
+                found.append(item)
+        return found
+
+    def button(self, text):
+        for item in self.buttons():
+            if item.property("text") == text:
+                return item
+        return None
+
+    def shows(self, text):
+        return any(text in item.property("text") for item in self.items() if isinstance(item.property("text"), str))
+
+    def click(self, text):
+        item = self.button(text)
+        if item is None:
+            raise AssertionError("no button " + repr(text))
+        centre = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, centre)
+        wait(250)
+
+    def overflowing(self):
+        """Texts that do not fit into the window."""
+        cut = []
+        for item in self.items():
+            text = item.property("text")
+            if not isinstance(text, str) or not text or item.childItems():
+                continue
+            right = item.mapToScene(QPointF(item.width(), 0)).x()
+            if right > self.window.width() + 1 or item.property("truncated"):
+                cut.append(text[:80])
+        return cut
+
+    def shot(self, path):
+        wait()
+        # QQuickWindow.grabWindow() returns nothing with the software renderer offscreen
+        grab = self.window.contentItem().grabToImage()
+        loop = QEventLoop()
+        grab.ready.connect(loop.quit)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec_()
+        if not grab.image().save(str(path)):
+            raise RuntimeError("cannot save " + str(path))
+
+    def close(self):
+        self.window.close()
+        self.engine.deleteLater()
+        wait(20)
+
+
+def check(report):
+    """What the pages must guarantee, on top of being readable in the screenshots."""
+    failed = []
+
+    def expect(condition, message):
+        if not condition:
+            failed.append(message)
+
+    for name, result in report.items():
+        expect(not result["overflowing"], "%s: text does not fit: %s" % (name, result["overflowing"]))
+        if name.startswith("orders_") and name[7:9] in ENABLED:
+            enabled = sorted(text for text, on in result["buttons"] if on and text in MONEY_BUTTONS)
+            expect(enabled == sorted(ENABLED[name[7:9]]), "%s: enabled %s" % (name, enabled))
+        if "address_before" in result:
+            expect(not result["address_before"], name + ": address shown before the backup")
+            expect(result["address_after"], name + ": no address after the backup")
+            expect(result["asked_to_pay"] == result["should_pay"], name + ": wrong request to pay")
+        if name.startswith("click_"):
+            if name.endswith("_confirmed"):
+                expect(len(result["calls"]) == 1, "%s: calls %s" % (name, result["calls"]))
+            else:
+                expect(not result["calls_after_one_click"], name + ": acted without confirmation")
+        if name.startswith("checkout_2of2_after_click"):
+            expect(not result["calls_after_one_click"], name + ": 2-of-2 order without accepting the warning")
+        if name.startswith("checkout_2of2_accepted"):
+            expect(result["calls_after_one_click"] == [["createOrder", 1]], name + ": order not placed")
+        if name.startswith("checkout_") and "expected_calls" in result:
+            expect(result["calls"] == result["expected_calls"], "%s: calls %s" % (name, result["calls"]))
+        if "options" in result:
+            expect(result["options"] == result["expected_options"], "%s: options %s" % (name, result["options"]))
+        if "should_show" in result:
+            expect(not result["missing"], "%s: does not show %s" % (name, result["missing"]))
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", default="shots")
+    out = Path(parser.parse_args().out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    qInstallMessageHandler(lambda mode, context, message: warnings.append(message))
+    app = QGuiApplication(sys.argv[:1])
+    report = {}
+
+    def record(name, page):
+        page.shot(out / (name + ".png"))
+        report[name] = {
+            "buttons": [[b.property("text"), b.isEnabled()] for b in page.buttons()],
+            "overflowing": page.overflowing(),
+        }
+
+    sizes = {"": (1024, 600), "_narrow": (560, 640)}
+    for name, scenario in SCENARIOS.items():
+        for suffix, size in sizes.items():
+            page = Page(ORDERS, size, **scenario)
+            record("orders_" + name + suffix, page)
+            page.close()
+
+    page = Page(ORDERS, (1024, 600), dark=False, **SCENARIOS["08_paid_buyer_can_release"])
+    record("orders_light_theme", page)
+    page.close()
+
+    # What a click on each dangerous action does (first click only)
+    clicks = {
+        "release": ("08_paid_buyer_can_release", "Approve release"),
+        "refund": ("09_paid_seller", "Request refund"),
+        "dispute": ("08_paid_buyer_can_release", "Open dispute"),
+        "rule_buyer": ("13_dispute_arbiter", "Rule for buyer"),
+        "confirm_ruling": ("14_ruling_needs_confirm", "Confirm"),
+        "accept_loss": ("26_money_stays_behind", "Confirm"),
+        "decline": ("03_seller_has_offer", "Decline"),
+        "failed_action": ("18_errors", "Approve release"),
+    }
+    for name, (scenario, button) in clicks.items():
+        for suffix, size in sizes.items():
+            page = Page(ORDERS, size, **SCENARIOS[scenario])
+            page.click(button)
+            record("click_" + name + suffix, page)
+            report["click_" + name + suffix]["calls_after_one_click"] = list(page.user.calls)
+            if page.button("Yes, do it") is not None:
+                page.click("Yes, do it")
+                record("click_" + name + suffix + "_confirmed", page)
+                report["click_" + name + suffix + "_confirmed"]["calls"] = list(page.user.calls)
+            page.close()
+
+    # The address to pay is shown only after the escrow wallet was backed up
+    for suffix, size in sizes.items():
+        for name in ("06_ready_to_pay", "07_deposit_too_small", "27_deposit_gone", "19_two_of_two_warning"):
+            page = Page(ORDERS, size, **SCENARIOS[name])
+            before = page.shows(ADDRESS)
+            page.click("Back up to see the address")
+            record("backup_" + name + suffix, page)
+            page.click("I saved it")
+            record("backup_" + name + suffix + "_saved", page)
+            asked = page.shows("Send exactly") or page.shows("Send only the missing part")
+            report["backup_" + name + suffix].update(address_before=before, address_after=page.shows(ADDRESS),
+                                                      asked_to_pay=asked, should_pay=not name.startswith("27"))
+            if name.startswith("06"):
+                texts = ["5000.000000000006 XMR  |  Escrow", "Send exactly 5000.000000000006 XMR"]
+                report["backup_" + name + suffix + "_saved"].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
+            page.close()
+
+    for suffix, size in sizes.items():
+        page = Page(CHECKOUT, size)
+        record("checkout_2of3" + suffix, page)
+        texts = ["0.5% of each fully funded order", "network fee"]
+        report["checkout_2of3" + suffix].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
+        page.click(MULTISIG)
+        record("checkout_2of2" + suffix, page)
+        page.click("Place order")
+        record("checkout_2of2_after_click" + suffix, page)
+        report["checkout_2of2_after_click" + suffix]["calls_after_one_click"] = list(page.user.calls)
+        page.click("I accept that the money can be locked forever")
+        page.click("Place order")
+        record("checkout_2of2_accepted" + suffix, page)
+        report["checkout_2of2_accepted" + suffix]["calls_after_one_click"] = list(page.user.calls)
+        page.close()
+        # Switched off: one button and always option 0, as before there was escrow
+        page = Page(CHECKOUT, size, enabled=False, problem="must not be asked for")
+        record("checkout_escrow_off" + suffix, page)
+        page.click("Place order")
+        page.click("Place order")
+        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 0]] * 2,
+                                                       options=[b[0] for b in report["checkout_escrow_off" + suffix]["buttons"]],
+                                                       expected_options=["Place order"])
+        page.close()
+
+        # Which options can be picked, which one is picked first, and what a click on "Place order" does then
+        no_escrow, no_multisig, direct = {"Escrow": 'not accepted for "Mug"'}, {"Multisig": 'not accepted for "Lamp"'}, {"Finalize": 'not accepted for "Mug"'}
+        cases = {
+            "all": ({}, "", [True, True, True], [["createOrder", 0]]),
+            "no_direct": (direct, "", [True, True, False], [["createOrder", 0]]),
+            "only_direct": ({**no_escrow, **no_multisig}, "", [False, False, True], []),
+            "only_multisig": ({**no_escrow, **direct}, "", [False, True, False], []),
+            "nothing": ({**no_escrow, **no_multisig, **direct}, "There is no payment option that works for everything in your cart. "
+                        "Order from one seller at a time, or ask the seller to accept another option.", [False] * 3, []),
+            "bad_listing": ({}, "A listing in your cart is not signed by its seller. Do not order it.", [False] * 3, []),
+        }
+        for name, (refused, problem, options, calls) in cases.items():
+            page = Page(CHECKOUT, size, refused=refused, problem=problem)
+            name = "checkout_options_" + name + suffix
+            record(name, page)
+            page.click("Place order")
+            texts = [t for t in [problem, *refused.values()] if t]
+            report[name].update(options=[on for text, on in report[name]["buttons"] if text in (ESCROW, MULTISIG, DIRECT)], expected_options=options,
+                                calls=list(page.user.calls), expected_calls=calls, should_show=texts, missing=[t for t in texts if not page.shows(t)])
+            page.close()
+
+        page = Page(CHECKOUT, size)
+        page.click(DIRECT)
+        record("checkout_direct" + suffix, page)
+        page.click("Place order") # nothing yet
+        page.click("I trust this seller and accept the risk")
+        page.click(ESCROW) # changing the option takes the consent back
+        page.click(DIRECT)
+        page.click("Place order") # still nothing
+        page.click("I trust this seller and accept the risk")
+        page.click("Place order")
+        page.click("Place order") # already placed
+        record("checkout_direct_placed" + suffix, page)
+        texts = ["Order placed."]
+        report["checkout_direct_placed" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]], should_show=texts,
+                                                          missing=[t for t in texts if not page.shows(t)])
+        page.close()
+        page = Page(CHECKOUT, size, failure="The order could not be placed completely.")
+        page.click("Place order")
+        record("checkout_failed" + suffix, page)
+        report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
+        page.close()
+
+        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR  |  Finalize"],
+                            "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
+                            "33_fee_only_for_rulings": ["After a ruling", "receives 1.250000000000"],
+                            "03_seller_has_offer": ["receives 1.243750000000", "0.006250000000 XMR even without a dispute"],
+                            "07_deposit_too_small": ["With the exact deposit", "Short deposits pay no arbiter fee"],
+                            "13_dispute_arbiter": ["With the exact deposit", "Excess may stay locked", "network fee"]}.items():
+            page = Page(ORDERS, size, **SCENARIOS[name])
+            missing = [t for t in texts if not page.shows(t)] + (["no escrow button"] if name[0:2] in ("31", "32") and page.button("Open escrow (experimental)") else [])
+            report["orders_" + name + suffix].update(should_show=texts, missing=missing)
+            page.close()
+
+    for suffix, size in sizes.items():
+        page = Page(ORDERS, size, **SCENARIOS["08_paid_buyer_can_release"])
+        page.click("Approve release")
+        page.click("Go back")
+        expect_nothing = list(page.user.calls)
+        record("cancelled_release" + suffix, page)
+        report["cancelled_release" + suffix]["calls"] = expect_nothing
+        page.close()
+
+    # Text of strangers is never rendered as markup: an <img> would call home, past Tor
+    calls = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append(self.path)
+            self.send_error(404)
+        def log_message(self, *args):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    def markup(name):
+        return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port, name)
+    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
+    offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
+    page = Page(ORDERS, (1024, 600), orders=[sale], escrows=[offer, dict(offer, alarm=markup("alarm"))])
+    wait(400)
+    page.click("Decline")
+    wait(400)
+    page.close()
+    server.shutdown()
+
+    failures = check(report)
+    failures += ["markup loaded " + path for path in calls]
+    failures += [name + ": Go back still acted" for name, result in report.items()
+                 if name.startswith("cancelled_") and result["calls"]]
+    report["failed_checks"] = failures
+    report["qml_warnings"] = sorted(set(warnings))
+    (out / "report.json").write_text(json.dumps(report, indent=1))
+    print("%d screenshots in %s" % (len(list(out.glob("*.png"))), out))
+    failed = failures + [w for w in warnings if "Error" in w or "is not installed" in w or "Unable to assign" in w]
+    for message in failed:
+        print(message, file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
