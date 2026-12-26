@@ -28,6 +28,9 @@ void KeyMapper::add(const std::string& key, const std::string& value) {
     
     std::string metadata = json["metadata"].get<std::string>();
 
+    // One at a time: sync() ends with clear_cache(), which would drop what another thread is adding right now
+    std::scoped_lock add_lock(add_mutex);
+
     //-----------------------------------------------
     // Note: As long as we have the user id, we can find the user
     if(metadata == "user") {
