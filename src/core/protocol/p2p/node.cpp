@@ -1185,6 +1185,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
             add_provider(key, { node->get_address(), node_port });
         }
 
+        node->announce_retry.store(true); // It is online, so what it missed need not wait for the heartbeat
         sent_nodes.insert(node);
         nodes_sent_count++;
     }
