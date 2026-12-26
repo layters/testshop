@@ -29,6 +29,13 @@ Item {
         interactive: true
         count: view.count
         currentIndex: view.currentIndex
+        delegate: Rectangle {
+            implicitWidth: 8
+            implicitHeight: 8
+            radius: width / 2
+            color: "white"
+            opacity: index === indicator.currentIndex ? 0.95 : 0.4
+        }
     }
     
     Timer {

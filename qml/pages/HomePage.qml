@@ -33,7 +33,14 @@ Page {
                     Rectangle {
                         id: firstPage
                         anchors.fill: parent
-                        color: "blue"
+                        color: "#2b2340"
+
+                        Image {
+                            anchors.fill: parent
+                            source: "qrc:/assets/images/banners/welcome.png"
+                            fillMode: Image.PreserveAspectCrop
+                            mipmap: true
+                        }
 
                         //Image {
                         //    anchors.fill: parent
