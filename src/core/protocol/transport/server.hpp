@@ -88,6 +88,7 @@ private:
     struct sockaddr_in6 addr6;
     struct sockaddr_storage storage;
     std::vector<std::unique_ptr<Client>> clients;
+    std::vector<uint8_t> inbox; // bytes from the current client that are not yet a whole request
     std::string public_ip_address;
     //raft_server_t* raft;
     friend class Node; // node can now access the server's private members

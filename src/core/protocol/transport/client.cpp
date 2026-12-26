@@ -82,6 +82,10 @@ bool Client::connect(uint16_t port, std::string address) {
             continue;
         }
         freeaddrinfo(result);
+        std::lock_guard<std::mutex> lock(mutex);
+        inbox.clear();
+        awaiting_reply = false;
+        connection_lost = false;
         return true;  // Return true immediately after a successful connection
     }
 
@@ -147,9 +151,20 @@ std::string Client::read()
 void Client::send(const std::vector<uint8_t>& message) {
     assert(socket_type == SocketType::Socket_TCP && "Socket is not TCP");
     // ::send - instead of sending to a specific destination like sendto, send on SOCK_STREAM (TCP) socket sends the data to the connected socket, and returns the number of bytes sent.
-    ssize_t sent_bytes = ::send(sockfd, message.data(), message.size(), 0);
-    if (sent_bytes < 0) {
-        perror("send");
+    int flags = 0;
+    #ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL; // report a closed connection as an error instead of dying from SIGPIPE
+    #endif
+    size_t total_sent = 0;
+    while (total_sent < message.size()) {
+        ssize_t sent_bytes = ::send(sockfd, message.data() + total_sent, message.size() - total_sent, flags);
+        if (sent_bytes < 0) {
+            if (errno == EINTR) continue;
+            perror("send");
+            connection_lost = true;
+            return;
+        }
+        total_sent += sent_bytes;
     }
 }
 
@@ -166,37 +181,40 @@ void Client::send_to(const std::vector<uint8_t>& message, const struct sockaddr_
 
 //-----------------------------------------------------------------------------
 
-ssize_t Client::receive(std::vector<uint8_t>& message) {
+ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
     assert(socket_type == SocketType::Socket_TCP && "Socket is not TCP");
 
-    const int BUFFER_SIZE = 4096;
-
-    std::vector<uint8_t> buffer(BUFFER_SIZE);
     message.clear(); // clear the message vector before receiving new data
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    std::vector<uint8_t> buffer(4096);
     // keep reading from the socket until the entire message is received
-    size_t total_recv = 0;
-    while (true) {
-        ssize_t recv_bytes = ::recv(sockfd, buffer.data() + total_recv, BUFFER_SIZE - total_recv, 0);
-        if (recv_bytes == -1) {
-            perror("recv");
-            return recv_bytes;
+    while (!connection_lost) {
+        size_t size = get_message_size(inbox);
+        if (size == SIZE_MAX) {
+            neroshop::log_error("Client::receive: invalid data from server");
+            connection_lost = true;
+            break;
         }
-        if (recv_bytes == 0) {
-            break; // connection closed by server
+        if (size != 0 && inbox.size() >= size) {
+            message.assign(inbox.begin(), inbox.begin() + size);
+            inbox.erase(inbox.begin(), inbox.begin() + size); // what follows belongs to the next message
+            return size;
         }
-        total_recv += recv_bytes;
-        if (total_recv == BUFFER_SIZE) {
-            message.insert(message.end(), buffer.begin(), buffer.end());
-            total_recv = 0;
+        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        struct pollfd pfd = { sockfd, POLLIN, 0 };
+        int ready = ::poll(&pfd, 1, (remaining > 0) ? static_cast<int>(remaining) : 0);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) break; // timed out: a partial message stays in the inbox
+        ssize_t recv_bytes = ::recv(sockfd, buffer.data(), buffer.size(), 0);
+        if (recv_bytes <= 0) {
+            if (recv_bytes < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+            neroshop::log_error("Client::receive: connection to server lost");
+            connection_lost = true;
+            break;
         }
-        if (total_recv >= message.size()) {
-            break; // entire message received
-        }
+        inbox.insert(inbox.end(), buffer.begin(), buffer.begin() + recv_bytes);
     }
-    if (total_recv > 0) {
-        message.insert(message.end(), buffer.begin(), buffer.begin() + total_recv);
-    }
-    return total_recv;
+    return -1;
 }
 
 //-----------------------------------------------------------------------------
@@ -222,14 +240,27 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
 
 //-----------------------------------------------------------------------------
 
-void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
+void Client::request(const std::string& method, const std::vector<std::pair<std::string, std::string>>& args, std::vector<uint8_t>& reply, int busy_timeout_ms) {
+    reply.clear();
     #if defined(NEROSHOP_USE_PROTOBUF)
+    std::lock_guard<std::mutex> lock(mutex);
+    if (connection_lost) return;
+
+    std::vector<uint8_t> response;
+    // Never have two requests in flight: an older daemon reads two that are queued as one.
+    // So first take the late answer to a request that timed out, and throw it away.
+    if (awaiting_reply) {
+        if (receive(response, busy_timeout_ms) < 0) return;
+        awaiting_reply = false;
+    }
+
     neroshop::Query query;
     query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query("put");
-    auto* args_map = query.mutable_args();
-    (*args_map)["key"] = key;
-    (*args_map)["value"] = value;
+    query.set_query(method);
+    query.set_tid(std::to_string(++last_tid));
+    for (const auto& [name, value] : args) {
+        (*query.mutable_args())[name] = value;
+    }
 
     neroshop::DhtMessage msg;
     *msg.mutable_query() = query;
@@ -242,159 +273,57 @@ void Client::put(const std::string& key, const std::string& value, std::vector<u
     send(packed_data);
 
     // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (true) {
+        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (receive(response, (remaining > 0) ? static_cast<int>(remaining) : 0) < 0) {
+            awaiting_reply = !connection_lost;
+            return;
+        }
 
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
+        // Parse the response
+        neroshop::DhtMessage resp_msg;
+        if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
+        // An older daemon leaves the tid out of errors; such an answer can only be to this request
+        const std::string tid = resp_msg.has_error() ? resp_msg.error().tid() : resp_msg.response().tid();
+        if (!tid.empty() && tid != query.tid()) continue;
+        reply = response;
+        return;
     }
     #endif
+}
+
+//-----------------------------------------------------------------------------
+
+void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
+    request("put", {{"key", key}, {"value", value}}, reply, 60000);
 }
 
 //-----------------------------------------------------------------------------
 
 void Client::get(const std::string& key, std::vector<uint8_t>& reply) {
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query("get");
-    auto* args_map = query.mutable_args();
-    (*args_map)["key"] = key;
-
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
-    #endif
+    request("get", {{"key", key}}, reply, 5000);
 }
 
 //-----------------------------------------------------------------------------
 
 void Client::set(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query("set");
-    auto* args_map = query.mutable_args();
-    (*args_map)["key"] = key;
-    (*args_map)["value"] = value;
-
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
-    #endif
+    request("set", {{"key", key}, {"value", value}}, reply, 60000);
 }
 
 //-----------------------------------------------------------------------------
 
 void Client::remove(const std::string& key, std::vector<uint8_t>& reply) {
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query("remove");
-    auto* args_map = query.mutable_args();
-    (*args_map)["key"] = key;
-
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
-    #endif
+    request("remove", {{"key", key}}, reply, 60000);
 }
 
 //-----------------------------------------------------------------------------
 
 void Client::clear(std::vector<uint8_t>& reply) {
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query("clear");
-    // No args needed
-
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
-
-    // Receive response
-    std::vector<uint8_t> response;
-    receive(response);
-
-    // Parse the response
-    neroshop::DhtMessage resp_msg;
-    if (resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        reply.resize(resp_msg.ByteSizeLong());
-        resp_msg.SerializeToArray(reply.data(), reply.size());
-    } else {
-        reply.clear();
-    }
-    #endif
+    request("clear", {}, reply, 60000);
 }
+
+//-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
 
@@ -454,7 +383,7 @@ int Client::get_max_buffer_recv_size() const {
 //-----------------------------------------------------------------------------
 
 bool Client::is_connected() const { // https://stackoverflow.com/a/4142038 // can only work when close() is called
-    return (sockfd != -1);
+    return (sockfd != -1) && !connection_lost;
 }
 
 //-----------------------------------------------------------------------------

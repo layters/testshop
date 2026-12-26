@@ -34,6 +34,7 @@ message Error {
   int32 code = 1;
   string message = 2;
   string data = 3; // optional additional error data
+  string tid = 4;   // transaction id of the query that failed (local IPC only)
 }
 
 message NodeInfo {

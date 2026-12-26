@@ -359,6 +359,11 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
 
     // After building response_msg...
     
+    // The GUI matches answers to requests by tid, so errors need it too
+    if (ipc_mode && response_msg.has_error()) {
+        response_msg.mutable_error()->set_tid(tid);
+    }
+    
     int size = response_msg.ByteSizeLong();
     response.resize(size);
     response_msg.SerializeToArray(response.data(), size);
