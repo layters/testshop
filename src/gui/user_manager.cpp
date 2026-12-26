@@ -608,6 +608,7 @@ QVariantList neroshop::UserManager::getInventory(int sorting) const {
                     inventory_object.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
                 }
             }
+            if(inventory_object.isEmpty()) continue; // the answer had no value
             inventory_array.append(inventory_object);
         }
     }
@@ -787,6 +788,7 @@ QVariantList neroshop::UserManager::getMessages() const {
                 auto verified = _user->get_wallet()->get_monero_wallet()->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
                 message_object.insert("verified", verified);
             }
+            if(message_object.isEmpty()) continue; // the answer had no value
             messages_array.append(message_object);
         }
     }
