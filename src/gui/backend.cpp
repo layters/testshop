@@ -39,6 +39,7 @@
 #include "../core/tools/filesystem.hpp"
 #include "../core/tools/logger.hpp"
 #include "../core/market/category.hpp"
+#include "../core/market/order_seal.hpp"
 #include "../core/tools/string.hpp"
 #include "../core/tools/timestamp.hpp"
 #include "../core/crypto/rsa.hpp"
@@ -2101,6 +2102,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     // Note: Multiple users can have the same display_name as long as the id is unique!
     // initialize user obj
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
+    user_manager->stopEscrow(); // its thread uses the wallet of the last user
     user_manager->_user = std::move(seller);
     if (user_manager->getUser() == nullptr) {
         return {false, "user is NULL"};
@@ -2145,8 +2147,13 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
     // Serialize user object
     auto data = Serializer::serialize(*user_manager->_user);
-    std::string key = data.first;
-    std::string value = data.second;
+    // Old versions ignore the additional signature
+    nlohmann::json record = nlohmann::json::parse(data.second);
+    if(!order_seal::sign_public_key(record, [&](const std::string& message) {
+        return wallet_manager->getWallet()->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    })) return { false, "Failed to sign the public key" };
+    std::string value = record.dump();
+    std::string key = neroshop::crypto::sha3_256(value);
     
     // Send put and receive response
     std::vector<uint8_t> response;
@@ -2229,6 +2236,7 @@ int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const 
     // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
+    user_manager->stopEscrow(); // its thread uses the wallet of the last user
     user_manager->_user = std::move(seller);
     if(user_manager->getUser() == nullptr) {
         return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
@@ -2314,6 +2322,7 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     // Save user information in memory
     std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { user_key });
     std::unique_ptr<neroshop::User> seller(neroshop::Seller::on_login(*wallet_manager->getWallet()));
+    user_manager->stopEscrow(); // its thread uses the wallet of the last user
     user_manager->_user = std::move(seller);
     if(user_manager->getUser() == nullptr) {
         return static_cast<int>(EnumWrapper::LoginError::UserIsNullPointer);
