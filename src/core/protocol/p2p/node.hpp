@@ -192,6 +192,7 @@ private:
     // Connection pool
     std::unordered_map<std::string, std::unique_ptr<Socks5Client>> tor_peers;
     std::unordered_map<std::string, std::vector<uint8_t>> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> tor_unanswered; // When the first query was sent that the peer has not reacted to. Guarded by tor_peers_mutex
     std::mutex tor_peers_mutex;
     uint64_t tor_connection_count = 0; // Makes tor_peers keys unique. Guarded by tor_peers_mutex
     void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port, const std::string& connection);

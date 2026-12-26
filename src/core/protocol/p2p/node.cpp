@@ -608,6 +608,9 @@ void Node::rebuild_routing_table() {
 
 //-----------------------------------------------------------------------------
 
+// Three times the wait for one reply (NEROSHOP_DHT_RECV_TIMEOUT)
+static constexpr std::chrono::seconds TOR_SILENCE_LIMIT{15};
+
 void Node::send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload) {
     auto network_type = get_network_type();
     switch (network_type) {
@@ -642,6 +645,17 @@ void Node::send_query(const std::string& destination, uint16_t port, const std::
             {
                 std::scoped_lock lock(tor_peers_mutex);
                 auto it = tor_peers.find(destination);
+                // Tor accepts what we write even if the circuit behind the connection is gone, and may take
+                // many minutes to close it. So a peer that stays silent gets a new connection
+                const auto now = std::chrono::steady_clock::now();
+                const auto waiting = tor_unanswered.try_emplace(destination, now).first;
+                if (it != tor_peers.end() && now - waiting->second > TOR_SILENCE_LIMIT) {
+                    log_warn("No answer from {}, connecting again", destination);
+                    tor_peers.erase(it);
+                    tor_buffers.erase(destination);
+                    it = tor_peers.end();
+                }
+                if (it == tor_peers.end()) waiting->second = now;
                 if (it != tor_peers.end()) {
                     auto& client = it->second;//tor_peers[destination];
                     try {
@@ -3027,6 +3041,7 @@ void Node::run_tor() {
                     continue;
                 }
 
+                tor_unanswered.erase(peer);
                 auto& buffer = tor_buffers[peer];
                 buffer.insert(buffer.end(), temp, temp + received_bytes);
 
@@ -3047,6 +3062,7 @@ void Node::run_tor() {
                     // Parse .onion address (56 bytes)
                     std::string sender_onion(reinterpret_cast<const char*>(data), 56);
                     std::string full_onion = sender_onion + ".onion";
+                    tor_unanswered.erase(full_onion); // Older versions answer on a connection of their own
                     // Parse port (2 bytes after .onion)
                     uint16_t sender_port = ntohs(*reinterpret_cast<const uint16_t*>(data + 56));
                     // Extract payload
