@@ -12,9 +12,11 @@ find_package(SQLite3 REQUIRED)
 find_package(Threads REQUIRED)
 
 add_library(escrow_core STATIC
+    ${ROOT}/src/core/market/escrow_controller.cpp
     ${ROOT}/src/core/market/escrow_envelope.cpp
     ${ROOT}/src/core/market/escrow_session.cpp
     ${ROOT}/src/core/market/escrow_session_adapter.cpp
+    ${ROOT}/src/core/market/escrow_worker.cpp
     ${ROOT}/src/core/market/order_seal.cpp
     ${ROOT}/src/core/crypto/rsa.cpp
     ${ROOT}/src/core/crypto/sha256.cpp
@@ -30,9 +32,25 @@ function(escrow_test name program)
     add_test(NAME ${name} COMMAND ${program} ${ARGN} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/${name})
 endfunction()
 
-foreach(test ../escrow_session_test ../escrow_loss_test)
+foreach(test orders_test adversarial_test flow_test latency_test ../escrow_session_test ../escrow_loss_test)
     get_filename_component(name ${test} NAME)
+    if(NOT name MATCHES "^escrow_")
+        set(name escrow_${name})
+    endif()
     add_executable(${name} ${test}.cpp)
     target_link_libraries(${name} PRIVATE escrow_core)
-    escrow_test(${name} ${name})
+    if(NOT name MATCHES "^escrow_(flow|latency)_test$")
+        escrow_test(${name} ${name})
+    endif()
 endforeach()
+# A power cut at every single step takes a while: split, together the parts cover all of them
+foreach(part RANGE 1 8)
+    escrow_test(escrow_flow_test_${part} escrow_flow_test ${part}/8)
+endforeach()
+# Everybody loses power again and again: 18 seeds are every ending with every rate of lost messages.
+# Many more, by hand, in ranges that can run side by side in different directories: escrow_flow_test chaos 1000 1999
+# A seed that fails: escrow_flow_test shrink <seed> prints the few power cuts that are enough
+escrow_test(escrow_flow_test_chaos_1 escrow_flow_test chaos 0 17)
+escrow_test(escrow_flow_test_chaos_2 escrow_flow_test chaos 18 35)
+# Waiting times and request counts in simulated time; without `quick` it prints the whole table
+escrow_test(escrow_latency_test escrow_latency_test quick)

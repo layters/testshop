@@ -41,3 +41,19 @@ target_link_libraries(escrow_wallet_test PRIVATE "${MONERO_CPP_LIBRARY}"
     Boost::chrono Boost::date_time Boost::filesystem Boost::program_options Boost::regex
     Boost::serialization Boost::system Boost::thread
     OpenSSL::SSL OpenSSL::Crypto Threads::Threads sodium ${CMAKE_DL_LIBS})
+
+# Whole orders: controller, state machine and wallet together
+find_package(SQLite3 REQUIRED)
+set(MARKET "${ROOT}/src/core/market")
+get_target_property(definitions escrow_wallet_test COMPILE_DEFINITIONS)
+get_target_property(includes escrow_wallet_test INCLUDE_DIRECTORIES)
+get_target_property(libraries escrow_wallet_test LINK_LIBRARIES)
+add_executable(escrow_real_flow_test ../escrow/real_flow_test.cpp
+    "${MARKET}/escrow_controller.cpp" "${MARKET}/escrow_envelope.cpp" "${MARKET}/escrow_session.cpp"
+    "${MARKET}/escrow_session_adapter.cpp" "${MARKET}/escrow_session_factory.cpp"
+    "${ROOT}/src/core/crypto/rsa.cpp" "${ROOT}/src/core/crypto/sha256.cpp" "${ROOT}/src/core/tools/base64.cpp"
+    "${ROOT}/src/core/wallet/monero/multisig_file.cpp" "${ROOT}/src/core/wallet/monero/multisig_wallet.cpp")
+target_compile_definitions(escrow_real_flow_test PRIVATE ${definitions} FMT_HEADER_ONLY)
+target_include_directories(escrow_real_flow_test PRIVATE ${includes}
+    "${ROOT}/external/json/single_include" "${ROOT}/external/fmt/include")
+target_link_libraries(escrow_real_flow_test PRIVATE ${libraries} SQLite::SQLite3)

@@ -449,10 +449,12 @@ set(neroshop_database_src
 set(neroshop_market_src 
     ${NEROSHOP_CORE_SRC_DIR}/market/cart.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp 
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_controller.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_envelope.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_adapter.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_factory.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_worker.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/product.cpp 
@@ -561,7 +563,7 @@ if(NEROSHOP_BUILD_GUI)
     set(neroshop_gui "neroshop")
     add_executable(${neroshop_gui})
     install(TARGETS ${neroshop_gui} DESTINATION bin)
-    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp ${neroshop_client_src})
+    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/escrow_dht.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp ${neroshop_client_src})
     if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_DEBUG)
     endif()
