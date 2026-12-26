@@ -288,6 +288,12 @@ None of these touch stagenet or mainnet. From a fresh clone, with a C++17 compil
     cmake --build build-order
     ctest --test-dir build-order --output-on-failure
 
+On Linux, with `libprotobuf-dev protobuf-compiler` too, the connection between neroshop and neroshopd:
+
+    cmake -S tests/ipc -B build-ipc
+    cmake --build build-ipc
+    ctest --test-dir build-ipc --output-on-failure
+
 Three more checkout and linking tests are Python scripts that compile what they need (Python 3):
 
     for t in crypto_link cart_checkout checkout_currency; do python3 tests/order_seal/${t}_test.py || break; done
