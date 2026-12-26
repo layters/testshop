@@ -7,6 +7,9 @@
 #include "../core/market/order_seal.hpp"
 #include "../core/market/escrow_worker.hpp"
 #include "../core/market/user.hpp"
+#include "../core/protocol/transport/client.hpp"
+
+#include <memory>
 
 namespace neroshop {
 
@@ -25,8 +28,8 @@ private:
     std::string user_id, public_pem, private_pem;
 };
 
-// Uses the GUI's daemon connection (the daemon accepts only one, requests are serialized
-// inside Client) and its own read-only database handle
+// Has its own connections to the daemon, so that the window never waits for the escrow thread, and a slow put does
+// not hold up what the others sent. And its own read-only database handle
 class DhtEscrowTransport : public EscrowTransport {
 public:
     DhtEscrowTransport();
@@ -41,7 +44,9 @@ public:
     std::string now() override;
     std::string expiration() override;
 private:
+    std::string ask(const std::string& key);
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
+    std::unique_ptr<Client> reader, writer;
     sqlite3 * mappings = nullptr;
     order_seal::Verifier verify_order;
     OrderInbox inbox;
