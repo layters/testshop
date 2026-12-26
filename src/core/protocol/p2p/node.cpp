@@ -282,7 +282,7 @@ void Node::join_until_connected() {
         while (running && (joined ? get_peer_count() > 0 : std::chrono::steady_clock::now() < retry_at)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-        delay = joined ? std::chrono::seconds(5) : std::min(delay * 2, std::chrono::seconds(300));
+        delay = joined ? std::chrono::seconds(5) : std::min(delay * 2, std::chrono::seconds(60));
         if (joined) incomplete = 0;
     }
 }
