@@ -480,6 +480,34 @@ static void flood() {
     check(number(seller, "SELECT COUNT(*) FROM escrow_session WHERE buyer_id = 'mallory';") == 6, "nothing real was lost");
 }
 
+// Somebody copies a waiting offer under another key, and later nothing is left of the copy
+static void copied_offer() {
+    context = "copied offer";
+    World world({ "buyer", "seller", "arbiter", "mallory" });
+    Party& buyer = world.buyer(), & seller = world.seller();
+    seller.limits.stranger_chunks = 10;
+    seller.restart();
+    auto& box = world.dht.mail[escrow_mailbox("seller")];
+    check(buyer.escrow->offer("order-1", AMOUNT, EscrowMode::TwoOfTwo, "seller", buyer.trusted, 1).empty(), "offered");
+    const std::vector<std::string> real = box;
+    for(const auto& key : real) {
+        json copy = json::parse(world.dht.values[key]);
+        copy["copy"] = 1;
+        world.dht.store(copy.dump());
+    }
+    seller.escrow->poll(); // the order is not here yet, so the offer waits
+    for(int i = 0; i < 12; ++i) {
+        now += 1;
+        world.dht.store(escrow_split(std::string(ESCROW_CHUNK_SIZE + 1, 'a') + std::to_string(i), escrow_mailbox("seller"), "t", "x")[0]);
+    }
+    seller.escrow->poll();
+    check(number(seller, "SELECT COUNT(*) FROM escrow_chunk WHERE owner = '';") <= 10, "no room for the offer");
+    box = real; // only the buyer's own message is still on the DHT
+    world.dht.orders["order-1"] = { { "buyer", "seller", AMOUNT } };
+    for(int i = 0; i < 3; ++i) { now += seller.limits.later + 1; seller.escrow->poll(); }
+    check(seller.record("order-1").stage == "offered", "the offer is read once there is room");
+}
+
 // A click in the middle of a round: what was not looked at yet does not count as waiting for its order
 static void click_while_reading() {
     context = "click while reading";
@@ -927,6 +955,7 @@ int main() {
     payout_addresses();
     broken_messages();
     flood();
+    copied_offer();
     click_while_reading();
     long_absence();
     signature_kinds();

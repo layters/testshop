@@ -857,7 +857,9 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
         const auto chunk = escrow_chunk(value);
         std::string owner;
         if(chunk) for(const auto& [ref, secret] : secrets) if(chunk->tag == escrow_tag(secret, chunk->id)) owner = ref;
-        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks) || !parts.emplace(chunk->id, owner, chunk->part).second) junk.push_back(arrived);
+        if(!chunk || (owner.empty() && chunk->count > limits.offer_chunks)) junk.push_back(arrived);
+        // Not junk: if the first copy has to make room, this one may be all that is left on the DHT
+        else if(!parts.emplace(chunk->id, owner, chunk->part).second) missing[arrived] = { clock() + limits.later, limits.later };
         else items.push_back({ arrived, value, chunk->id, owner });
     }
     if(!items.empty()) ++moved;
