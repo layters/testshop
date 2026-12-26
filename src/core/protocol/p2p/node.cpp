@@ -233,6 +233,7 @@ bool Node::join() {
         // Ping each known node to confirm that it is online - the main bootstrapping primitive. If a node replies, and if there is space in the routing table, it will be inserted.
         if (!ping(bootstrap_node.address, bootstrap_node.port)) {
             log_error("join: failed to ping bootstrap node {}", bootstrap_node.address);
+            all_answered = false;
             continue;
         }
 
@@ -240,6 +241,7 @@ bool Node::join() {
         auto nodes = send_find_node(this->get_id(), bootstrap_node.address, bootstrap_node.port);
         if(nodes.empty()) {
             log_error("join: No nodes found from bootstrap node {}", bootstrap_node.address);
+            all_answered = false;
             continue;
         }
 
