@@ -187,7 +187,7 @@ void dht_server(Node& node) {
 
     // Join the DHT network
     if (!node.is_hardcoded()) {
-        node.join(); // A seed node cannot join the network
+        node.join_until_connected(); // A seed node cannot join the network
     }
     
     if(node.is_hardcoded()) {
