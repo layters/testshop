@@ -356,6 +356,11 @@ Item {
                             Accessible.role: Accessible.Button
                             Accessible.name: qsTr("Remove %1").arg(modelData.product_name)
                             Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
@@ -388,6 +393,11 @@ Item {
                             Accessible.role: Accessible.Button
                             Accessible.name: editIcon.activated ? qsTr("Stop editing %1").arg(modelData.product_name) : qsTr("Edit %1").arg(modelData.product_name)
                             Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true

@@ -100,6 +100,11 @@ Page {
                             Accessible.selectable: true
                             Accessible.selected: senderList.currentIndex === index
                             Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             id: mouseArea
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
@@ -182,6 +187,11 @@ Page {
                                         Accessible.name: qsTr("View profile of %1").arg(senderNameText.text)
                                         Accessible.description: modelData.sender_id // names can repeat
                                         Accessible.onPressAction: clicked(null)
+                                        activeFocusOnTab: true
+                                        onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                        Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         onClicked: {

@@ -8,6 +8,7 @@ import FontAwesome 1.0
 import "." as NeroshopComponents
 
 Popup {
+    focus: true // so Tab moves inside the dialog
     id: productDialog
     implicitWidth: 800////parent.width
     implicitHeight: 500//mainWindow.height - (mainWindow.header.height + mainWindow.footer.height)////500    
@@ -1451,6 +1452,8 @@ Popup {
                                 TextArea {
                                     id: productDescriptionEdit
                                     Accessible.name: qsTr("Description")
+                                    Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                                    Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                                     placeholderText: qsTr("Enter description")
                                     wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width//Text.WordWrap does not move text to the newline but instead it only shows the scrollbar
                                     selectByMouse: true

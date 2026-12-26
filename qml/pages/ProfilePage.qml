@@ -240,6 +240,8 @@ Page {
                     TextArea {
                         id: commentTextArea
                         Accessible.name: qsTr("Comment")
+                        Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                        Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap
@@ -413,6 +415,8 @@ Page {
                     anchors.fill: parent
                     TextArea {
                         id: messageTextArea
+                        Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                        Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                         Accessible.name: qsTr("Message")
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -1099,6 +1103,11 @@ Page {
                                 Accessible.role: Accessible.Button
                                 Accessible.name: modelData.product_name
                                 Accessible.onPressAction: clicked(null)
+                                activeFocusOnTab: true
+                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 acceptedButtons: Qt.LeftButton

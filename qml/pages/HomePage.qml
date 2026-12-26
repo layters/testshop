@@ -144,6 +144,11 @@ Page {
                             Accessible.role: Accessible.Button
                             Accessible.name: qsTr("%1, %2 listings").arg(qsTr(modelData.name)).arg(Backend.getCategoryProductCount(modelData.id))
                             Accessible.onPressAction: clicked(null)
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                             anchors.fill: parent
                             hoverEnabled: true
                             onEntered: parent.hovered = true
@@ -205,6 +210,11 @@ Page {
                                         Accessible.role: Accessible.Button
                                         Accessible.name: modelData.product_name
                                         Accessible.onPressAction: clicked(null)
+                                        activeFocusOnTab: true
+                                        onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                        Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                         anchors.fill: parent
                                         //hoverEnabled: true
                                         acceptedButtons: Qt.LeftButton

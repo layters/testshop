@@ -14,6 +14,7 @@ import "." as NeroshopComponents
 // default monero nodes cannot be modified but user may add addtional nodes to the nodelist
 
 Popup {
+    focus: true // so Tab moves inside the dialog
     id: settingsDialog
     visible: false
     modal: true//clip: true

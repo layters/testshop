@@ -88,6 +88,11 @@ GridView {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.product_name
                     Accessible.onPressAction: clicked(null)
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                    Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                     anchors.fill: parent
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton
@@ -190,6 +195,7 @@ GridView {
             TextArea {
                 id: productNameText
                 Accessible.ignored: true // the image above already says the name
+                activeFocusOnTab: false // not a silent Tab stop
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter
                 width: parent.width
                 property int maximumHeight: 100

@@ -130,6 +130,11 @@ Page {
                                         Accessible.role: Accessible.Button
                                         Accessible.name: qsTr("Show image %1").arg(index + 1)
                                         Accessible.onPressAction: clicked(null)
+                                        activeFocusOnTab: true
+                                        onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                        Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                         anchors.fill: parent
                                         acceptedButtons: Qt.LeftButton
                                         onClicked: { 
@@ -297,6 +302,11 @@ Page {
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("View seller profile")
                                 Accessible.onPressAction: clicked(null)
+                                activeFocusOnTab: true
+                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 onClicked: productPage.openSellerPage()
@@ -353,6 +363,8 @@ Page {
                         // Quantity box
                         SpinBox {
                             id: quantityBox
+                            activeFocusOnTab: true
+                            onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
                             Accessible.name: qsTr("Quantity: %1").arg(value)
                             anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter//anchors.horizontalCenter: parent.horizontalCenter
                             from: 1; to: Math.max(1, stockStatusText.quantityPerOrder)

@@ -513,6 +513,8 @@ Page {
                             TextArea {
                                 id: seedInput
                                 Accessible.name: qsTr("Seed phrase")
+                                Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                                 wrapMode: TextEdit.Wrap
                                 selectByMouse: true      
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"                  

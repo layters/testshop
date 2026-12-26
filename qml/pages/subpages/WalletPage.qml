@@ -273,6 +273,11 @@ Page {
                                                 Accessible.role: Accessible.Button
                                                 Accessible.name: txDetailsRect.visible ? qsTr("Hide transaction details") : qsTr("Show transaction details")
                                                 Accessible.onPressAction: clicked(null)
+                                                activeFocusOnTab: true
+                                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 onEntered: parent.hovered = true

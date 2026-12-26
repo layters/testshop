@@ -130,6 +130,11 @@ Item {
                     Accessible.selectable: true
                     Accessible.selected: parent.ListView.isCurrentItem
                     Accessible.onPressAction: clicked(null)
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                    Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                     id: mouseArea
                     anchors.fill: parent
                     onClicked: {
