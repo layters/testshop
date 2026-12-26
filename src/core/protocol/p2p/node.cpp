@@ -49,7 +49,7 @@ static std::string generate_transaction_id() {
     for (const auto& b : tid_bytes) {
         ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
     }
-    return ss.str().substr(0, 4); // take the first 4 characters only
+    return ss.str(); // 4 characters are too few when there are many requests at once
 }
 
 //-----------------------------------------------------------------------------
@@ -1296,7 +1296,7 @@ std::string Node::send_get(const std::string& key) {
     #endif
 
     // First, check to see if we have the key before performing any other operations
-    if((data.count(key) > 0)) { return get(key); }
+    if(has_key(key)) { return get(key); }
 
     if(has_key_cached(key)) {
         return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
@@ -2883,7 +2883,7 @@ void Node::run_tor() {
         timeval timeout = {0, 100000}; // 100ms
         int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
-            if (errno == EINTR) continue; // Interrupted, retry
+            if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
             log_error("select() failed: {}", strerror(errno));
             break;
         }
@@ -2934,8 +2934,7 @@ void Node::run_tor() {
                     } else {
                         log_warn("Recv error from peer {}: {}", peer, strerror(errno));
                     }
-                    close(sockfd);
-                    peers_to_remove.push_back(peer);
+                    peers_to_remove.push_back(peer); // ~Socks5Client() closes the socket
                     continue;
                 }
 
