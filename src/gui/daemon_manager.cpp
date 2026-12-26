@@ -162,7 +162,7 @@ void neroshop::DaemonManager::onConnectionFailure() {
 
 void neroshop::DaemonManager::disconnect() {
     Client * client = Client::get_main_client();
-    if(client->is_connected()) {
+    if(client->get_socket() != -1) { // also after the daemon dropped the connection
         client->disconnect();
         setDaemonConnected(false);
         setDaemonRunning(false);

@@ -1,0 +1,504 @@
+#include "listings_model.hpp"
+
+#include "../core/database/database.hpp"
+#include "../core/market/category.hpp"
+#include "../core/tools/logger.hpp"
+#include "../neroshop_config.hpp"
+#include "backend.hpp"
+#include "currency_rate_provider.hpp"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QTimer>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+
+namespace neroshop {
+
+//-----------------------------------------------------------------------------
+
+static bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
+    CurrencyExchangeRatesProvider *rateProvider = CurrencyExchangeRatesProvider::instance();
+    QVariantList product_images;
+    QStringList product_categories;
+    const std::string value = json.toStdString();
+    try {
+        nlohmann::json value_obj = nlohmann::json::parse(value);
+        std::string metadata = value_obj["metadata"].get<std::string>();
+        if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return false; }
+        listing.insert("key", key);
+        listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
+        listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
+        listing.insert("quantity", value_obj["quantity"].get<int>());
+        double price = value_obj["price"].get<double>();
+        listing.insert("price", price);
+        QString currency = QString::fromStdString(value_obj["currency"].get<std::string>());
+        listing.insert("currency", currency);
+        // Convert price to XMR equivalent for sorting
+        double priceXmr = price;
+        if (currency != "XMR") { 
+            double rate = rateProvider->getPrice("XMR", currency); // 1 XMR = ? currency
+            if(rate > 0.0) {
+                priceXmr = price / rate;
+            } else {
+                priceXmr = 0.0;
+            }
+        }
+        listing.insert("price_xmr", priceXmr);
+        listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
+        if(value_obj.contains("location") && value_obj["location"].is_string()) {
+            listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
+        }
+        listing.insert("date", QString::fromStdString(value_obj["date"].get<std::string>()));
+        if(value_obj.contains("quantity_per_order") && value_obj["quantity_per_order"].is_number_integer()) {
+            listing.insert("quantity_per_order", value_obj["quantity_per_order"].get<int>());
+        }
+        if(value_obj.contains("payment_coins") && value_obj["payment_coins"].is_array()) {
+            const auto& payment_coins_array = value_obj["payment_coins"];
+            QStringList paymentCoinsList;
+            for (const auto& payment_coin : payment_coins_array) {
+                if(payment_coin.is_string()) {
+                    paymentCoinsList << QString::fromStdString(payment_coin);
+                }
+            }
+            listing.insert("payment_coins", paymentCoinsList);
+        }
+        if(value_obj.contains("payment_options") && value_obj["payment_options"].is_array()) {
+            const auto& payment_options_array = value_obj["payment_options"];
+            QStringList paymentOptionsList;
+            for (const auto& payment_option : payment_options_array) {
+                if(payment_option.is_string()) {
+                    paymentOptionsList << QString::fromStdString(payment_option);
+                }
+            }
+            listing.insert("payment_options", paymentOptionsList);
+        }
+        if(value_obj.contains("delivery_options") && value_obj["delivery_options"].is_array()) {
+            const auto& delivery_options_array = value_obj["delivery_options"];
+            QStringList deliveryOptionsList;
+            for (const auto& delivery_option : delivery_options_array) {
+                if(delivery_option.is_string()) {
+                    deliveryOptionsList << QString::fromStdString(delivery_option);
+                }
+            }
+            listing.insert("delivery_options", deliveryOptionsList);
+        }                
+        if(value_obj.contains("shipping_options") && value_obj["shipping_options"].is_array()) {
+            const auto& shipping_options_array = value_obj["shipping_options"];
+            QStringList shippingOptionsList;
+            for (const auto& shipping_option : shipping_options_array) {
+                if(shipping_option.is_string()) {
+                    shippingOptionsList << QString::fromStdString(shipping_option);
+                }
+            }
+            listing.insert("shipping_options", shippingOptionsList);
+        }
+        if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
+            listing.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
+        }
+        auto& product_obj = value_obj["product"];
+        ////listing.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
+        listing.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
+        listing.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
+        // product category and subcategories
+        std::string category = product_obj["category"].get<std::string>();//int product_category_id = get_category_id_by_name(product_category_name);
+        product_categories.append(QString::fromStdString(category));
+        if (product_obj.contains("subcategories") && product_obj["subcategories"].is_array()) {
+            const auto& subcategories_array = product_obj["subcategories"];
+            for (const auto& subcategory : subcategories_array) {
+                if (subcategory.is_string()) {
+                    product_categories.append(QString::fromStdString(subcategory.get<std::string>()));
+                }
+            }
+        }
+        listing.insert("product_categories", product_categories);
+        //listing.insert("", QString::fromStdString(product_obj[""].get<std::string>()));
+        // product tags
+        if (product_obj.contains("tags") && product_obj["tags"].is_array()) {
+            const auto& tagsArray = product_obj["tags"];
+            QStringList tagsList;
+            for (const auto& tag : tagsArray) {
+                if(tag.is_string()) {
+                    tagsList << QString::fromStdString(tag.get<std::string>());
+                }
+            }
+            listing.insert("product_tags", tagsList);
+        }
+        // product images
+        if (product_obj.contains("images") && product_obj["images"].is_array()) {
+            const auto& images_array = product_obj["images"];
+            for (const auto& image : images_array) {
+                if (image.contains("name") && image.contains("id")) {
+                    const auto& image_name = image["name"].get<std::string>();
+                    const auto& image_id = image["id"].get<int>();
+                    QVariantMap image_map;
+                    image_map.insert("name", QString::fromStdString(image_name));
+                    image_map.insert("id", image_id);
+                    product_images.append(image_map);
+                }
+            }
+            listing.insert("product_images", product_images);
+        }
+        // product thumbnail
+        if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
+            listing.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
+        }
+    } catch (const nlohmann::json::exception& e) {
+        log_error("Invalid listing {}: {}", key.toStdString(), std::string(e.what()));
+        return false;
+    }
+    return true;
+}
+
+//-----------------------------------------------------------------------------
+
+static bool parseRating(const QString& key, const QByteArray& json, QVariantMap& rating) {
+    try {
+        nlohmann::json value_obj = nlohmann::json::parse(json.toStdString());
+        if (value_obj["metadata"].get<std::string>() != "product_rating") return false;
+        rating.insert("key", key);
+        rating.insert("rater_id", QString::fromStdString(value_obj["rater_id"].get<std::string>()));
+        rating.insert("comments", QString::fromStdString(value_obj["comments"].get<std::string>()));
+        rating.insert("signature", QString::fromStdString(value_obj["signature"].get<std::string>()));
+        rating.insert("stars", value_obj["stars"].get<int>());
+        if (value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
+            rating.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
+        }
+    } catch (const nlohmann::json::exception& e) {
+        log_error("Invalid rating {}: {}", key.toStdString(), std::string(e.what()));
+        return false;
+    }
+    return true;
+}
+
+//-----------------------------------------------------------------------------
+
+static QStringList selectKeys(const std::string& command, const QList<QByteArray>& args) {
+    db::Sqlite3 * database = get_database();
+    if(!database) throw std::runtime_error("database is NULL");
+    sqlite3_stmt * stmt = nullptr;
+    // Prepare (compile) statement
+    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
+        return {};
+    }
+    // Bind value to parameter arguments
+    for(int i = 0; i < args.size(); i++) {
+        if(sqlite3_bind_text(stmt, i + 1, args[i].constData(), args[i].length(), SQLITE_STATIC) != SQLITE_OK) {
+            log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
+            sqlite3_finalize(stmt);
+            return {};
+        }
+    }
+    // Get all table values row by row
+    QStringList keys;
+    while(sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto * key = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+        if(key != nullptr) keys << QString::fromUtf8(key);
+    }
+    sqlite3_finalize(stmt);
+    return keys;
+}
+
+//-----------------------------------------------------------------------------
+
+ListingsLoader::ListingsLoader(QObject * parent) : QObject(parent), loader(
+    [this](const std::string& key, const std::string& value, ValueLoader::Result result) {
+        // Called in a background thread, so Qt delivers this to the models later, in the GUI thread
+        emit loaded(QString::fromStdString(key), QByteArray::fromStdString(value), result == ValueLoader::Result::NotFound);
+    }, NEROSHOP_IPC_DEFAULT_PORT) {}
+
+//-----------------------------------------------------------------------------
+
+ListingsLoader * ListingsLoader::instance() {
+    static ListingsLoader * loader = new ListingsLoader(QCoreApplication::instance()); // Deleted together with the application
+    return loader;
+}
+
+//-----------------------------------------------------------------------------
+
+QByteArray ListingsLoader::load(const QString& key) {
+    return QByteArray::fromStdString(loader.load(key.toStdString()));
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsLoader::cancel(const QString& key) {
+    loader.cancel(key.toStdString());
+}
+
+//-----------------------------------------------------------------------------
+
+ListingsModel::ListingsModel(QObject * parent) : QAbstractListModel(parent) {
+    // Several properties may change at once, so wait until all of them have their new value
+    auto * timer = new QTimer(this);
+    timer->setSingleShot(true);
+    timer->setInterval(0);
+    connect(timer, &QTimer::timeout, this, &ListingsModel::reload);
+    connect(this, &ListingsModel::activeChanged, this, &ListingsModel::queryChanged);
+    connect(this, &ListingsModel::queryChanged, timer, [this, timer] { if(complete) timer->start(); });
+    connect(this, &ListingsModel::sortingChanged, this, &ListingsModel::sort);
+    connect(ListingsLoader::instance(), &ListingsLoader::loaded, this, &ListingsModel::onLoaded);
+}
+
+//-----------------------------------------------------------------------------
+
+ListingsModel::~ListingsModel() {
+    cancelAll();
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::componentComplete() {
+    complete = true;
+    reload();
+}
+
+//-----------------------------------------------------------------------------
+
+int ListingsModel::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : visibleCount;
+}
+
+//-----------------------------------------------------------------------------
+
+int ListingsModel::getCount() const {
+    return visibleCount;
+}
+
+//-----------------------------------------------------------------------------
+
+QHash<int, QByteArray> ListingsModel::roleNames() const {
+    return { { ModelDataRole, "modelData" }, { RatingsRole, "ratings" } };
+}
+
+//-----------------------------------------------------------------------------
+
+QVariant ListingsModel::data(const QModelIndex& index, int role) const {
+    if(!index.isValid() || index.row() >= visibleCount) return {};
+    const Row& row = rows[index.row()];
+    if(role == ModelDataRole) return row.listing;
+    if(role == RatingsRole) {
+        if(!row.ratingsRequested) { // Only for listings that are on the screen
+            const QString key = row.key;
+            auto * model = const_cast<ListingsModel *>(this);
+            QTimer::singleShot(0, model, [model, key] { model->requestRatings(model->findRow(key)); });
+        }
+        return QVariant(row.ratings.values());
+    }
+    return {};
+}
+
+//-----------------------------------------------------------------------------
+
+QVariantMap ListingsModel::get(int row) const {
+    return (row >= 0 && row < visibleCount) ? rows[row].listing : QVariantMap();
+}
+
+//-----------------------------------------------------------------------------
+
+QStringList ListingsModel::findKeys() const {
+    if(!active) return {};
+    if(categoryId >= 0) {
+        return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing';",
+            { QByteArray::fromStdString(get_category_name_by_id(categoryId)) });
+    }
+    if(!searchTerm.isEmpty()) {
+        // Wrap searchTerm in double quotes for exact matching tokens with colon
+        return selectKeys("SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ?1 OR search_term MATCH ?1 || '*') AND (content = 'listing') LIMIT "
+            + std::to_string(NEROSHOP_MAX_SEARCH_RESULTS) + ";", { "\"" + searchTerm.toUtf8().replace('"', "\"\"") + "\"" });
+    }
+    return selectKeys("SELECT DISTINCT key FROM mappings WHERE content = 'listing';", {});
+}
+
+//-----------------------------------------------------------------------------
+
+QStringList ListingsModel::findRatingKeys(const QString& listingUuid) {
+    return selectKeys("SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'product_rating'", { listingUuid.toUtf8() });
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::cancelAll() {
+    auto * loader = ListingsLoader::instance();
+    for(auto it = positions.constBegin(); it != positions.constEnd(); ++it) loader->cancel(it.key());
+    for(auto it = ratingListings.constBegin(); it != ratingListings.constEnd(); ++it) loader->cancel(it.key());
+    positions.clear();
+    ratingListings.clear();
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::reload() {
+    const QStringList keys = findKeys();
+    QHash<QString, int> newPositions;
+    for(const QString& key : keys) newPositions.insert(key, newPositions.size());
+
+    beginResetModel();
+    rows.clear();
+    visibleCount = 0;
+    endResetModel();
+    emit countChanged();
+
+    // Request the new keys before the old ones are cancelled, so that those in both lists keep their place
+    QVector<QByteArray> known;
+    for(const QString& key : keys) known << ListingsLoader::instance()->load(key);
+    cancelAll();
+    positions = newPositions;
+    for(int i = 0; i < keys.size(); i++) {
+        if(!known[i].isEmpty()) setListing(keys[i], known[i]);
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool lost) {
+    if(positions.contains(key)) {
+        if(!value.isEmpty()) {
+            setListing(key, value);
+        } else if(lost) {
+            removeRow(findRow(key));
+        }
+    } else if(!value.isEmpty() && ratingListings.contains(key)) {
+        setRating(key, value);
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::setListing(const QString& key, const QByteArray& value) {
+    Row row;
+    row.key = key;
+    row.position = positions.value(key);
+    if(!parseListing(key, value, row.listing)) return;
+    row.date = QDateTime::fromString(row.listing["date"].toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
+
+    const int old = findRow(key);
+    if(old >= 0) {
+        if(rows[old].listing == row.listing) return; // Nothing new
+        row.ratingKeys = rows[old].ratingKeys;
+        row.ratings = rows[old].ratings;
+        row.ratingsRequested = rows[old].ratingsRequested;
+        removeRow(old);
+    }
+    // Skip products with NSFW tags
+    if(hideNsfw && Backend::hasNsfwTag(row.listing)) return;
+    // Skip products with illicit categories/subcategories
+    if(hideIllicit && Backend::isIllicitItem(row.listing)) return;
+    insertRow(row);
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::requestRatings(int row) {
+    if(row < 0 || rows[row].ratingsRequested) return;
+    rows[row].ratingsRequested = true;
+    rows[row].ratingKeys = findRatingKeys(rows[row].listing["listing_uuid"].toString());
+    const QStringList keys = rows[row].ratingKeys;
+    for(const QString& key : keys) {
+        if(ratingListings.contains(key)) continue;
+        ratingListings.insert(key, rows[row].key);
+        const QByteArray value = ListingsLoader::instance()->load(key);
+        if(!value.isEmpty()) setRating(key, value);
+    }
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::setRating(const QString& key, const QByteArray& value) {
+    const int row = findRow(ratingListings.value(key));
+    QVariantMap rating;
+    if(row < 0 || !parseRating(key, value, rating) || rows[row].ratings.value(key) == rating) return;
+    rows[row].ratings.insert(key, rating);
+    if(row < visibleCount) emit dataChanged(index(row), index(row), { RatingsRole });
+}
+
+//-----------------------------------------------------------------------------
+
+int ListingsModel::findRow(const QString& key) const {
+    for(int i = 0; i < rows.size(); i++) {
+        if(rows[i].key == key) return i;
+    }
+    return -1;
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::insertRow(Row row) {
+    const int i = std::upper_bound(rows.begin(), rows.end(), row, [this](const Row& a, const Row& b) { return isBefore(a, b); }) - rows.begin();
+    if(limit >= 0 && i >= limit) { // Not shown
+        rows.insert(i, row);
+        return;
+    }
+    if(visibleCount == limit) { // The last one has to go
+        beginRemoveRows(QModelIndex(), limit - 1, limit - 1);
+        visibleCount--;
+        endRemoveRows();
+    }
+    beginInsertRows(QModelIndex(), i, i);
+    rows.insert(i, row);
+    visibleCount++;
+    endInsertRows();
+    emit countChanged();
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::removeRow(int row) {
+    if(row < 0) return;
+    if(row >= visibleCount) {
+        rows.remove(row);
+        return;
+    }
+    beginRemoveRows(QModelIndex(), row, row);
+    rows.remove(row);
+    visibleCount--;
+    endRemoveRows();
+    if(visibleCount < rows.size()) { // There is room for the next one
+        beginInsertRows(QModelIndex(), visibleCount, visibleCount);
+        visibleCount++;
+        endInsertRows();
+    }
+    emit countChanged();
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsModel::sort() {
+    beginResetModel();
+    std::sort(rows.begin(), rows.end(), [this](const Row& a, const Row& b) { return isBefore(a, b); });
+    endResetModel();
+}
+
+//-----------------------------------------------------------------------------
+
+bool ListingsModel::isBefore(const Row& a, const Row& b) const {
+    switch(static_cast<EnumWrapper::Sorting>(sorting)) {
+        case EnumWrapper::Sorting::SortByMostRecent:
+            if(a.date != b.date) return a.date > b.date;
+            break;
+        case EnumWrapper::Sorting::SortByOldest:
+            if(a.date != b.date) return a.date < b.date;
+            break;
+        case EnumWrapper::Sorting::SortByAlphabeticalOrder: {
+            const int order = QString::compare(a.listing["product_name"].toString(), b.listing["product_name"].toString(), Qt::CaseInsensitive);
+            if(order != 0) return order < 0;
+            break;
+        }
+        case EnumWrapper::Sorting::SortByPriceLowest:
+            if(a.listing["price_xmr"] != b.listing["price_xmr"]) return a.listing["price_xmr"].toDouble() < b.listing["price_xmr"].toDouble();
+            break;
+        case EnumWrapper::Sorting::SortByPriceHighest:
+            if(a.listing["price_xmr"] != b.listing["price_xmr"]) return a.listing["price_xmr"].toDouble() > b.listing["price_xmr"].toDouble();
+            break;
+        default:
+            break;
+    }
+    return a.position < b.position; // Otherwise keep the order of the search result
+}
+
+//-----------------------------------------------------------------------------
+
+}
