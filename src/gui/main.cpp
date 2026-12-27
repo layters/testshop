@@ -178,6 +178,7 @@ int main(int argc, char *argv[])
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
     qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
+    qmlRegisterType<CartListings>("neroshop.ListingsModel", 1, 0, "CartListings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
     qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");

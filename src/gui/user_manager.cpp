@@ -370,6 +370,7 @@ QVariantList neroshop::UserManager::getCartItems() const {
         row.insert("key", QString::fromStdString(item.key));
         row.insert("name", QString::fromStdString(cart->get_listing_name(item.key)));
         row.insert("quantity", item.quantity);
+        row.insert("seller_id", QString::fromStdString(item.seller_id));
         rows.append(row);
     }
     return rows;
