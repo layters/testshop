@@ -140,9 +140,17 @@ bool Server::accept() {
     // Add the new client to the list of connected clients
     auto client = std::make_unique<Client>(client_fd, client_addr);
     clients.emplace_back(std::move(client));
+    inbox.clear();
     
     neroshop::log_info("Received connection from {}:{}{}{}", std::string(inet_ntoa(client_addr.sin_addr)), "\033[0;36m", std::to_string(ntohs(client_addr.sin_port)), color_reset);
     return true;
+}
+////////////////////
+std::unique_ptr<Client> Server::take_client() {
+    if (clients.empty()) return nullptr;
+    auto client = std::move(clients.back());
+    clients.pop_back();
+    return client;
 }
 ////////////////////
 void Server::write(const std::string& message) {
@@ -230,22 +238,34 @@ ssize_t Server::receive(std::vector<uint8_t>& message) {
 
     const int BUFFER_SIZE = 4096;
     std::vector<uint8_t> buffer(BUFFER_SIZE);
-    
-    ssize_t recv_bytes = ::recv(clients.back()->sockfd, buffer.data(), BUFFER_SIZE, 0); // In the case of TCP, the server should receive from the client's sockfd, as this is the socket that is connected to the client and is used to communicate with the client.
-    if (recv_bytes == -1) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            // No clients connected, return received bytes
+
+    // Returns one whole request: a large one takes several reads, and one read can hold two
+    size_t size = get_message_size(inbox);
+    if (size == 0 || (size != SIZE_MAX && inbox.size() < size)) {
+        ssize_t recv_bytes = ::recv(clients.back()->sockfd, buffer.data(), BUFFER_SIZE, 0); // In the case of TCP, the server should receive from the client's sockfd, as this is the socket that is connected to the client and is used to communicate with the client.
+        if (recv_bytes == -1) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                // No clients connected, return received bytes
+                return recv_bytes;
+            }
+            perror("recv");
             return recv_bytes;
         }
-        perror("recv");
-        return recv_bytes;
+        if (recv_bytes == 0) return 0;
+
+        inbox.insert(inbox.end(), buffer.begin(), buffer.begin() + recv_bytes);
+        size = get_message_size(inbox);
+        if (size == 0 || (size != SIZE_MAX && inbox.size() < size)) {
+            errno = EAGAIN; // the rest of the request has not arrived yet
+            return -1;
+        }
     }
-    
-    if (recv_bytes > 0) {
-        message.assign(buffer.data(), buffer.data() + recv_bytes);
-    }
-    
-    return recv_bytes;
+    if (size == SIZE_MAX) size = inbox.size(); // not protobuf (msgpack build): pass it on as it came
+
+    message.assign(inbox.begin(), inbox.begin() + size);
+    inbox.erase(inbox.begin(), inbox.begin() + size);
+
+    return size;
 }
 
 ssize_t Server::receive_from(std::vector<uint8_t>& message, const struct sockaddr_in& addr) {

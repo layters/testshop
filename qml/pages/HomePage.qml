@@ -5,6 +5,9 @@ import QtQuick.Layouts 1.12 // GridLayout
 import QtQuick.Shapes 1.3 // (since Qt 5.10) // Shape
 import QtGraphicalEffects 1.12//Qt5Compat.GraphicalEffects 1.15//= Qt6// ColorOverlay
 
+import neroshop.Enums 1.0
+import neroshop.ListingsModel 1.0
+
 import "../components" as NeroshopComponents // Tooltip
 
 Page {
@@ -33,7 +36,14 @@ Page {
                     Rectangle {
                         id: firstPage
                         anchors.fill: parent
-                        color: "blue"
+                        color: "#2b2340"
+
+                        Image {
+                            anchors.fill: parent
+                            source: "qrc:/assets/images/banners/welcome.png"
+                            fillMode: Image.PreserveAspectCrop
+                            mipmap: true
+                        }
 
                         //Image {
                         //    anchors.fill: parent
@@ -139,7 +149,7 @@ Page {
                             onClicked: {
                                 if(Backend.getCategoryProductCount(modelData.id) <= 0) return;
                                 navBar.uncheckAllButtons()
-                                pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "model": Backend.getListingsByCategory(modelData.id, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts) }, StackView.Immediate)
+                                pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "categoryId": modelData.id }, StackView.Immediate)
                             }
                             cursorShape: Qt.PointingHandCursor
                         }
@@ -170,7 +180,12 @@ Page {
                         spacing: 5
                         Repeater {
                             id: itemsRepeater
-                            model: Backend.getListingsByMostRecent(6, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
+                            model: ListingsModel {
+                                limit: 6
+                                sorting: Enum.Sorting.SortByMostRecent
+                                hideNsfw: settingsDialog.hideNsfwProducts
+                                hideIllicit: settingsDialog.hideIllicitProducts
+                            }
                             delegate: Rectangle {
                                 implicitWidth: 200
                                 implicitHeight: implicitWidth

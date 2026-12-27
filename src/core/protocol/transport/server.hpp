@@ -57,6 +57,7 @@ public:
 	bool bind(const std::string& address, uint16_t port);
 	bool listen(int backlog = DEFAULT_BACKLOG);
 	bool accept();
+	std::unique_ptr<Client> take_client(); // hands over the client that was accepted last, so that a thread can own it
 	
 	/*read and write are system calls used for performing I/O operations on file descriptors in Unix-like systems. They can be used for both TCP and UDP sockets, as well as other types of file descriptors such as pipes and regular files.
     For sockets, read and write can be used for both connection-oriented (TCP) and connectionless (UDP) protocols. However, they have some differences in behavior compared to recv and send, which are socket-specific functions. For example, read and write do not have flags like MSG_DONTWAIT or MSG_WAITALL, which can be useful in certain socket scenarios.*/
@@ -88,6 +89,7 @@ private:
     struct sockaddr_in6 addr6;
     struct sockaddr_storage storage;
     std::vector<std::unique_ptr<Client>> clients;
+    std::vector<uint8_t> inbox; // bytes from the current client that are not yet a whole request
     std::string public_ip_address;
     //raft_server_t* raft;
     friend class Node; // node can now access the server's private members

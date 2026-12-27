@@ -12,6 +12,7 @@
 
 #include "currency_rate_provider.hpp"
 #include "backend.hpp"
+#include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
 #include "wallet_manager.hpp"
@@ -175,6 +176,7 @@ int main(int argc, char *argv[])
     // TableModel
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
+    qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));

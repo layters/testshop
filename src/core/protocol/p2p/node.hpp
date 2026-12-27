@@ -53,7 +53,8 @@ public:
         }
     }
 
-    void join(); // Sends a join message to the bootstrap peer to join the network
+    bool join(); // Sends a join message to the bootstrap peer to join the network. False if a peer that it named did not answer
+    void join_until_connected(); // Repeats join() until the routing table has peers, and again when all are lost. Returns when the node is stopped
     void run(); // Main loop that listens for incoming messages
     void republish_once();
     bool validate(const std::string& key, const std::string& value); // Validates data before storing it
@@ -72,7 +73,7 @@ public:
     std::string send_find_value(const std::string& key);
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
-    void send_map_v2(const std::string& destination, uint16_t port);
+    std::future<std::vector<uint8_t>> send_map_v2(const std::string& destination, uint16_t port, const std::string& key, std::string& transaction_id);
     std::deque<Peer> send_get_providers(const std::string& data_hash);
 
     // DHT Query Types
@@ -153,6 +154,7 @@ private:
     void heartbeat();
     void refresh(); // Periodically sends find_node queries
     void republish(); // Periodically republishes in-memory hash table data
+    void announce(); // Tells peers about our data
     void purge(); // Periodically removes expired in-memory hash table data
     // Main loops
     void run_i2p();
@@ -188,10 +190,25 @@ private:
     std::atomic<int> check_counter; // Counter to track the number of consecutive failed checks
     std::unordered_map<std::string, std::promise<std::vector<uint8_t>>> pending_requests; // Shared between sender and listener
     std::mutex pending_mutex;
+    // Announcing our data
+    std::vector<std::string> announce_log; // Every key we cached, oldest first
+    std::deque<std::shared_ptr<Node>> announce_extra; // Nodes that pinged us but did not fit in the routing table
+    std::mutex announce_mutex; // For the two above
+    // (remote node) What this peer still has to be told. Only used by the announce() thread, except for announce_retry
+    size_t announced = 0; // Position in announce_log
+    std::deque<std::string> unconfirmed; // Keys that were sent without a reply
+    size_t announce_retries = 0;
+    int announce_misses = 0; // Consecutive
+    std::atomic<bool> announce_retry{false}; // Set by heartbeat() and send_put()
     // Connection pool
     std::unordered_map<std::string, std::unique_ptr<Socks5Client>> tor_peers;
+    std::unordered_map<std::string, std::vector<uint8_t>> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> tor_unanswered; // When the first query was sent that the peer has not reacted to. Guarded by tor_peers_mutex
     std::mutex tor_peers_mutex;
-    void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port);
+    uint64_t tor_connection_count = 0; // Makes tor_peers keys unique. Guarded by tor_peers_mutex
+    void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port, const std::string& connection);
+    std::vector<uint8_t> frame_tor_message(const std::vector<uint8_t>& payload) const;
+    bool send_tor_reply(const std::string& connection, const std::vector<uint8_t>& payload); // Answers on the connection that the query came from
     void handle_reticulum_message(const std::vector<uint8_t>& message);
     void handle_reticulum_peer_discovered(const std::string& destination_hash_hex);
     void handle_lxmf_message(const std::string& source_hash, const std::string& title, const std::string& content);

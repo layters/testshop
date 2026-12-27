@@ -7,6 +7,14 @@
 #include <cstdint> // uint*_t
 
 inline constexpr std::size_t SAM_BUFSIZE              = 8192;
+inline constexpr std::size_t SAM_DATAGRAM_BUFSIZE     = 65536; // Repliable datagrams go up to ~31 KB plus the SAM header line, SAM_BUFSIZE would truncate them
+inline constexpr std::size_t SAM_MAX_REPLY_LINE       = 65536;
+inline constexpr std::size_t SAM_MAX_CACHED_NAMES     = 4096;
+inline constexpr int SAM_DEFAULT_LOOKUP_TIMEOUT       = 15000; // Measured in milliseconds. Routers need several seconds to fetch the lease set of a b32 address
+inline constexpr int SAM_DEFAULT_RESOLVE_TIMEOUT      = 200000; // Measured in milliseconds. A peer that has just been started takes a while to become resolvable. Must outlast 3 attempts plus the 2 minutes below
+inline constexpr int SAM_LOOKUP_INTERVAL              = 20000; // Measured in milliseconds. After 3 failures Java I2P does not search for a key again for up to 2 minutes
+inline constexpr int SAM_CREATE_RETRIES               = 4; // If the router still has a session with our key or ID
+inline constexpr int SAM_CREATE_INTERVAL              = 3000; // Measured in milliseconds
 inline constexpr const char* SAM_DEFAULT_ADDRESS      = "127.0.0.1";
 inline constexpr std::uint16_t SAM_DEFAULT_PORT_TCP   = 7656;
 inline constexpr std::uint16_t SAM_DEFAULT_PORT_UDP   = 7655;
@@ -58,13 +66,18 @@ inline constexpr const char* SAM_DEFAULT_I2CP_LEASESET_ENC_TYPE = "0,4";
 #include <fcntl.h>          // fcntl(), O_NONBLOCK, etc.
 #include <string.h>         // memset(), memcpy(), etc.
 #include <errno.h>          // errno, perror(), strerror()
-//#include <poll.h>           // poll()
+#include <poll.h>             // poll()
 #endif
 
 #include <iostream>
 #include <string>
 #include <vector>
 #include <map>
+#include <memory>
+#include <atomic>
+#include <mutex>
+#include <chrono>
+#include <thread>
 
 namespace neroshop {
 
@@ -92,7 +105,9 @@ struct SamDatagram {
     std::vector<uint8_t> payload; // raw msgpack payload
     std::string destination; // base64 public destination key
     std::string header;  // full SAM header line
-    // TODO: FROM_PORT=, TO_PORT=, and SIZE
+    uint16_t from_port = 0; // SAM 3.2+ routers only, 0 if the router did not send it
+    uint16_t to_port = 0;
+    // TODO: SIZE
 };
 
 class SamClient {
@@ -110,15 +125,22 @@ public:
     void stream_accept(bool silent = false);
     void stream_forward(uint16_t port, std::string host = "127.0.0.1", bool silent = false); // use default client TCP port (7666) not SamBridge port (7656)!! // not really used in most apps // whether SILENT is true or false, the SAM bridge always answers with a STREAM STATUS message. // the port is mandatory
     // Datagram
-    void datagram_send(const std::string& destination, const std::string& payload);
-    void datagram_send(const std::string& destination, const std::vector<uint8_t>& payload);
-    std::vector<uint8_t> datagram_receive(); // runs in a loop (blocking)
+    // If the destination is a name that is not in the cache, this blocks until it is resolved. Throws if that takes longer than resolve_timeout
+    void datagram_send(const std::string& destination, const std::string& payload, std::chrono::milliseconds resolve_timeout = std::chrono::milliseconds(SAM_DEFAULT_RESOLVE_TIMEOUT));
+    void datagram_send(const std::string& destination, const std::vector<uint8_t>& payload, std::chrono::milliseconds resolve_timeout = std::chrono::milliseconds(SAM_DEFAULT_RESOLVE_TIMEOUT));
+    std::vector<uint8_t> datagram_receive(); // non-blocking; empty if no datagram is queued
     static SamDatagram datagram_parse(const std::string& message);
     static SamDatagram datagram_parse(const std::vector<uint8_t>& buffer);
     
-    //std::string naming_lookup();
+    // Resolves a hostname or b32.i2p address to a base64 destination. Requires an established session. Thread-safe.
+    // Successful lookups are cached. Throws if the name cannot be resolved in time
+    std::string naming_lookup(const std::string& name, std::chrono::milliseconds timeout = std::chrono::milliseconds(SAM_DEFAULT_LOOKUP_TIMEOUT));
+    // Saves the lookup for a destination that is already known, e.g. the sender of a datagram
+    void cache_destination(const std::string& name, const std::string& destination);
     //SamDestination dest_generate();
     
+    // true from session_create() until the router or session_close() ends the session
+    bool is_session_alive() const;
     // getters
     int get_session_socket() const;
     int get_client_socket() const;
@@ -144,12 +166,25 @@ public:
     // Friends
     friend class Node;
 private:
+    void connect_session_socket();
     static SamReply send_sam_command(const std::string& command, int sockfd);
     static std::string read_sam_reply(int sockfd);
     static std::map<std::string, std::string> parse_sam_reply(const std::string& reply);
     static std::string generate_session_id();
     static std::string generate_nickname();
-    void send_raw_datagram(const std::string& destination, const uint8_t* data, size_t size);
+    std::string resolve(const std::string& name, std::chrono::milliseconds timeout);
+    void send_raw_datagram(const std::string& destination, const uint8_t* data, size_t size, std::chrono::milliseconds resolve_timeout);
+    // Control socket. Once the session exists, control_thread is its only reader
+    void control_loop();
+    void control_handle_line(const std::string& line);
+    static bool send_line(int sockfd, const std::string& line);
+    static std::string get_pong(const std::string& ping);
+    std::string lookup_command(int sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const;
+    std::thread control_thread;
+    std::atomic<bool> session_alive{false};
+    std::atomic<bool> closing{false}; // session_close() was called, so the end of the session is no surprise
+    std::mutex resolved_mutex; // guards resolved_names
+    std::map<std::string, std::string> resolved_names;
     sockaddr_in server_addr;
     std::string version; // the i2p router chooses the version
     SamSessionStyle style; // must come before client_port (is initialized inline in the constructor initialization list based on the style)

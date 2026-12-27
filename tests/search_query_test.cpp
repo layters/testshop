@@ -28,11 +28,10 @@ static void add(const std::string& key, const std::vector<std::string>& search_t
 static std::vector<std::string> search(const QString& text) {
     std::vector<std::string> keys;
     auto words = neroshop::get_search_words(text);
-    if(words.empty()) return keys;
+    if(words.isEmpty()) return keys;
     sqlite3_stmt * stmt = nullptr;
-    if(sqlite3_prepare_v2(db, neroshop::get_search_command(words.size()).c_str(), -1, &stmt, nullptr) != SQLITE_OK) return { sqlite3_errmsg(db) };
-    sqlite3_bind_int(stmt, 1, 1000);
-    for(size_t i = 0; i < words.size(); i++) sqlite3_bind_text(stmt, i + 2, words[i].c_str(), words[i].length(), SQLITE_STATIC);
+    if(sqlite3_prepare_v2(db, neroshop::get_search_command(words.size(), 1000).c_str(), -1, &stmt, nullptr) != SQLITE_OK) return { sqlite3_errmsg(db) };
+    for(int i = 0; i < words.size(); i++) sqlite3_bind_text(stmt, i + 1, words[i].constData(), words[i].length(), SQLITE_STATIC);
     int result;
     while((result = sqlite3_step(stmt)) == SQLITE_ROW) keys.push_back(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
     if(result != SQLITE_DONE) keys = { sqlite3_errmsg(db) };
