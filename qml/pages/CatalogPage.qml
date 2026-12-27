@@ -119,34 +119,24 @@ Page {
                     //anchors.verticalCenter: parent.verticalCenter
                     width: 200; height: 30//viewToggle.height
                     model: ["Default", "Most Recent", "Name - A to Z", "Price - Low to High", "Price - High to Low"]//, "Average Ratings"]
+                    readonly property var sortModes: [
+                        Enum.Sorting.SortByOldest, Enum.Sorting.SortByMostRecent,
+                        Enum.Sorting.SortByAlphabeticalOrder, Enum.Sorting.SortByPriceLowest,
+                        Enum.Sorting.SortByPriceHighest
+                    ]
                     Component.onCompleted: {
-                        currentIndex = find("Default")
+                        const saved = sortModes.indexOf(settingsDialog.lastUsedListingSorting)
+                        currentIndex = saved < 0 ? 0 : saved
+                        // Leave a first search in result order until the user picks a sort.
+                        if (saved >= 0) catalogPage.model.sorting = sortModes[saved]
                         font.pointSize = 10
                         indicator.children[2].text = qsTr(FontAwesome.sort)
                     }
                     displayText: currentText
                     indicatorDoNotPassBorder: true
                     onActivated: {
-                        if(currentIndex == find("Default")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone)
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone
-                        }
-                        if(currentIndex == find("Most Recent")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByMostRecent
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByMostRecent
-                        }
-                        if(currentIndex == find("Name - A to Z")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByAlphabeticalOrder
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByAlphabeticalOrder
-                        }
-                        if(currentIndex == find("Price - Low to High")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByPriceLowest
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceLowest
-                        }
-                        if(currentIndex == find("Price - High to Low")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByPriceHighest
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceHighest
-                        }
+                        catalogPage.model.sorting = sortModes[currentIndex]
+                        settingsDialog.lastUsedListingSorting = sortModes[currentIndex]
                     }
                 }
             } // Row
