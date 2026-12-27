@@ -29,7 +29,7 @@ for scenario, actions, unavailable in (
         ("27_deposit_gone", [], "Open dispute")):
     record = dict(SCENARIOS[scenario]["escrows"][0], actions=actions)
     page = Page(ORDERS, (1024, 600), escrows=[record])
-    assert not page.button(unavailable).isEnabled(), scenario
+    assert page.button(unavailable) is None, scenario
     page.close()
 
 page = Page(ORDERS, (1024, 600), **SCENARIOS["08_paid_buyer_can_release"])

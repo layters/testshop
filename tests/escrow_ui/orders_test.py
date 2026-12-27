@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Exercise order cards, backup and payment controls against the fake backend."""
+
+import sys
+
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QGuiApplication
+
+from render import ORDERS, Page, wait
+from scenarios import ADDRESS, BUYER, ENABLED, MONEY_BUTTONS, ORDER_ID, PAY_AMOUNT, SCENARIOS, SELLER, order
+
+app = QGuiApplication(sys.argv[:1])
+SIZE = (540, 640)
+
+
+def named(page, name):
+    return [item for item in page.items() if item.objectName() == name]
+
+
+def hidden_payment(page):
+    assert not page.shows(ADDRESS)
+    assert not page.qr.requests
+    assert not named(page, "paymentAddress") and not named(page, "paymentQr")
+    assert not any(page.button(label) for label in ("Copy amount", "Copy address", "Copied"))
+
+
+def check_payment(page, address, amount):
+    field, = named(page, "paymentAddress")
+    assert field.property("readOnly") and field.property("selectByMouse")
+    assert field.property("textFormat") == Qt.PlainText and field.property("text") == address
+    qr, = named(page, "paymentQr")
+    assert qr.property("source").toString() == "image://wallet_qr/" + address
+    assert qr.property("status") == 1  # Image.Ready
+    assert qr.width() > 0 and qr.height() > 0
+    page.click("Copy address")
+    assert app.clipboard().text() == address
+    assert page.button("Copy amount"), "No way to copy the exact amount after backup"
+    page.click("Copy amount")
+    assert app.clipboard().text() == amount
+    assert not page.user.calls
+
+
+def update(page, **changes):
+    page.user.escrows = [dict(page.user.escrows[0], **changes)]
+    page.user.escrowsChanged.emit()
+    wait(300)
+
+
+# The last digit would be lost if the page used a floating-point amount.
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+hidden_payment(page)
+page.click("Back up to see the address")
+hidden_payment(page)
+page.click("Cancel")
+hidden_payment(page)
+page.click("Back up to see the address")
+page.click("I saved it")
+check_payment(page, ADDRESS, "5000.000000000006")
+# A warning must hide the payment controls even with a cached address and a backup.
+page.qr.requests.clear()
+update(page, alarm="Stopped during setup. Do not pay.")
+hidden_payment(page)
+page.close()
+
+# A warning while backing up must dismiss the prompt as well.
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+page.click("Back up to see the address")
+update(page, phase="halted", alarm="Do not pay.", finished=True)
+assert not page.button("I saved it")
+hidden_payment(page)
+page.close()
+
+# Order ids alone do not identify a sale. These two buyers even share a short id.
+other_buyer = BUYER[:-1] + "v"
+purchase = order("buyer", customer_id=SELLER, seller_id=BUYER)
+sale = order("seller", customer_id=BUYER, seller_id=SELLER, shipping_address="17 Oak Street")
+offer = dict(sale, customer_id=other_buyer, shipping_address="19 Pine Street")
+page = Page(ORDERS, (1024, 1600), orders=[purchase, sale, offer], escrows=[
+    dict(SCENARIOS["03_seller_has_offer"]["escrows"][0], order_id=ORDER_ID + "@" + other_buyer),
+    SCENARIOS["09_paid_seller"]["escrows"][0],
+    SCENARIOS["08_paid_buyer_can_release"]["escrows"][0],
+])
+cards = ["\n".join(item.property("text") for item in page.items(card) if isinstance(item.property("text"), str))
+         for card in named(page, "orderCard")]
+assert len(cards) == 3
+paid, = [texts for texts in cards if "Request refund" in texts]
+assert "17 Oak Street" in paid and "19 Pine Street" not in paid
+assert page.button("Approve release") and page.button("Accept")
+page.click("Request refund")
+page.click("Yes, do it")
+assert page.user.calls == [["escrowRequestRefund", ORDER_ID + "@" + BUYER]]
+page.close()
+
+page = Page(ORDERS, SIZE, dark=False, **SCENARIOS["31_direct_buyer"])
+check_payment(page, SELLER, PAY_AMOUNT)
+page.close()
+
+raw = "1.250000000000"
+direct = dict(SCENARIOS["31_direct_buyer"]["orders"][0], total=raw, pay_amount=raw)
+page = Page(ORDERS, SIZE, orders=[direct])
+assert page.shows("1.25 XMR") and not page.shows(raw)
+check_payment(page, SELLER, raw)
+page.close()
+
+for name in ("07_deposit_too_small", "27_deposit_gone"):
+    page = Page(ORDERS, SIZE, **SCENARIOS[name])
+    page.click("Back up to see the address")
+    page.click("I saved it")
+    assert page.shows(ADDRESS) and not page.button("Copy amount"), name
+    page.close()
+
+# Disabled actions should not take up space. Each card has at most one primary button.
+for name, scenario in SCENARIOS.items():
+    if name[:2] not in ENABLED:
+        continue
+    page = Page(ORDERS, SIZE, **scenario)
+    buttons = page.buttons()
+    assert all(button.isEnabled() for button in buttons), name
+    visible = [b.property("text") for b in buttons if b.property("text") in MONEY_BUTTONS]
+    assert sorted(visible) == sorted(ENABLED[name[:2]]), name
+    for card in named(page, "orderCard"):
+        assert sum(bool(item.property("highlighted")) for item in page.items(card)) <= 1, name
+    if name[:2] in ("08", "09", "16"):
+        assert len(named(page, "orderCard")) == 1, name
+        assert page.shows("1.25 XMR") and not page.shows("1.250000000000"), name
+    if name == "16_settled":
+        assert not page.shows("New")
+    page.close()
+
+# The same phase can acquire a different set of actions before the user responds.
+page = Page(ORDERS, SIZE, **SCENARIOS["08_paid_buyer_can_release"])
+assert not page.shows("0.00625")
+page.click("Approve release")
+assert page.shows("1.24375") and not page.shows("0.00625")
+update(page, actions=["dispute"])
+assert not page.button("Yes, do it") and not page.button("Approve release")
+assert not page.user.calls
+page.close()
+print("orders_test: ok")

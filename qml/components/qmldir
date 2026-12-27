@@ -1,1 +1,3 @@
 singleton Style 1.0 Style.qml
+EscrowButton 1.0 EscrowButton.qml
+EscrowPayment 1.0 EscrowPayment.qml

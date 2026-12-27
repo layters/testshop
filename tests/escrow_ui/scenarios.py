@@ -14,7 +14,9 @@ WARNING_22 = ("2-of-2: buyer and seller must both sign. If either side disappear
 def order(role="buyer", option="Escrow", order_id=ORDER_ID, total="1.250000000000", **extra):
     record = {"id": order_id, "role": role, "status": "New", "created_at": "2026-12-26 16:00:00",
             "total": total, "payment_option": option, "signed": True,
-            "shipping_address": "Jane Doe, 12 Long Example Street, 12345 Springfield" if role == "seller" else ""}
+            "customer_id": BUYER, "seller_id": SELLER}
+    if role == "seller":
+        record["shipping_address"] = "Jane Doe, 12 Long Example Street, 12345 Springfield"
     record.update(extra)
     return record
 
@@ -44,7 +46,7 @@ def funded(role, state, **extra):
 
 
 def one(record):
-    return {"orders": [order(record["role"] if record["role"] != "arbiter" else "seller", total=record["amount"])],
+    return {"orders": [] if record["role"] == "arbiter" else [order(record["role"], total=record["amount"])],
             "escrows": [record]}
 
 

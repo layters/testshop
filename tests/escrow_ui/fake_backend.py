@@ -1,7 +1,34 @@
 """Fake `User` and `Settings` context objects, mirroring the maps built by
 UserManager::getOrders() / getEscrows(). No wallet, DHT or daemon involved."""
 
+from pathlib import Path
+
+from PyQt5.QtGui import QGuiApplication, QImage
+from PyQt5.QtQuick import QQuickImageProvider
 from PyQt5.QtCore import QObject, QTimer, pyqtProperty, pyqtSignal, pyqtSlot
+
+from scenarios import ADDRESS, SELLER
+
+
+class Backend(QObject):
+    @pyqtSlot(str)
+    def copyTextToClipboard(self, text):
+        QGuiApplication.clipboard().setText(text)
+
+
+class WalletQr(QQuickImageProvider):
+    """Fixtures for the two test addresses, encoded with qrcodegen ECC LOW like WalletQrProvider."""
+    def __init__(self):
+        super().__init__(QQuickImageProvider.Image)
+        self.requests = []
+
+    def requestImage(self, address, size):
+        self.requests.append(address)
+        name = {ADDRESS: "qr_address.png", SELLER: "qr_seller.png"}.get(address)
+        image = QImage(str(Path(__file__).with_name(name))) if name else QImage()
+        if not size.isEmpty():
+            image = image.scaled(size)
+        return image, image.size()
 
 
 class Settings(QObject):
