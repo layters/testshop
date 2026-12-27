@@ -293,6 +293,20 @@ std::string load_key(const std::string& filename) {
 
 //-----------------------------------------------------------------------------
 
+// SAM puts the private key in PRIV= (DEST GENERATE) and in DESTINATION= (SESSION CREATE and its reply)
+static std::string hide_private_key(std::string line) {
+    for (const std::string name : {"PRIV=", "DESTINATION="}) {
+        size_t start = line.find(name);
+        if (start == std::string::npos) continue;
+        start += name.size();
+        size_t end = line.find_first_of(" \r\n", start);
+        line.replace(start, end == std::string::npos ? end : end - start, "(hidden)");
+    }
+    return line;
+}
+
+//-----------------------------------------------------------------------------
+
 SamReply SamClient::send_sam_command(const std::string& command, int sockfd) {
     if (sockfd < 0) { throw std::runtime_error("socket is closed"); }
     ssize_t sent_bytes = -1; // invalid until proven otherwise
@@ -308,14 +322,14 @@ SamReply SamClient::send_sam_command(const std::string& command, int sockfd) {
     } else if (sent_bytes == 0) {
         return SamReply{ SamResultType::NoResult, "" }; // No data sent, but socket is not necessarily closed
     }
-    std::cout << "\033[93m" << command << "\033[0m\n";
+    std::cout << "\033[93m" << hide_private_key(command) << "\033[0m\n";
     
     std::string reply = read_sam_reply(sockfd);
     while (reply.compare(0, 4, "PING") == 0) { // SAM 3.2+ routers may ping at any time, this is not our reply
         send_line(sockfd, get_pong(reply));
         reply = read_sam_reply(sockfd);
     }
-    std::cout << reply << "\n";
+    std::cout << hide_private_key(reply) << "\n";
 
     // Return SamReply with both result and raw reply (not all replies have a "RESULT=")
     return SamReply{ get_result(reply), reply };
