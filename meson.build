@@ -251,6 +251,7 @@ if get_option('NEROSHOP_BUILD_GUI')
     qt5_resources = qt5.compile_resources(sources: ['qml.qrc'], name: 'qrc_qml')
     qt5_headers = files(
         'src/gui/backend.hpp',
+        'src/gui/catalog_page_model.hpp',
         'src/gui/currency_rate_provider.hpp',
         'src/gui/daemon_manager.hpp',
         'src/gui/enum_wrapper.hpp',
