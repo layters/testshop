@@ -311,8 +311,8 @@ int User::add_to_cart(const std::string& listing_key, int quantity) {
     return static_cast<int>(error);
 }
 ////////////////////
-void User::remove_from_cart(const std::string& listing_key, int quantity) {
-    cart->remove(this->id, listing_key, quantity);
+bool User::remove_from_cart(const std::string& listing_key, int quantity) {
+    return cart && cart->remove(this->id, listing_key, quantity);
 }
 ////////////////////
 void User::clear_cart() {

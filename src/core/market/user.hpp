@@ -32,7 +32,7 @@ public:
     void logout();
     // cart-related stuff (50% complete - cart class still needs some more work)
     int add_to_cart(const std::string& listing_key, int quantity = 1);
-    void remove_from_cart(const std::string& listing_key, int quantity = 1);
+    bool remove_from_cart(const std::string& listing_key, int quantity = 1);
     void clear_cart();
     // order-related stuff (50% complete - order class still needs some more work)
     void create_order(const std::string& shipping_address);// const;//void create_order();
