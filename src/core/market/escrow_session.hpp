@@ -215,6 +215,7 @@ private:
     bool everyone_ready() const;
     bool payout_requested() const;
     bool ruling_blocked(EscrowRole winner) const;
+    void require_open() const; // throws unless set up, not halted and not settled
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
     bool escrow_empty() const;
@@ -226,6 +227,7 @@ private:
     void revise(const Attempt& attempt, const std::vector<std::string>& txids);
     bool safe_to_pay() const;
     void reopen();
+    void forget_attempt_error();
     void refuse(const std::string& code, bool tell);
     void refresh_balance();
     bool is_opener() const;

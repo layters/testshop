@@ -565,9 +565,9 @@ std::string EscrowController::accept(const std::string& ref) {
     std::string error;
     transaction([&] {
         row->error.clear();
+        row->stage = "waiting";
         EscrowMessage message;
         if(row->role == EscrowRole::Seller) {
-            row->stage = "waiting";
             message.type = TYPE_ACCEPT;
             message.payload = nlohmann::json{ {"terms", escrow_terms_to_json(row->terms)}, {"offer", nlohmann::json::parse(row->offer)} }.dump();
             // The arbiter's key is only known from its join, so this first copy uses the user record
@@ -577,13 +577,11 @@ std::string EscrowController::accept(const std::string& ref) {
                 queue(to_arbiter, message, row->terms.arbiter_id);
             }
             queue(*row, message, row->terms.buyer_id);
-            activate_if_ready(*row);
         } else {
-            row->stage = "waiting";
             message.type = TYPE_JOIN;
             queue(*row, message);
-            activate_if_ready(*row);
         }
+        activate_if_ready(*row);
         save(*row);
     }, &error);
     if(error.empty()) { start_session(ref); try_flush(); }

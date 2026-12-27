@@ -638,7 +638,7 @@ bool EscrowSession::join_attempt() {
         a.total = open.total;
         a.step = path == EscrowPath::Ruling && !dispute_known() ? Step::NeedConfirm : Step::NeedExport;
         state.attempt = a;
-        if(state.last_error != "unlocked_balance") state.last_error.clear(); // it belonged to the old attempt
+        forget_attempt_error();
         state.handled[path_name(path)] = slot->round;
         progress();
         return true;
@@ -646,11 +646,16 @@ bool EscrowSession::join_attempt() {
     return false;
 }
 
+// The error belonged to the attempt that ends here. A wallet that cannot be read is still one.
+void EscrowSession::forget_attempt_error() {
+    if(state.last_error != "unlocked_balance") state.last_error.clear();
+}
+
 void EscrowSession::refuse(const std::string& code, bool tell) {
     Attempt& a = state.attempt;
     a.step = Step::Void;
     a.info.clear();
-    if(state.last_error != "unlocked_balance") state.last_error.clear();
+    forget_attempt_error();
     state.nonces_used = true;
     if(tell) send(type_of(a.path, "reject"), a.round, json { { "code", code } }.dump());
     progress();
@@ -944,7 +949,7 @@ bool EscrowSession::kept_payout_back() {
         if(state.attempt.step == Step::NeedSubmit || (!state.outcome.empty() && !is_opener())) keep(state.attempt); // may still win
         state.attempt = back;
         state.nonces_used = true;
-        if(state.last_error != "unlocked_balance") state.last_error.clear();
+        forget_attempt_error();
         settle(back.path, back.winner, back.txids);
         revise(back, back.txids);
         if(sent) commit_wallet("submit");
@@ -1118,11 +1123,16 @@ bool EscrowSession::ruling_blocked(EscrowRole winner) const {
     return state.ruled_for >= 0 && state.ruled_for != static_cast<int>(winner) && clock() - state.ruled_at <= policy.stall_after;
 }
 
-void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus) {
-    guard();
+// What every user decision about the money needs
+void EscrowSession::require_open() const {
     if(state.halted) throw EscrowError("halted");
     if(!state.setup_done) throw EscrowError("setup_not_finished");
     if(!state.outcome.empty()) throw EscrowError("already_settled");
+}
+
+void EscrowSession::begin(EscrowPath path, EscrowRole winner, bool leave_surplus) {
+    guard();
+    require_open();
     const Attempt& active = state.attempt;
     if(active.step == Step::NeedSubmit) throw EscrowError("payout_already_signed");
     if(attempt_live() && active.path == EscrowPath::Ruling && self != EscrowRole::Arbiter) throw EscrowError("ruling_in_progress");
@@ -1174,9 +1184,7 @@ std::vector<EscrowMessage> EscrowSession::request_refund(bool leave_surplus) {
 std::vector<EscrowMessage> EscrowSession::open_dispute(const std::string& reason) {
     guard();
     if(self == EscrowRole::Arbiter || terms.mode == EscrowMode::TwoOfTwo) throw EscrowError("not_allowed");
-    if(state.halted) throw EscrowError("halted");
-    if(!state.setup_done) throw EscrowError("setup_not_finished");
-    if(!state.outcome.empty()) throw EscrowError("already_settled");
+    require_open();
     if(state.balance == 0) throw EscrowError("not_funded");
     if(own_payout_lost()) throw EscrowError("payout_lost"); // it could not be disputed while it was paid either
     if(mine("dispute.open")) throw EscrowError("dispute_already_open");
