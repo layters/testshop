@@ -584,13 +584,16 @@ Page {
                     width: parent.width - 36
                     spacing: 13
 
-                    RowLayout {
+                    GridLayout {
+                        id: summary
                         width: parent.width
-                        spacing: 10
+                        columnSpacing: 10
+                        columns: width < title.implicitWidth + columnSpacing + total.implicitWidth ? 1 : 2
                         Column {
                             Layout.fillWidth: true
                             spacing: 4
                             Label {
+                                id: title
                                 objectName: "orderTitle"
                                 width: parent.width
                                 textFormat: Text.PlainText
@@ -612,11 +615,13 @@ Page {
                             }
                         }
                         Label {
+                            id: total
+                            Layout.fillWidth: summary.columns === 1
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             objectName: "orderAmount"
                             text: ordersPage.amount(card.escrow ? card.escrow.amount : card.order.total) + " XMR"
-                            horizontalAlignment: Text.AlignRight
+                            horizontalAlignment: summary.columns === 1 ? Text.AlignLeft : Text.AlignRight
                             color: ordersPage.textColor
                             font.pixelSize: 18
                             font.bold: true
@@ -624,31 +629,36 @@ Page {
                     }
 
                     RowLayout {
+                        id: steps
+                        readonly property bool compact: width < 400
                         visible: card.mode !== qsTr("Direct")
                         width: parent.width
                         spacing: 8
                         Repeater {
                             model: [qsTr("Open"), qsTr("Pay"), ordersPage.thirdStep(card.escrow), qsTr("Done")]
-                            RowLayout {
+                            GridLayout {
                                 readonly property bool current: index === card.currentStep
                                 Accessible.role: Accessible.StaticText
                                 Accessible.name: current ? qsTr("Current step: %1").arg(modelData) : modelData
-                                Layout.fillWidth: index > 0
-                                spacing: 6
+                                Layout.fillWidth: steps.compact || index > 0
+                                columns: steps.compact ? 1 : 3
+                                columnSpacing: 6
                                 Rectangle {
-                                    visible: index > 0
+                                    visible: index > 0 && !steps.compact
                                     Layout.fillWidth: true
                                     Layout.rightMargin: 2
                                     height: 2
                                     color: index <= card.currentStep ? ordersPage.accentColor : ordersPage.lineColor
                                 }
                                 Rectangle {
-                                    width: 20
-                                    height: width
+                                    Layout.alignment: Qt.AlignHCenter
+                                    implicitWidth: Math.max(20, marker.implicitHeight + 2)
+                                    implicitHeight: implicitWidth
                                     radius: width / 2
                                     color: index <= card.currentStep ? ordersPage.accentColor : "transparent"
                                     border.color: index <= card.currentStep ? color : ordersPage.lineColor
                                     Label {
+                                        id: marker
                                         anchors.centerIn: parent
                                         textFormat: Text.PlainText
                                         text: index < card.currentStep ? "✓" : index + 1
@@ -658,6 +668,7 @@ Page {
                                     }
                                 }
                                 Label {
+                                    Layout.alignment: Qt.AlignHCenter
                                     textFormat: Text.PlainText
                                     text: modelData
                                     color: parent.current ? ordersPage.accentColor : ordersPage.subColor

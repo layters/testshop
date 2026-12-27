@@ -4,6 +4,7 @@ saves screenshots and a report of the buttons offered in every state. Exits
 with 1 if a check in check() fails.
 
     python3 tests/escrow_ui/render.py --out shots
+    python3 tests/escrow_ui/render.py --large-fonts --out shots/large
 """
 
 import argparse
@@ -15,13 +16,14 @@ import sys
 import tempfile
 import threading
 from functools import lru_cache
+from itertools import combinations, product
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
 from PyQt5 import pyrcc_main
-from PyQt5.QtCore import QPointF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
 from PyQt5.QtGui import QGuiApplication
 from PyQt5.QtQml import QQmlApplicationEngine, QQmlNetworkAccessManagerFactory
 from PyQt5.QtNetwork import QNetworkAccessManager, QNetworkRequest
@@ -190,10 +192,49 @@ def check(report):
     return failed
 
 
+def large_fonts(record):
+    def box(item):
+        return QRectF(item.mapToScene(QPointF()), item.size())
+
+    orders = ("06_ready_to_pay", "13_dispute_arbiter", "26_money_stays_behind",
+              "31_direct_buyer", "34_settled_ruling")
+    cases = {"orders_" + name: (ORDERS, SCENARIOS[name]) for name in orders}
+    cases["checkout"] = (CHECKOUT, {})
+    for width, scale, dark, name in product((420, 540), (125, 150), (True, False), cases):
+        key = f"{name}_{width}_{scale}_{'dark' if dark else 'light'}"
+        path, scenario = cases[name]
+        page = Page(path, (width, 640), dark=dark, **scenario)
+        # Scaling the whole window would leave the same space for each label.
+        # Change the rendered text itself, including labels with fixed pixel sizes.
+        labels = [i for i in page.items() if i.property("text") and i.property("textFormat") is not None]
+        for item in labels:
+            font = item.property("font")
+            if font.pixelSize() > 0:
+                font.setPixelSize(round(font.pixelSize() * scale / 100))
+            else:
+                font.setPointSizeF(font.pointSizeF() * scale / 100)
+            item.setProperty("font", font)
+        wait()
+        record(key, page)
+        for item in labels:
+            painted = item.property("paintedWidth") or item.property("contentWidth") or 0
+            assert painted <= item.width() + 1, (key, item.property("text"), painted, item.width())
+        for group in (labels, page.buttons()):
+            for a, b in combinations(group, 2):
+                assert not box(a).intersects(box(b)), (key, a.property("text"), b.property("text"))
+        for card in (i for i in page.items() if i.objectName() == "orderCard"):
+            for item in page.items(card):
+                if item.property("text"):
+                    assert box(card).contains(box(item)), (key, item.property("text"))
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="shots")
-    out = Path(parser.parse_args().out)
+    parser.add_argument("--large-fonts", action="store_true", help="check narrow pages with 125%% and 150%% text")
+    args = parser.parse_args()
+    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
     qInstallMessageHandler(lambda mode, context, message: warnings.append(message))
@@ -206,6 +247,10 @@ def main():
             "buttons": [[b.property("text"), b.isEnabled()] for b in page.buttons()],
             "overflowing": page.overflowing(),
         }
+
+    if args.large_fonts:
+        large_fonts(record)
+        return finish(report, out, [])
 
     sizes = {"": (1024, 600), "_narrow": (540, 640)}
     for name, scenario in SCENARIOS.items():
@@ -305,7 +350,7 @@ def main():
             "only_multisig": ({**no_escrow, **direct}, "", [False, True, False], []),
             "nothing": ({**no_escrow, **no_multisig, **direct}, "There is no payment option that works for everything in your cart. "
                         "Order from one seller at a time, or ask the seller to accept another option.", [False] * 3, []),
-            "bad_listing": ({}, "A listing in your cart is not signed by its seller. Do not order it.", [False] * 3, []),
+            "bad_listing": ({}, "A listing in your cart is not signed by its seller. Do not order it, remove it from your cart.", [False] * 3, []),
         }
         for name, (refused, problem, options, calls) in cases.items():
             page = Page(CHECKOUT, size, refused=refused, problem=problem)
@@ -423,6 +468,10 @@ def main():
         server.shutdown()
         server.server_close()
 
+    return finish(report, out, calls)
+
+
+def finish(report, out, calls):
     failures = check(report)
     failures += ["markup loaded " + path for path in calls]
     failures += [name + ": Go back still acted" for name, result in report.items()
