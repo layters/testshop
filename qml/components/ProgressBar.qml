@@ -15,6 +15,7 @@ ProgressBar {
     property string backgroundColor: "#e6e6e6" // Platinum
     property alias textObject: progressBarText
     property real barWidth: 300
+    Accessible.name: progressBarText.text
     // static bar (background)
     background: Rectangle {
         implicitWidth: parent.barWidth // Implicit = the default if no width or height is supplied

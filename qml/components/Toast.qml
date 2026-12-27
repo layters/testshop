@@ -84,6 +84,8 @@ Item {
                 font: message.font
                 text: message.text
             }
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: (toastType === NeroshopComponents.Toast.ToastType.Err) ? qsTr("Error: %1").arg(text) : (toastType === NeroshopComponents.Toast.ToastType.Warn) ? qsTr("Warning: %1").arg(text) : text // the icon is the only other cue
         }
     }
 
