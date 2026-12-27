@@ -111,6 +111,7 @@ Popup {
             ComboBox {
                 id: optionCombo
                 width: 120
+                Accessible.name: qsTr("Option: %1").arg(currentText)
                 property string fixedOption: ""
                 model: ["Color", "Size", "Material"]
                 currentIndex: 0
@@ -134,6 +135,7 @@ Popup {
 
             TextField {
                 id: valuesField
+                Accessible.name: qsTr("Option values")
                 placeholderText: "Enter values, separated by commas"
                 Layout.fillWidth: true
                 selectByMouse: true
@@ -143,6 +145,7 @@ Popup {
             ComboBox {
                 id: optionCombo2
                 width: 120
+                Accessible.name: qsTr("Second option: %1").arg(currentText || qsTr("No Option"))
                 enabled: optionCombo.currentText !== this.currentText // disables the whole combobox (greyed out and non-interactive)
                 property string fixedOption: ""
                 model: ["", "Size"]
@@ -160,6 +163,7 @@ Popup {
 
             TextField {
                 id: valuesField2
+                Accessible.name: qsTr("Second option values")
                 placeholderText: "Enter values, separated by commas"
                 Layout.fillWidth: true
                 selectByMouse: true
@@ -260,6 +264,7 @@ Popup {
             delegate: Item {
                 id: delegateRoot
                 property var popup: variantPopup
+                readonly property string variantName: [modelData.value, modelData.value2].filter(v => v).join(", ")
                 width: variantListView.width//parent.width
                 height: 40
 
@@ -289,6 +294,7 @@ Popup {
                         return vals.join(", ");
                     }////modelData.value
                     x: valueHeader.x
+                    Accessible.name: qsTr("Value of %1").arg(delegateRoot.variantName)
                     width: valueHeader.width//120
                     verticalAlignment: Text.AlignVCenter
                     onTextChanged: {
@@ -301,6 +307,7 @@ Popup {
                 TextField {
                     text: modelData.condition
                     x: conditionHeader.x
+                    Accessible.name: qsTr("Condition of %1").arg(delegateRoot.variantName)
                     width: conditionHeader.width
                     placeholderText: delegateRoot.popup.baseProductCondition
                     onTextChanged: {
@@ -312,6 +319,7 @@ Popup {
                 TextField {
                     text: modelData.weight
                     x: weightHeader.x
+                    Accessible.name: qsTr("Weight of %1").arg(delegateRoot.variantName)
                     width: weightHeader.width//80
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                     validator: RegExpValidator{ regExp: new RegExp("^-?[0-9]+(\\.[0-9]{1," + 3 + "})?$") }
@@ -325,6 +333,7 @@ Popup {
                 TextField {
                     text: modelData.price
                     x: priceHeader.x
+                    Accessible.name: qsTr("Price of %1").arg(delegateRoot.variantName)
                     width: priceHeader.width//80
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                     placeholderText: delegateRoot.popup.baseProductPrice
@@ -337,6 +346,7 @@ Popup {
                 TextField {
                     text: modelData.quantity
                     x: qtyHeader.x
+                    Accessible.name: qsTr("Quantity of %1").arg(delegateRoot.variantName)
                     width: qtyHeader.width//80
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: RegExpValidator{ regExp: /[0-9]*/ }
@@ -351,6 +361,7 @@ Popup {
                 TextField {
                     text: modelData.productCode
                     x: prodCodeHeader.x
+                    Accessible.name: qsTr("Product code of %1").arg(delegateRoot.variantName)
                     width: prodCodeHeader.width//120
                     onTextChanged: {
                         delegateRoot.popup.variantModel[index].productCode = text
@@ -361,6 +372,7 @@ Popup {
                 TextField {
                     text: modelData.imageIndex
                     x: imageIdHeader.x
+                    Accessible.name: qsTr("Image index of %1").arg(delegateRoot.variantName)
                     width: imageIdHeader.width//90
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: RegExpValidator{ regExp: /[0-9]*/ }
@@ -372,6 +384,7 @@ Popup {
                 // Remove button
                 Button {
                     text: "Remove"
+                    Accessible.name: qsTr("Remove variant %1").arg(delegateRoot.variantName)
                     x: actionsHeader.x
                     width: actionsHeader.width//70
                     onClicked: {

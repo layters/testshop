@@ -35,6 +35,7 @@ ApplicationWindow {
         Button {
             id: neroshopLogoImageButton
             visible: !settingsDialog.hideHomepageButton
+            Accessible.name: qsTr("Home")
             property real iconSize: 30
             icon.source: (NeroshopComponents.Style.darkTheme) ? "qrc:/assets/images/appicons/Vector_Illustrator Files/LogoLight.svg" : "qrc:/assets/images/appicons/Vector_Illustrator Files/LogoDark.svg"
             icon.color: icon.color
@@ -206,6 +207,7 @@ ApplicationWindow {
 
                 Button {
                     id: settingsButton
+                    Accessible.name: qsTr("Settings")
                     display: AbstractButton.IconOnly
                     checkable: true
                     checked: settingsDialog.visible
@@ -248,6 +250,7 @@ ApplicationWindow {
                                 
                 NeroshopComponents.ProgressBar {
                     id: daemonSyncBar
+                    Accessible.name: qsTr("neroshop daemon sync: %1").arg(textObject.text)
                     radius: 20
                     foregroundColor: "#564978"
                     backgroundColor: "#d9d9d9"
@@ -276,6 +279,7 @@ ApplicationWindow {
                                 
                 NeroshopComponents.ProgressBar {
                     id: moneroDaemonSyncBar
+                    Accessible.name: qsTr("Monero sync: %1").arg(textObject.text)
                     radius: daemonSyncBar.radius
                     foregroundColor: NeroshopComponents.Style.moneroOrangeColor
                     backgroundColor: daemonSyncBar.backgroundColor//(NeroshopComponents.Style.darkTheme) ? "#8c8c8c" : NeroshopComponents.Style.moneroGrayColor
@@ -341,6 +345,8 @@ ApplicationWindow {
                 
                 Row {
                     id: networkMonitorRow
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("Network peers: %1").arg(peerCounterText.text)
                     anchors.centerIn: parent
                     spacing: 5
                     Text {
@@ -423,6 +429,8 @@ ApplicationWindow {
                 
                 Row {
                     id: priceDisplayRow
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("XMR price: %1 %2").arg(priceDisplayText.price.toFixed(Backend.getCurrencyDecimals(priceDisplayText.currency))).arg(priceDisplayText.currency.toUpperCase())
                     spacing: 10
                     Text {
                         id: priceDisplayText

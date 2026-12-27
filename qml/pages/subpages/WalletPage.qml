@@ -42,6 +42,7 @@ Page {
                     spacing: 5
                     TextField {
                         id: balanceUnlockedText
+                        Accessible.name: qsTr("Unlocked balance in XMR")
                         visible: (settingsDialog.balanceDisplay == 1) ? false : true
                         property double balance: !Wallet.opened ? 0.000000000000 : Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
@@ -93,6 +94,7 @@ Page {
                     }*/
                     TextField {
                         id: balanceLockedText
+                        Accessible.name: qsTr("Locked balance in XMR")
                         visible: (settingsDialog.balanceDisplay == 2) ? false : true
                         property double balance: !Wallet.opened || (Wallet.balanceLocked == Wallet.balanceUnlocked) ? 0.000000000000 : Wallet.balanceLocked - Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
@@ -161,6 +163,8 @@ Page {
                                 anchors.fill: parent
                                 Rectangle {
                                     id: txRect
+                                    Accessible.role: Accessible.StaticText
+                                    Accessible.name: (!Wallet.opened) ? "" : (modelData.is_incoming ? qsTr("Received %1 XMR") : qsTr("Sent %1 XMR")).arg(modelData.amount.toFixed(12))
                                     color: balanceTxColumn.baseColor
                                     width: parent.width; height: 75
                                     radius: 5
@@ -266,6 +270,14 @@ Page {
                                             font.pointSize: 16
                                             property bool hovered: false
                                             MouseArea {
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: txDetailsRect.visible ? qsTr("Hide transaction details") : qsTr("Show transaction details")
+                                                Accessible.onPressAction: clicked(null)
+                                                activeFocusOnTab: true
+                                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 onEntered: parent.hovered = true
@@ -298,10 +310,14 @@ Page {
                                         anchors.margins: 20
                                         spacing: 15
                                         Text {
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: text
                                             text: qsTr("Fee: %1").arg(modelData.fee)
                                             color: balanceTxColumn.textColor
                                         }
                                         Text {
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: text
                                             text: qsTr("Transaction ID: %1").arg(modelData.tx_id)
                                             color: balanceTxColumn.textColor
                                         }
@@ -357,6 +373,7 @@ Page {
                                 // addressField
                                 TextField {
                                     id: addressField
+                                    Accessible.name: placeholderText
                                     width: 450/*parent.width*/; height: 50
                                     placeholderText: qsTr("Receiver address")
                                     color: balanceTxColumn.textColor
@@ -398,6 +415,7 @@ Page {
                                 // amountField
                                 TextField {
                                     id: amountField
+                                    Accessible.name: placeholderText
                                     width: 200/*parent.width*/; height: addressField.height
                                     placeholderText: qsTr("Amount")//0.000000000000
                                     color: balanceTxColumn.textColor
@@ -412,6 +430,7 @@ Page {
                                     rightPadding: 15 + allButton.width
                                     Button {
                                         id: allButton
+                                        Accessible.name: qsTr("Use entire balance")
                                         text: qsTr("\uf534")
                                         anchors.right: parent.right
                                         anchors.rightMargin: 10
@@ -441,6 +460,7 @@ Page {
                                 //removeRecipientButton
                                 Button {
                                     id: removeRecipientButton
+                                    Accessible.name: qsTr("Remove recipient")
                                     width: 20; height: 20
                                     anchors.verticalCenter: amountField.verticalCenter
                                     text: qsTr(FontAwesome.xmark)
@@ -551,7 +571,8 @@ Page {
                         error_edit.background.color = "transparent"
                         const password_edit = editAt(1)
                         password_edit.echoMode = TextInput.Password
-                        password_edit.inputMethodHints = Qt.ImhSensitiveData            
+                        password_edit.inputMethodHints = Qt.ImhSensitiveData
+                        password_edit.Accessible.description = qsTr("Wallet password") // Qt gives password fields no name            
                         buttonAt(0).color = NeroshopComponents.Style.moneroGrayColor
                         buttonAt(1).color = "#66578e"
                         
@@ -621,6 +642,7 @@ Page {
                             // Primary address
                             TextArea {
                                 id: primaryAddressField
+                                Accessible.name: qsTr("Wallet address")
                                 width: 750; height: 50
                                 text: !Wallet.opened ? "" : Wallet.getPrimaryAddress()
                                 color: balanceTxColumn.textColor
@@ -662,6 +684,8 @@ Page {
                             radius: 5
                             property real imageSize: 200
                             Image {
+                                Accessible.role: Accessible.Graphic
+                                Accessible.name: qsTr("QR code of the wallet address")
                                 anchors.centerIn: parent
                                 source: "image://wallet_qr/%1".arg(!Wallet.opened ? "" : Wallet.getPrimaryAddress())////"image://wallet_qr/%1".arg(Wallet.getPrimaryAddress())
                                 sourceSize {

@@ -67,6 +67,7 @@ Window {
             // title bar close button
             Button {
                 id: titleBarCloseButton
+                Accessible.name: qsTr("Close")
                 width: 20//25
                 height: this.width
 

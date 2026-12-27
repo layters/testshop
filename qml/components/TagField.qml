@@ -97,6 +97,7 @@ Item {
                     
                         Button {
                             id: removeTagButton
+                            Accessible.name: qsTr("Remove tag %1").arg(model.text)
                             anchors.verticalCenter: parent.verticalCenter
                             width: 20; height: 20
                             text: qsTr(FontAwesome.xmark)//("x")
@@ -136,6 +137,7 @@ Item {
 
         TextField {
             id: tagInput
+            Accessible.name: qsTr("Tags")
             Layout.fillWidth: true//width: parent.width
             Layout.preferredHeight: 50//height: 30
             placeholderText: "Add tags (comma-separated)"

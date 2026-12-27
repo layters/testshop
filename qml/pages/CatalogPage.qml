@@ -133,6 +133,7 @@ Page {
                 // SortComboBox
                 NeroshopComponents.ComboBox {
                     id: sortBox
+                    Accessible.name: qsTr("Sort by: %1").arg(currentText)
                     //anchors.verticalCenter: parent.verticalCenter
                     width: 200; height: 30//viewToggle.height
                     model: ["Default", "Most Recent", "Name - A to Z", "Price - Low to High", "Price - High to Low"]//, "Average Ratings"]

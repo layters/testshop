@@ -77,6 +77,14 @@ GridView {
                 }
                     
                 MouseArea {
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.product_name
+                    Accessible.onPressAction: clicked(null)
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                    Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                     anchors.fill: parent
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton
@@ -178,6 +186,8 @@ GridView {
                 
             TextArea {
                 id: productNameText
+                Accessible.ignored: true // the image above already says the name
+                activeFocusOnTab: false // not a silent Tab stop
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter
                 width: parent.width
                 property int maximumHeight: 100
@@ -231,6 +241,7 @@ GridView {
                                 
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
+                        Accessible.name: qsTr("Price in XMR")
                         text: {
                             if(modelData.currency == "XMR") {
                                 return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
@@ -253,6 +264,7 @@ GridView {
                         
                 TextField {
                     id: priceFiat
+                    Accessible.name: qsTr("Price")
                     states: [
                         State {
                             name: "left"
@@ -297,6 +309,8 @@ GridView {
             // TODO: Ratings stars and ratings count
             Rectangle {
                 id: starsRect
+                Accessible.role: Accessible.StaticText
+                Accessible.name: (star_ratings_count <= 0) ? qsTr("No reviews yet") : qsTr("Rating: %1 out of 5, %2 reviews").arg(avg_stars).arg(star_ratings_count)
                 color: "transparent"
                 //border.color: "blue" // <- for debug
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter

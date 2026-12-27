@@ -125,6 +125,16 @@ Item {
                 }
 
                 MouseArea {
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: (typeof modelData === "string") ? modelData : qsTr("%1, %2, height %3").arg(modelData.address).arg(modelData.available ? qsTr("Online") : qsTr("Offline")).arg(modelData.last_height)
+                    Accessible.selectable: true
+                    Accessible.selected: parent.ListView.isCurrentItem
+                    Accessible.onPressAction: clicked(null)
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                    Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                    Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                     id: mouseArea
                     anchors.fill: parent
                     onClicked: {
@@ -140,6 +150,7 @@ Item {
 
                     Label {
                         id: nodeStatusLabel
+                        Accessible.ignored: true // part of the row name
                         text: (typeof modelData === "string") ? qsTr("\uf1ce") : (status ? qsTr("\uf14a") : qsTr(FontAwesome.squareXmark))//"✅" : "❌"
                         color: (typeof modelData === "string") ? "royalblue" : (status ? "#698b22" : "#dd4b4b")
                         font.bold: true
@@ -150,6 +161,7 @@ Item {
 
                     Label {
                         id: nodeAddressLabel
+                        Accessible.ignored: true // part of the row name
                         Layout.fillWidth: true
                         text: (typeof modelData === "string") ? modelData : modelData.address//"node.neroshop.org:38081"//:18081"
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"//delegateRow.parent.ListView.isCurrentItem ? "#471d00" : ((NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000")
@@ -159,6 +171,7 @@ Item {
 
                     Label {
                         id: nodeHeightLabel
+                        Accessible.ignored: true // part of the row name
                         Layout.minimumWidth: heightTitle.width//50
                         Layout.maximumWidth: heightTitle.width//50
                         text: (typeof modelData === "string") ? "- -" : modelData.last_height
