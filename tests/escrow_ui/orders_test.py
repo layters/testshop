@@ -50,6 +50,13 @@ for text in status_messages(display):
         assert orders.thirdStep(dict(done, hint="ruling")) == "Dispute", text
         assert orders.thirdStep(dict(done, hint="")) == "Receive", text
 
+# The Monero adapter builds some codes at runtime, so looking for literal errors misses them.
+wallet = (ROOT / "src/core/wallet/monero/multisig_wallet.cpp").read_text(encoding="utf-8")
+operations = set(re.findall(r'guarded\("([a-z_]+)"', wallet))
+mapped = set(re.findall(r'\{ "([a-z_]+)",', display))
+missing = {name + "_failed" for name in operations} - mapped
+assert operations and not missing, missing
+
 # Code explanations and retry descriptions keep their own lines on the card.
 reasons = re.findall(r'\{\s*"[^"]+",\s*"([^"]+)"\s*\}', display)
 assert reasons

@@ -66,7 +66,7 @@ Page {
         run("")
     }
     function run(reason) {
-        escrowMessage = explain(reason)
+        escrowMessage = reason
         // An escrow action doesn't change the orders. Reloading them would block on the network.
         escrows = escrowEnabled ? User.getEscrows() : []
     }
@@ -160,15 +160,11 @@ Page {
         }
         return ""
     }
-    function explain(text) {
-        if (text === "no arbiter is configured") return qsTr("Add an arbiter in Settings and sign in again.")
-        return text
-    }
     function warning(c) {
         const e = c.escrow
-        if (!e) return escrowEnabled && c.role === "buyer" ? explain(User.escrowError(c.ref)) : ""
+        if (!e) return escrowEnabled && c.role === "buyer" ? User.escrowError(c.ref) : ""
         const notices = e.notice ? e.notice.split("; ") : []
-        return [e.error].concat(notices).filter(Boolean).map(explain).join("\n")
+        return [e.error].concat(notices).filter(Boolean).join("\n")
     }
     function details(c) {
         const e = c.escrow
