@@ -505,7 +505,7 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
     row.terms.seller_id = seller_id;
     row.terms.created_at = created_at;
     if(mode == EscrowMode::TwoOfThree) {
-        if(arbiter.id.empty() || arbiter.fee_address.empty()) return "No arbiter is set up. Add escrow_arbiter to settings.json and log in again. No money has moved.";
+        if(arbiter.id.empty() || arbiter.fee_address.empty()) return "no arbiter is configured";
         if(arbiter.id == identity.id() || arbiter.id == seller_id) return "The arbiter cannot be the buyer or the seller. Choose another arbiter in Settings and sign in again. No money has moved.";
         row.terms.arbiter_id = arbiter.id;
         row.terms.arbiter_fee_address = arbiter.fee_address;

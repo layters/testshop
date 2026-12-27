@@ -46,7 +46,7 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
     PaymentChoice choice;
     if(cart.empty()) choice.problem = "Your cart is empty.";
     std::map<std::string, std::string> currencies; // of each seller
-    if(!has_arbiter) choice.refused[PaymentOption::Escrow] = "no arbiter is set up in settings.json";
+    if(!has_arbiter) choice.refused[PaymentOption::Escrow] = "no arbiter is configured";
     for(const auto& [seller_id, listing] : cart) try {
         if(!listing.is_object() || listing.value("metadata", "") != "listing") {
             choice.problem = "A listing in your cart could not be loaded. Try again later.";

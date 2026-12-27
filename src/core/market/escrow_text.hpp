@@ -42,7 +42,7 @@ inline std::string explain(const std::string& code) {
         { "payout_already_signed", "A payout is already signed and on its way. Wait for it, nothing new was sent." },
         { "ruling_in_progress", "The arbiter's ruling is being paid out. Wait for it, nothing new was sent." },
         { "payout_lost", "An earlier payout was lost before it was confirmed. Whoever signed it has to sign again first. Nothing new was sent." },
-        { "payout_already_sent", "You already signed a ruling for the other side and it may still be paid. Wait about 20 minutes, then try again." },
+        { "payout_already_sent", "You already signed a ruling for the other side and it may still be paid, so nothing was sent. You can rule the other way 3 days after that ruling." },
         { "wallet_not_available", "Your wallet cannot check the escrow right now, so nothing was sent. Check your connection and try again." },
         { "not_allowed", "Your role in this order cannot do that. Nothing was sent." },
         { "dispute_already_open", "You already opened a dispute. Wait for the arbiter." },
@@ -162,14 +162,14 @@ inline std::string explain_part(const std::string& part) {
     return "Warning about " + who + " (" + code + "). Check before you pay or ship.";
 }
 
-// The notice is a list of parts separated by "; "
+// The notice is a list of parts separated by "; ". The Orders page splits it there again, so keep the separator
 inline std::string explain_notice(const std::string& notice) {
     std::string out;
     for(size_t from = 0; from < notice.size();) {
         size_t to = notice.find("; ", from);
         if(to == std::string::npos) to = notice.size();
         const std::string text = explain_part(notice.substr(from, to - from));
-        out += (out.empty() ? "" : " ") + text;
+        out += (out.empty() ? "" : "; ") + text;
         from = to + 2;
     }
     return out;

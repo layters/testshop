@@ -1412,7 +1412,7 @@ EscrowStatus EscrowSession::status() const {
     } else if(state.funded) {
         s.phase = EscrowPhase::Funded;
         if(self != EscrowRole::Buyer) s.waiting_on = { EscrowRole::Buyer };
-        s.text = self == EscrowRole::Buyer ? "Paid into escrow. Release the money only after the order arrives."
+        s.text = self == EscrowRole::Buyer ? "Paid into escrow. Release the money after the order arrives."
             : "Paid into escrow, waiting for the buyer to release the money";
         can_stall = false;
     } else {
