@@ -9,6 +9,7 @@
 #include "escrow_session.hpp"
 #include "order_seal.hpp"
 #include "payment.hpp"
+#include "../protocol/p2p/signed_text.hpp"
 
 #include <map>
 #include <utility>
@@ -40,8 +41,8 @@ struct PaymentChoice {
 struct CartListing { std::string seller_id; nlohmann::json listing; }; // the seller the cart names, and the listing found
 
 // The seller's id is the Monero address that a direct payment goes to, so the listing has to be signed with
-// its key. The signature covers the listing's id only (see Seller::list_item): it proves who gets the money,
-// not that nobody changed the price or the options on the way.
+// its key. The signature covers the whole record (see Serializer::sign), so nobody changed the price or the
+// options on the way either.
 inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const order_seal::Verifier& verify, bool has_arbiter) {
     PaymentChoice choice;
     if(cart.empty()) choice.problem = "Your cart is empty.";
@@ -52,7 +53,7 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
             choice.problem = "A listing in your cart could not be loaded. Try again later.";
             return choice;
         }
-        if(listing.at("seller_id") != seller_id || !verify(listing.at("id").get<std::string>(), seller_id, listing.at("signature").get<std::string>())) {
+        if(listing.at("seller_id") != seller_id || !verify(get_signed_text(listing.dump()), seller_id, listing.at("signature").get<std::string>())) {
             choice.problem = "A listing in your cart is not signed by its seller. Do not order it, remove it from your cart.";
             return choice;
         }

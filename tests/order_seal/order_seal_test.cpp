@@ -60,8 +60,10 @@ static void test_checkout_listings() {
         const auto load = [&](const std::string& key) -> nlohmann::json {
             if(++reads > 2) return nullptr; // connection lost after checking the payment options
             const auto id = key == "a" ? "seller" : seller;
-            return { {"metadata", "listing"}, {"id", key}, {"seller_id", id}, {"signature", signer_of(id)(key)},
+            nlohmann::json object = { {"metadata", "listing"}, {"id", key}, {"seller_id", id},
                 {"price", key == "a" ? 1 : 2}, {"currency", "XMR"}, {"product", { {"name", "Mug"} }} };
+            object["signature"] = signer_of(id)(get_signed_text(object.dump()));
+            return object;
         };
         const auto choice = checkout_listings(cart, load, verify, true);
         CHECK(choice.allows(PaymentOption::Escrow));
@@ -77,11 +79,12 @@ static void test_checkout_listings() {
 // Which payment options a cart allows
 static void test_payment_choice() {
     const auto listing = [](const std::string& seller, nlohmann::json options) {
-        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }}, {"price", 12.5}, {"currency", "USD"},
-            {"signature", signer_of(seller)("listing-" + seller)} };
+        nlohmann::json object = { {"id", "listing-" + seller}, {"seller_id", seller}, {"metadata", "listing"}, {"product", { {"name", "Mug"} }}, {"price", 12.5}, {"currency", "USD"} };
         if(!options.is_null()) object["payment_options"] = options;
+        object["signature"] = signer_of(seller)(get_signed_text(object.dump()));
         return CartListing { seller, object };
     };
+    const auto resign = [](CartListing& l) { l.listing["signature"] = signer_of("seller")(get_signed_text(l.listing.dump())); };
     const auto allowed = [](const PaymentChoice& choice) {
         std::string result;
         for(PaymentOption option : { PaymentOption::Escrow, PaymentOption::Multisig, PaymentOption::Finalize }) if(choice.allows(option)) result += get_payment_option_as_string(option)[0];
@@ -114,10 +117,13 @@ static void test_payment_choice() {
         [](CartListing& l) { l.listing["payment_options"] = "Finalize"; l.listing.erase("product"); },
         [](CartListing& l) { l.listing["metadata"] = 7; },
         [](CartListing& l) { l.listing = nlohmann::json::array(); },
-        [](CartListing& l) { l.listing["price"] = 0; },                     // "send exactly 0 XMR"
-        [](CartListing& l) { l.listing["price"] = -1.0; },
-        [](CartListing& l) { l.listing["price"] = "12.5"; },
-        [](CartListing& l) { l.listing.erase("currency"); },
+        [&](CartListing& l) { l.listing["price"] = 0; resign(l); },         // "send exactly 0 XMR"
+        [&](CartListing& l) { l.listing["price"] = -1.0; resign(l); },
+        [&](CartListing& l) { l.listing["price"] = "12.5"; resign(l); },
+        [&](CartListing& l) { l.listing.erase("currency"); resign(l); },
+        [](CartListing& l) { l.listing["price"] = 0.1; },                   // changed on the way
+        [](CartListing& l) { l.listing["payment_options"] = { "Finalize" }; },
+        [](CartListing& l) { l.listing["signature"] = signer_of("seller")(l.listing["id"].get<std::string>()); }, // the ID alone
     };
     for(const auto& change : damage) {
         auto bad = listing("seller", all);
@@ -127,6 +133,7 @@ static void test_payment_choice() {
     // One order adds up its prices in one currency, so the total of a mixed one would be wrong
     auto euro = listing("seller", all);
     euro.listing["currency"] = "EUR";
+    resign(euro);
     CHECK(allowed(payment_choice({ listing("seller", all), euro }, verify, true)) == "");
     CHECK(allowed(payment_choice({ listing("other", all), euro }, verify, true)) == "EMF"); // two orders
     CHECK(allowed(payment_choice({ listing("seller", all), listing("seller", all) }, verify, true)) == "EMF");
