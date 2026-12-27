@@ -234,10 +234,18 @@ java -jar i2pinstall_<version>.jar
 
 
 ## Escrow (experimental)
-Off by default. **Do not use it with money you cannot afford to lose.** Monero itself still marks multisig as experimental: funds may become unspendable, or be stolen by a malicious participant.
+Escrow is off by default. **Use test funds only.** Monero multisig is experimental. Funds can get stuck or a participant could steal them.
 
 ### Switching it on
-Add the key to `settings.json` next to the existing ones, then log in again. neroshop creates the file when the GUI first starts:
+1. Go to **Settings → Escrow** and turn on **Escrow (experimental)**. The switch saves automatically.
+2. For escrow with an arbiter, enter the **Arbiter ID** and **Fee address**, then choose **Save arbiter**. The buyer, seller and arbiter must all use the same details. The arbiter also needs to turn on escrow and accept each order before the buyer pays.
+3. Sign out and sign in again before using the new settings.
+
+The arbiter can copy their primary address from **Wallet** to use as their ID. The fee address can be a standard address or a subaddress on the same Monero network. Integrated addresses aren't supported.
+
+If an older `neroshopd` is still running, quit it. It accepts only one connection and escrow needs its own.
+
+These settings are stored in `settings.json`. The `escrow_arbiter` entry is optional.
 
 - Linux: `~/.config/neroshop/settings.json`
 - macOS: `~/Library/Preferences/neroshop/settings.json`
@@ -248,26 +256,25 @@ Add the key to `settings.json` next to the existing ones, then log in again. ner
 "escrow_arbiter": { "id": "<user id>", "fee_address": "<Monero address>" }
 ```
 
-Quit a `neroshopd` of an older version that still runs in the background: it answers only one connection, and escrow needs its own.
-
-`escrow_arbiter` is only needed for 2-of-3, and buyer, seller and arbiter have to enter the same one. The user id of an account is the primary address of its wallet; the arbiter can copy it from the Wallet page. `fee_address` is where the fee is paid: a standard address or a subaddress (not an integrated one) of the same Monero network. The arbiter has to switch escrow on too, and accepts each order before the buyer pays.
-
 ### Payment options
-With escrow on, the buyer picks one at checkout. An option is only offered if every listing in the cart accepts it; sellers choose the accepted options when they list a product (Escrow only by default).
+With escrow on, choose a payment option at checkout. Every listing in your cart must accept it. Sellers choose which options to accept when they list a product.
 
-- **Escrow**, 2-of-3 (buyer, seller and arbiter): any two participants can move the money, so only accept an arbiter you trust. The arbiter gets 0.5% of every order that was paid in full, also of a release or a refund. It is taken out of the escrow. If more than the price was paid, the fee stays the same and the rest goes back to the buyer. If less was paid, it can only go back to the buyer, and there is no fee.
-- **Multisig**, 2-of-2 (buyer and seller): if either side disappears or loses its wallet, the money is locked forever. There is no time-out, and nobody can recover it.
-- **Finalize**: no escrow. The Orders page shows the buyer the seller's address and the amount, and the money goes straight to the seller. There is no protection, and the seller checks their own wallet for the payment.
+- **Escrow with an arbiter** (*Escrow* on the listing). Choose an arbiter you trust to settle disputes. Any two of the three participants can move the funds (2-of-3).
+- **Escrow without an arbiter** (*Multisig* on the listing). Both buyer and seller must sign (2-of-2). If either disappears, refuses or loses their wallet, the funds can stay locked forever. There's no timeout.
+- **Pay the seller directly** (*Finalize* on the listing). There's no escrow protection. Ask the seller to confirm the order before paying. Find the address and amount in **Orders**. The seller needs to check their wallet before shipping.
 
 ### Using an escrow
-The escrow buttons are on the Orders page.
+Open the order in **Orders** and follow the next step on its card. Expand **Details** to check the fees.
 
-- Release, refund and ruling cannot be taken back. Whoever receives the money pays the network fee.
-- The network can lose a payout before it has 10 confirmations. Neroshop sends it again. If the network refuses it by then, whoever receives the money can cancel it, and the other side has to sign a new one. In a 2-of-2 order nobody can force the other side to do that.
-- The seed of your main wallet does not restore an escrow wallet. neroshop shows a separate seed before it shows the address to pay; write it down. There is no screen for restoring it yet. Never put back an older copy of an escrow wallet file: signing twice from the same state can expose a key.
-- Pay the exact amount, once, and only while the order shows the address. Money sent to the escrow after the order is settled cannot be recovered.
-- Both sides have to come online now and then. Nothing is paid out by a timer.
-- Switching escrow off only stops new escrows. Existing ones can still be finished.
+- **Back up the escrow wallet.** Write down its seed and restore height before you view the payment address. Keep them private. Your main wallet seed can't restore this wallet. There's no restore screen yet. Never restore an older wallet file. Signing twice from the same state can expose a key.
+- **Send the exact amount once.** Only pay while the card shows the address. If you paid too little, check your wallet first and send only the missing part. Funds sent after settlement can't be recovered.
+- **Wait for delivery before releasing funds.** Releases, refunds and rulings can't be undone. Both sides need to come online from time to time. There's no automatic payout. Turning escrow off stops new escrows. You can still finish existing ones.
+- A payout can disappear before it has 10 confirmations. Neroshop tries again. If the network still refuses it, the recipient can cancel the attempt and ask the other side to sign a new payout. Without an arbiter, this depends on both sides cooperating.
+
+### Fees and extra payments
+- The network fee comes out of the payout or refund. On a fully paid order with an arbiter, the arbiter also gets 0.5% of the **order price**, even on a refund or when there's no dispute. Check **Details** on older orders. Some charge this fee only after a ruling.
+- If the buyer paid too little, the only possible payout is a refund. There's no arbiter fee. The deposit still needs to cover the network fee.
+- If the unlocked balance exceeds the order price by **0.001 XMR or more** when the payout is prepared, the extra goes back to the buyer with the payout. Smaller amounts stay locked. Funds that arrive late or are still locked can also be lost. Check any warning before confirming a payout.
 
 ### Changes that apply even when escrow is off
 - Orders are signed by the buyer, and nodes reject an order whose signature does not verify. Orders in the old format are still shown, marked as unsigned.
