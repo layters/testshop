@@ -1647,6 +1647,7 @@ Popup {
                 
                 TextArea {
                     id: productMessageArea
+                    Accessible.name: ((messageCode == 1) ? qsTr("Warning") : qsTr("Information")) + ": " + text
                     anchors.topMargin: 20
                     anchors.leftMargin: 20; anchors.rightMargin: 20
                     width: 500
