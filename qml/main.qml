@@ -171,6 +171,27 @@ ApplicationWindow {
         buttonRow.state: "centered"; buttonRow.width: 300
     }
 
+    function showWalletMessage(message) {
+        if (messageBox.visible) {
+            if (messageBox.text.indexOf(message) < 0) messageBox.text += "\n" + message
+            return
+        }
+        messageBox.text = message
+        messageBox.open()
+    }
+    Connections {
+        target: Wallet
+        function onWalletError(message) { mainWindow.showWalletMessage(message) }
+        function onRemoteConnectionFinished(connected, address) {
+            if (connected) moneroDaemonSyncBar.nodeAddress = address
+            else mainWindow.showWalletMessage(qsTr("Could not connect to the remote node. Check the address and login or choose another node."))
+        }
+        function onLocalConnectionFinished(connected) {
+            if (connected) moneroDaemonSyncBar.nodeAddress = "127.0.0.1:" + Wallet.getNetworkPort()
+            else mainWindow.showWalletMessage(qsTr("Could not connect to the local node. Check that monerod is running."))
+        }
+    }
+
     NeroshopComponents.Toast {
         id: toast
         objectName: "toast"
@@ -290,13 +311,16 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter//anchors.top: parent.top; anchors.topMargin: (parent.height - this.height) / 2
                     ////value: Wallet.opened ? Wallet.getSyncPercentage() : 0.0 // this does not work (fails to update value so we use Timer instead)
                     barWidth: daemonSyncBar.barWidth
+                    property string nodeAddress: "monerod"
                     property string title: "monerod"
                     Timer {
                         interval: 1 // trigger every x miliseconds
                         running: true
                         repeat: true // If repeat is true the timer is triggered repeatedly at the specified interval
                         onTriggered: {
-                            moneroDaemonSyncBar.value = Wallet.getSyncPercentage()
+                            const connected = Wallet.isConnectedToDaemon()
+                            moneroDaemonSyncBar.title = connected ? moneroDaemonSyncBar.nodeAddress : "monerod"
+                            moneroDaemonSyncBar.value = connected ? Wallet.getSyncPercentage() : 0
                             
                             if(settingsDialog.hideWalletSyncBarOnFull && (moneroDaemonSyncBar.value >= 1.0)) {
                                 moneroDaemonSyncBar.parent.visible = false

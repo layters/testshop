@@ -3,6 +3,9 @@
 #include <QApplication> // For QWidget based Qt applications (QWidget depends on QApplication), but we will be using QML so no need for this
 #endif
 #include <QGuiApplication>
+#include <QEvent>
+#include <QWindow>
+#include <QTimer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext> // QQmlContext *	QQmlApplicationEngine::rootContext()
 ////#include <QQuickView> // we're not using QQuickView for now//#include <QQmlComponent>
@@ -199,7 +202,31 @@ int main(int argc, char *argv[])
     NotificationManager::instance(toastObject);
     // Usage: NotificationManager::instance()->showToast("Message");
     
-    return app.exec(); // starts 'event loop'
+    // A file dialog can be the last QWidget while the Quick window is still open.
+    app.setQuitOnLastWindowClosed(false);
+    auto* mainWindow = qobject_cast<QWindow*>(rootObject);
+    if (!mainWindow) return -1;
+    struct CloseCheck final : QTimer {
+        bool eventFilter(QObject*, QEvent* event) override {
+            // Give Quick a chance to reject the close. A hide alone is not a close.
+            if (event->type() == QEvent::Close) start(0);
+            return false;
+        }
+    } closeCheck;
+    closeCheck.setSingleShot(true);
+    mainWindow->installEventFilter(&closeCheck);
+
+    QTimer drain;
+    QObject::connect(&closeCheck, &QTimer::timeout, mainWindow, [&] {
+        if (mainWindow->isVisible() || drain.isActive()) return;
+        wallet->shutdown();
+        drain.start(40);
+        QTimer::singleShot(2000, &app, &QCoreApplication::quit);
+    });
+    QObject::connect(&drain, &QTimer::timeout, wallet, [&] {
+        if (wallet->drained()) app.quit();
+    });
+    return app.exec();
     #endif
     return 0;
 }

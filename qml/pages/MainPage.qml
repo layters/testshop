@@ -20,7 +20,10 @@ Page {
     Rectangle {
         color: "transparent"
     }
-    property int walletGenerationCount: 0
+    Connections {
+        target: Wallet
+        function onWalletChanged() { walletSeedRepeater.model = null }
+    }
     Timer {
         id: syncDelayTimer
         interval: 5000  // 5 seconds
@@ -36,25 +39,12 @@ Page {
     ///////////////////////////
     function onAutoSync() {
         console.log("Auto-sync is turned " + ((settingsDialog.moneroDaemonAutoSync) ? "on" : "off"))
-        if(!settingsDialog.moneroDaemonAutoSync) return;
+        if (!Wallet.opened || !settingsDialog.moneroDaemonAutoSync) return
         startWalletSync(); // connects to a monero daemon (either local or remote) then starts the sync process
     }
     ///////////////////////////
     function startWalletSync() {
-        // Check if daemon is already synced
-        if(Wallet.isDaemonSynced()) return;//{ console.log("Daemon is already connected and synced with the network"); return; }    
-        // SettingsDialog should retrieve data  from settings.lua and all other components can retrieve from SettingsDialog
-        console.log("******************************************************");
-        console.log("Node type: ", (settingsDialog.moneroNodeType == 0) ? "remote node" : "local node")
-        console.log("Path to monerod: ", settingsDialog.monerodPath)
-        console.log("Selected node address: ", settingsDialog.moneroNodeAddress)
-        console.log("Monero data dir: ", settingsDialog.moneroDataDir)
-        console.log("Daemon username: ", settingsDialog.moneroDaemonUsername)
-        console.log("Daemon Password: ", settingsDialog.moneroDaemonPassword)
-        console.log("Confirm external bind: ", settingsDialog.confirmExternalBind)
-        console.log("Restricted RPC: ", settingsDialog.restrictedRpc)
-        console.log("Auto-sync: ", settingsDialog.moneroDaemonAutoSync)
-        console.log("******************************************************");
+        if (!Wallet.opened || Wallet.isDaemonSynced()) return
         // start the monero daemon (local node) (optional)
         if(settingsDialog.moneroNodeType == 1) {
             // Dectect any running monero daemon (local)
@@ -118,12 +108,13 @@ Page {
         if(Wallet.isOpened()) Wallet.close();
         // Generate wallet
         Wallet.createRandomWallet(walletPasswordField.text, walletPasswordConfirmField.text, (walletNameField.text) ? qsTr(folder + "/%1").arg(walletNameField.text) : qsTr(folder + "/%1").arg(walletNameField.placeholderText))
-        // Exit function if wallet fails to generate
-        if(!Wallet.isOpened()) return;
-        // Increase the number of times a wallet has been generated this session (not necessary)
-        walletGenerationCount = walletGenerationCount + 1
-        // Display seed phrase in Repeater model
-        walletSeedRepeater.model = Wallet.getSeedList()
+        const words = Wallet.isOpened() ? Wallet.getSeedList() : []
+        if (!words.length) {
+            walletMessageArea.text = qsTr("Could not load the wallet seed phrase.")
+            walletMessageArea.messageCode = 1
+            return
+        }
+        walletSeedRepeater.model = words
         // Show wallet-related message(s)
         walletMessageArea.text = qsTr("\"%1\" has been created successfully.").arg((walletNameField.text) ? qsTr(folder + "/%1.keys").arg(walletNameField.text) : qsTr(folder + "/%1.keys").arg(walletNameField.placeholderText))
         walletMessageArea.messageCode = 0
@@ -1241,7 +1232,15 @@ Page {
                                 icon.color: "#ffffff"
                                 display: AbstractButton.IconOnly//AbstractButton.TextBesideIcon//AbstractButton.TextOnly//AbstractButton.TextUnderIcon
                                 hoverEnabled: true
-                                onClicked: Backend.copyTextToClipboard(Wallet.getSeed())
+                                onClicked: {
+                                    const seed = Wallet.getSeed()
+                                    if (!seed || !walletSeedRepeater.model || seed !== Array.prototype.join.call(walletSeedRepeater.model, " ")) {
+                                        messageBox.text = qsTr("Seed phrase unavailable. Nothing was copied.")
+                                        messageBox.open()
+                                        return
+                                    }
+                                    Backend.copyTextToClipboard(seed)
+                                }
                 
                                 background: Rectangle {
                                     color: "#404040"

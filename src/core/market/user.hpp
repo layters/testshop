@@ -106,7 +106,8 @@ protected: // can only be accessed by classes that inherit from class User (even
     void load_cart();
     void load_orders(); // on login, load all orders this user has made so far (this function is called only once per login)
     void load_favorites(); // on login, load favorites (this function is called only once per login)
-	// Make wallet a non-owning raw pointer or maybe use std::weak_ptr if shared ownership is needed
+    // Keep the controller-owned wallet alive across an asynchronous close.
+    std::shared_ptr<const Wallet> wallet_owner;
 	neroshop::Wallet* wallet;
 private:
     std::string id;

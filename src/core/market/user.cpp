@@ -32,7 +32,6 @@ User::~User()
     private_key.clear();
     // destroy cart
     if(cart.get()) cart.reset();
-    // don't reset wallet since we do not own it - WalletManager owns it, so just nullify it
     wallet = nullptr;
     // clear orders
     order_list.clear();
@@ -127,6 +126,7 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
                     value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
                     // Send set request containing the updated value with the same key as before
                     std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second;
+                    if (modified_value.empty()) { sqlite3_finalize(stmt); return; }
                     std::vector<uint8_t> response;
                     client->set(key, modified_value, response); // key MUST remain unchanged!!
                     #if defined(NEROSHOP_USE_PROTOBUF)
@@ -152,6 +152,7 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
     SellerRating seller_rating = { this->id, comments, "", seller_id, static_cast<unsigned int>(score) };
     
     auto data = Serializer::sign(Serializer::serialize(seller_rating).second, *wallet);
+    if (data.second.empty()) return;
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
@@ -250,6 +251,7 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
                     value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
                     // Send set request containing the updated value with the same key as before
                     std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second;
+                    if (modified_value.empty()) { sqlite3_finalize(stmt); return; }
                     std::vector<uint8_t> response;
                     client->set(key, modified_value, response); // key MUST remain unchanged!!
                     #if defined(NEROSHOP_USE_PROTOBUF)
@@ -275,6 +277,7 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
     ProductRating product_rating = { this->id, comments, "", product_id, static_cast<unsigned int>(stars) };
     
     auto data = Serializer::sign(Serializer::serialize(product_rating).second, *wallet);
+    if (data.second.empty()) return;
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
@@ -455,7 +458,9 @@ void User::renew_account(const std::string& user_key) {
     // The old signature did not cover the public key, so take ours and not the one in the record
     value_obj["public_key"] = public_key;
     value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
-    client->set(user_key, Serializer::sign(value_obj.dump(), *wallet).second, response);
+    auto signed_user = Serializer::sign(value_obj.dump(), *wallet);
+    if (signed_user.second.empty()) return;
+    client->set(user_key, signed_user.second, response);
     neroshop::log_info("Your account has been signed again");
 }
 ////////////////////
@@ -532,8 +537,13 @@ void User::send_message(const std::string& recipient_id, const std::string& cont
     #endif
     //----------------------------------------------------
     message.recipient_id = recipient_id;
+    if (!wallet) return;
     message.signature = wallet->sign_message(content, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
     
+    if (message.signature.empty()) {
+        neroshop::log_error("Message not sent. Could not sign with the wallet.");
+        return;
+    }
     auto data = Serializer::serialize(message);
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << key << "\nvalue: " << value << "\n";
@@ -593,7 +603,8 @@ void User::set_private_key(const std::string& private_key) {
 }
 ////////////////////
 void User::set_wallet(const neroshop::Wallet* wallet) {
-    this->wallet = const_cast<neroshop::Wallet*>(wallet);  // just store pointer, do NOT wrap in unique_ptr
+    wallet_owner = wallet ? wallet->weak_from_this().lock() : nullptr;
+    this->wallet = const_cast<neroshop::Wallet*>(wallet);
 }
 ////////////////////
 ////////////////////
@@ -851,15 +862,11 @@ bool User::has_favorited(const std::string& listing_key) {
 }
 ////////////////////
 bool User::has_wallet() const {
-    if(!wallet) return false; // wallet is nullptr
-    if(!wallet->get_monero_wallet()) return false; // wallet not opened
-    return true;
+    return wallet && wallet->is_opened();
 }
-////////////////////
+
 bool User::has_wallet_synced() const {
-    if(!has_wallet()) return false; // wallet is either nullptr or not opened
-    if(!wallet->get_monero_wallet()->is_synced()) return false; // wallet not synced to daemon
-    return true;
+    return wallet && wallet->session_synced();
 }
 ////////////////////
 ////////////////////

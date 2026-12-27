@@ -1413,6 +1413,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
     // Serialize user object
     auto data = Serializer::serialize(*user_manager->_user);
+    if (data.second.empty()) return { false, "Could not sign the account." };
     std::string key = data.first;
     std::string value = data.second;
     
