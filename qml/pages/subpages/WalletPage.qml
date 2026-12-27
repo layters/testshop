@@ -42,7 +42,7 @@ Page {
                     spacing: 5
                     TextField {
                         id: balanceUnlockedText
-                        Accessible.name: qsTr("Unlocked balance in XMR")
+                        Accessible.name: qsTr("Unlocked balance in XMR") + (balanceUnlockedText.text ? ": " + balanceUnlockedText.text : "")
                         visible: (settingsDialog.balanceDisplay == 1) ? false : true
                         property double balance: !Wallet.opened ? 0.000000000000 : Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
@@ -94,7 +94,7 @@ Page {
                     }*/
                     TextField {
                         id: balanceLockedText
-                        Accessible.name: qsTr("Locked balance in XMR")
+                        Accessible.name: qsTr("Locked balance in XMR") + (balanceLockedText.text ? ": " + balanceLockedText.text : "")
                         visible: (settingsDialog.balanceDisplay == 2) ? false : true
                         property double balance: !Wallet.opened || (Wallet.balanceLocked == Wallet.balanceUnlocked) ? 0.000000000000 : Wallet.balanceLocked - Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
@@ -642,7 +642,7 @@ Page {
                             // Primary address
                             TextArea {
                                 id: primaryAddressField
-                                Accessible.name: qsTr("Wallet address")
+                                Accessible.name: qsTr("Wallet address") + (primaryAddressField.text ? ": " + primaryAddressField.text : "")
                                 width: 750; height: 50
                                 text: !Wallet.opened ? "" : Wallet.getPrimaryAddress()
                                 color: balanceTxColumn.textColor

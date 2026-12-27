@@ -416,7 +416,7 @@ Page {
            // wallet file field
             TextField {
                 id: walletFileField
-                Accessible.name: qsTr("Wallet file")
+                Accessible.name: qsTr("Wallet file") + (walletFileField.text ? ": " + walletFileField.text : "")
                 width: parent.width
                 height: 50
                 text: (settingsDialog.rememberWallet) ? settingsDialog.lastOpenedWallet : ""//walletFileDialog.file
@@ -1011,7 +1011,7 @@ Page {
                                     // wallet path field
                                     TextField {
                                         id: walletPathField
-                                        Accessible.name: qsTr("Wallet path")
+                                        Accessible.name: qsTr("Wallet path") + (walletPathField.text ? ": " + walletPathField.text : "")
                                         width: parent.parent.width; height: 50
                                         text: walletFolderDialog.folder////(walletNameField.text) ? qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.text) : qsTr(walletFolderDialog.folder + "/%1.keys").arg(walletNameField.placeholderText)
                                         color: "#000000"//(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000" // textColor                
@@ -1105,7 +1105,7 @@ Page {
                             // important wallet message box
                             TextArea {
                                 id: walletMessageArea
-                                Accessible.name: (messageCode == 1) ? qsTr("Warning") : qsTr("Information") // same as the icon
+                                Accessible.name: ((messageCode == 1) ? qsTr("Warning") : qsTr("Information")) + (walletMessageArea.text ? ": " + walletMessageArea.text : "") // same as the icon
                                 visible: true////false
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout
@@ -1156,7 +1156,7 @@ Page {
                             // wallet seed message box
                             TextArea {
                                 id: seedMessageArea
-                                Accessible.name: (messageCode == 1) ? qsTr("Warning") : qsTr("Information") // same as the icon
+                                Accessible.name: ((messageCode == 1) ? qsTr("Warning") : qsTr("Information")) + (seedMessageArea.text ? ": " + seedMessageArea.text : "") // same as the icon
                                 visible: (walletSeedRepeater.model != null)
                                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
                                 Layout.fillWidth: true // extends the TextArea's width to the width of the Layout

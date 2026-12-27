@@ -294,7 +294,7 @@ Popup {
                         return vals.join(", ");
                     }////modelData.value
                     x: valueHeader.x
-                    Accessible.name: qsTr("Value of %1").arg(delegateRoot.variantName)
+                    Accessible.name: qsTr("Value of %1").arg(delegateRoot.variantName) + (text ? ": " + text : "")
                     width: valueHeader.width//120
                     verticalAlignment: Text.AlignVCenter
                     onTextChanged: {

@@ -570,7 +570,7 @@ Page {
                         }
                         // user id
                         TextArea {
-                            Accessible.name: qsTr("Wallet address")
+                            Accessible.name: qsTr("Wallet address") + (text ? ": " + text : "")
                             text: userModel.monero_address
                             font.pixelSize: 16
                             //font.bold: true

@@ -261,7 +261,7 @@ Item {
                         width: children[0].width; height: children[0].height
                         TextField {
                             id: quantityField
-                            Accessible.name: qsTr("Quantity of %1").arg(modelData.product_name)
+                            Accessible.name: qsTr("Quantity of %1").arg(modelData.product_name) + (readOnly ? ": " + text : "")
                             width: contentWidth + 20
                             text: modelData.quantity
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"

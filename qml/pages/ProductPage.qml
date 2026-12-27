@@ -164,7 +164,7 @@ Page {
                     // Product name
                     TextArea {
                         id: productNameText
-                        Accessible.name: qsTr("Product name")
+                        Accessible.name: qsTr("Product name") + (productNameText.text ? ": " + productNameText.text : "")
                         text: qsTr(productPage.model.product_name)
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         readOnly: true
@@ -192,7 +192,7 @@ Page {
                                 
                             TextField { 
                                 id: priceMonero
-                                Accessible.name: qsTr("Price in XMR")
+                                Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
                                 text: {
                                     if(productPage.model.currency == "XMR") {
                                         return Number(productPage.model.price).toFixed(Backend.getCurrencyDecimals(productPage.model.currency))
@@ -214,7 +214,7 @@ Page {
                         
                         TextField {
                             id: priceFiat
-                            Accessible.name: qsTr("Price")
+                            Accessible.name: qsTr("Price") + (priceFiat.text ? ": " + priceFiat.text : "")
                             anchors.left: parent.left
                             text: {
                                 if(productPage.model.currency == "XMR") {
@@ -287,7 +287,7 @@ Page {
                         // Seller name
                         TextArea {
                             id: sellerNameText
-                            Accessible.name: qsTr("Seller")
+                            Accessible.name: qsTr("Seller") + (sellerNameText.text ? ": " + sellerNameText.text : "")
                             property string displayName: Backend.getDisplayNameByUserId(productPage.model.seller_id)
                             text: qsTr(displayName.length > 0 ? displayName : productPage.model.seller_id)
                             color: "#4169e1"//royalblue
@@ -345,7 +345,7 @@ Page {
                             width: 500/*productDescText.contentWidth*/; height: productDescText.contentHeight//250
                             TextArea {
                                 id: productDescText
-                                Accessible.name: qsTr("Description")
+                                Accessible.name: qsTr("Description") + (productDescText.text ? ": " + productDescText.text : "")
                                 text: qsTr(productPage.model.product_description)
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 readOnly: true

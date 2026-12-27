@@ -1268,7 +1268,7 @@ Item {
                 
                 TextField {
                     id: moneroDataDirField
-                    Accessible.name: qsTr("Monero data directory")
+                    Accessible.name: qsTr("Monero data directory") + (text ? ": " + text : "")
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 500
                     Layout.preferredHeight: 50
@@ -1585,7 +1585,7 @@ Item {
                             font.bold: true
                         }
                         TextField {
-                            Accessible.name: qsTr("This node's address")
+                            Accessible.name: qsTr("This node's address") + (text ? ": " + text : "")
                             width: parent.width
                             text: qsTr((networkMonitor.networkStatus == null) ? "" : (networkMonitor.networkStatus.hasOwnProperty("host") ? networkMonitor.fullAddress : ""))
                             font.pointSize: 10
