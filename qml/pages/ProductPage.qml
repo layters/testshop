@@ -400,6 +400,7 @@ Page {
                                     verticalAlignment: Text.AlignVCenter
                                 }
                                 onClicked: {
+                                    const before = User.cartQuantity
                                     let cartError = User.addToCart(productPage.model.key, quantityBox.value)
                                     console.log("cartError",cartError)
                                     if(cartError == Enum.CartError.Missing) {
@@ -432,8 +433,12 @@ Page {
                                         messageBox.open()
                                         return;
                                     }
-                                    // Reset quantityBox value on success
-                                    quantityBox.value = 1
+                                    if (cartError == Enum.CartError.Ok) {
+                                        const added = User.cartQuantity - before
+                                        toast.showNotification(added > 0 ? qsTr("Added to cart: %1").arg(added)
+                                                                         : qsTr("Cart quantity updated"))
+                                        quantityBox.value = 1
+                                    }
                                 }
                                 MouseArea {
                                     anchors.fill: parent
