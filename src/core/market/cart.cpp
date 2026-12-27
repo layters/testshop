@@ -179,7 +179,7 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     // Out of stock - exit function
     // TODO: get listing quantity from DHT
     int stock_available = (!listing_obj.contains("quantity")) ? 0 : listing_obj["quantity"].get<int>();////database->get_integer_params("SELECT quantity FROM listings WHERE listing_key = $1 AND quantity > 0", { listing_key });
-    if(stock_available == 0) {
+    if(stock_available <= 0) {
         neroshop::log_error(item_name + " is out of stock"); 
         return CartError::ItemOutOfStock;
     }
@@ -195,10 +195,12 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         int remainder = (stock_available - item_qty);
         if(remainder == 0) return CartError::ItemQuantitySurpassed; // If zero then there's no more that you can add to the cart
         quantity = item_qty + remainder; // Increase item quantity by whatever is left of the stock available
-        database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3", { std::to_string(quantity), cart_id, listing_key });
-        neroshop::log_info(std::string("Already in cart: ") + item_name + " +" + std::to_string(remainder) + " (" + std::to_string(quantity) + ")");
-        contents[listing_index].quantity = quantity; print_cart(); 
-        return CartError::Ok; // exit function since item_qty has surpassed the amount in stock
+        if(listing_index < contents.size()) { // A new item falls through to the insert below.
+            database->execute_params("UPDATE cart_item SET quantity = $1 WHERE cart_id = $2 AND listing_key = $3", { std::to_string(quantity), cart_id, listing_key });
+            neroshop::log_info(std::string("Already in cart: ") + item_name + " +" + std::to_string(remainder) + " (" + std::to_string(quantity) + ")");
+            contents[listing_index].quantity = quantity; print_cart();
+            return CartError::Ok; // exit function since item_qty has surpassed the amount in stock
+        }
     }
     //-------------------------------
     // If cart_qty added with the user-specified quantity exceeds max_quantity (cart does not have to be full)
