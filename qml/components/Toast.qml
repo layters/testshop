@@ -17,11 +17,15 @@ Item {
         Normal = 0, Err = 1, Warn = 2, Success = 3, Info = 4
     }
     property int toastType: NeroshopComponents.Toast.ToastType.Normal
+    property real maximumWidth: parent ? parent.width - 40 : 250 // 20 on each side of the window
 
     Rectangle {
         id: popup
-        width: Math.min(250, icon.implicitWidth + icon.anchors.leftMargin + message.implicitWidth + message.anchors.leftMargin + 100)//message.contentWidth + 100)
-        height: 50
+        // The message starts after the icon, if there is one
+        readonly property real messageX: (toastType !== NeroshopComponents.Toast.ToastType.Normal) ? 15 + icon.implicitWidth + 8 : 20
+        readonly property real messageWidth: Math.min(Math.ceil(messageMetrics.advanceWidth) + 1, root.maximumWidth - messageX - 20)
+        width: messageX + messageWidth + 20
+        height: Math.max(50, message.implicitHeight + 20)
         color: { 
             switch (toastType) {
                 case NeroshopComponents.Toast.ToastType.Err: return "#FFC9C6"
@@ -67,13 +71,19 @@ Item {
         Text {
             id: message
             anchors.verticalCenter: icon.verticalCenter
-            anchors.left: icon.visible ? icon.right : undefined
-            anchors.leftMargin: icon.visible ? 8 : 0
-            anchors.horizontalCenter: icon.visible ? undefined : parent.horizontalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: popup.messageX
             color: icon.visible ? "black" : ((NeroshopComponents.Style.darkTheme) ? "black" : "white")
             font.pointSize: 10
+            width: popup.messageWidth
+            wrapMode: Text.Wrap
             text: ""
-            //onTextChanged: console.log("message.contentWidth",message.contentWidth)
+
+            TextMetrics {
+                id: messageMetrics
+                font: message.font
+                text: message.text
+            }
         }
     }
 
