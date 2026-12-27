@@ -1420,8 +1420,10 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     if(!order_seal::sign_public_key(record, [&](const std::string& message) {
         return wallet_manager->getWallet()->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
     })) return { false, "Failed to sign the public key" };
-    std::string value = record.dump();
-    std::string key = neroshop::crypto::sha3_256(value);
+    // The record's signature has to cover the added field too, or the nodes reject the account
+    data = Serializer::sign(record.dump(), *wallet_manager->getWallet());
+    std::string key = data.first;
+    std::string value = data.second;
     
     // Send put and receive response
     std::vector<uint8_t> response;
