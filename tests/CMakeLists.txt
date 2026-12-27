@@ -47,6 +47,7 @@ set(neroshop_price_src
     ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptorank/cryptorank.cpp
     ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptowatch/cryptowatch.cpp
     ${NEROSHOP_CORE_SRC_DIR}/price_api/fawazahmed0/fawazahmed0.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/haveno/haveno.cpp
     ${NEROSHOP_CORE_SRC_DIR}/price_api/kraken/kraken.cpp
     ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp
 )
@@ -511,6 +512,11 @@ add_executable(${test_sign_verify} sign_verify_test.cpp)
 target_sources(${test_sign_verify} PUBLIC ${neroshop_crypto_src})
 target_link_libraries(${test_sign_verify} ${monero_cpp_src} ${monero_src} ${fmt_src})
 
+# haveno.markets price parsing test (offline)
+add_executable(haveno_price_test haveno_price_test.cpp ${NEROSHOP_CORE_SRC_DIR}/price_api/haveno/haveno.cpp)
+add_test(NAME haveno_price_test COMMAND haveno_price_test)
+set_tests_properties(haveno_price_test PROPERTIES TIMEOUT 10)
+
 # GUI test (Qt)
 if(NEROSHOP_BUILD_GUI)
     set(CMAKE_AUTOMOC ON)
@@ -589,12 +595,23 @@ endif()
 
 # Qt
 if(NEROSHOP_BUILD_GUI)
-find_package(Qt5 COMPONENTS Widgets Qml Quick Gui Concurrent REQUIRED)
+find_package(Qt5 COMPONENTS Widgets Qml Quick Gui Concurrent Network REQUIRED)
 qt5_add_resources(neroshop_res ${NEROSHOP_ROOT}/qml.qrc)
 if(Qt5_FOUND)
     message(STATUS "Using Qt5 Qt5::Widgets")
     target_link_libraries(${test_gui_qt} Qt5::Widgets Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent)
     target_link_libraries(${test_search_query} Qt5::Core)
+    target_compile_definitions(haveno_price_test PRIVATE NEROSHOP_USE_QT)
+    target_link_libraries(haveno_price_test Qt5::Network)
+
+    add_executable(price_source_test price_source_test.cpp
+        ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp
+        ${NEROSHOP_GUI_SRC_DIR}/settings_manager.cpp
+        ${NEROSHOP_GUI_SRC_DIR}/currency_rate_provider.cpp)
+    target_compile_definitions(price_source_test PRIVATE NEROSHOP_USE_QT)
+    target_link_libraries(price_source_test Qt5::Qml Qt5::Concurrent ${fmt_src})
+    add_test(NAME price_source_test COMMAND price_source_test)
+    set_tests_properties(price_source_test PROPERTIES TIMEOUT 10)
 endif()
 endif()
 # refer to https://doc.qt.io/qt-5/cmake-get-started.html

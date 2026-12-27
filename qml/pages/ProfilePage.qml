@@ -77,6 +77,7 @@ Page {
             
                 Button {
                     id: closeButton1
+                    Accessible.name: qsTr("Close")
                     width: 25//20
                     height: this.width
 
@@ -187,6 +188,7 @@ Page {
                             }
                         }
                         Button {
+                            Accessible.name: qsTr("Negative rating")
                             width: commentTextArea.width / 2
                             height: 50
                             checkable: true
@@ -210,6 +212,7 @@ Page {
                             }
                         }
                         Button {
+                            Accessible.name: qsTr("Positive rating")
                             width: (commentTextArea.width / 2) - parent.spacing
                             height: 50
                             checkable: true
@@ -236,6 +239,9 @@ Page {
                     
                     TextArea {
                         id: commentTextArea
+                        Accessible.name: qsTr("Comment")
+                        Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                        Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap
@@ -307,6 +313,7 @@ Page {
             
                 Button {
                     id: closeButton
+                    Accessible.name: qsTr("Close")
                     width: 25//20
                     height: this.width
 
@@ -408,6 +415,9 @@ Page {
                     anchors.fill: parent
                     TextArea {
                         id: messageTextArea
+                        Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason) // Tab leaves the box instead of typing a tab
+                        Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                        Accessible.name: qsTr("Message")
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         wrapMode: Text.Wrap
@@ -432,6 +442,7 @@ Page {
         // Back button
         Button {
             id: backButton
+            Accessible.name: qsTr("Back")
             Layout.alignment: Qt.AlignTop | Qt.AlignLeft
             Layout.leftMargin: 24; Layout.topMargin: 20
             implicitWidth: contentItem.contentWidth + 40; implicitHeight: contentItem.contentHeight + 20
@@ -550,6 +561,8 @@ Page {
                         anchors.leftMargin: profilePictureRect.border.width
                         // display name
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: userModel.hasOwnProperty("display_name") ? userModel.display_name : ""
                             font.pixelSize: 16//32
                             font.bold: true
@@ -557,6 +570,7 @@ Page {
                         }
                         // user id
                         TextArea {
+                            Accessible.name: qsTr("Wallet address") + (text ? ": " + text : "")
                             text: userModel.monero_address
                             font.pixelSize: 16
                             //font.bold: true
@@ -647,6 +661,8 @@ Page {
                                     //anchors.verticalCenter: parent.verticalCenter
                                     //anchors.left: parent.left; anchors.leftMargin: width / 2
                                     id: reputationRect
+                                    Accessible.role: Accessible.StaticText
+                                    Accessible.name: qsTr("Reputation: %1").arg(Backend.getSellerReputation(ratingsModel) + "%")
                                     width: 100; height: 32
                                     color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
                                     border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
@@ -704,6 +720,8 @@ Page {
                         Rectangle {
                             anchors.top: parent.children[0].top
                             width: 50 + thumbsUpCountText.contentWidth; height: reputationRect.height
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Positive ratings: %1").arg(Backend.getSellerGoodRatings(ratingsModel))
                             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
                             border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             radius: 3
@@ -752,6 +770,8 @@ Page {
                           Rectangle {
                             anchors.top: parent.children[0].top
                             width: 50 + thumbsDownCountText.contentWidth; height: reputationRect.height
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Negative ratings: %1").arg(Backend.getSellerBadRatings(ratingsModel))
                             color: (NeroshopComponents.Style.darkTheme) ? "#101010" : "#efefef"
                             border.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             radius: 3
@@ -881,6 +901,7 @@ Page {
                     property string buttonUncheckedColor: tabsRect.color
                     Button {
                         id: listingsTabButton
+                        Accessible.name: qsTr("Listings (%1)").arg(listingsCountText.text)
                         width: (tabsRect.width / tabButtonRow.children.length) - tabButtonRow.anchors.leftMargin/*!listingsCountRect.visible ? 100 : 100 + listingsCountText.contentWidth*/; height: 40
                         text: qsTr("Listings")
                         autoExclusive: true
@@ -936,6 +957,7 @@ Page {
                     
                     Button {
                         id: ratingsTabButton
+                        Accessible.name: qsTr("Ratings (%1)").arg(ratingsCountText.text)
                         width: (tabsRect.width / tabButtonRow.children.length) - tabButtonRow.anchors.leftMargin/*!ratingsCountRect.visible ? 100 : 100 + ratingsCountText.contentWidth*/; height: 40
                         text: qsTr("Ratings")
                         autoExclusive: true
@@ -1078,6 +1100,14 @@ Page {
                             }
                             
                             MouseArea {
+                                Accessible.role: Accessible.Button
+                                Accessible.name: modelData.product_name
+                                Accessible.onPressAction: clicked(null)
+                                activeFocusOnTab: true
+                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 acceptedButtons: Qt.LeftButton
@@ -1121,6 +1151,8 @@ Page {
                         spacing: 10
                         property real delegateHeight: 100
                         delegate: Rectangle {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Rating from %1, score %2").arg(modelData.rater_id).arg(modelData.score) + ". " + modelData.comments
                             anchors.left: parent.left; anchors.right: parent.right
                             anchors.leftMargin: ratingsList.margins; anchors.rightMargin: anchors.leftMargin
                             width: parent.width; height: Math.max(ratingsList.delegateHeight, ratingsList.delegateHeight + commentsLabel.height)
@@ -1210,26 +1242,38 @@ Page {
                         spacing: 10//15
                         // TODO: Display user info (e.g i2p sessions, last seen, # of trades, account age, etc.)
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: qsTr("Display name: %1").arg(userModel.hasOwnProperty("display_name") ? userModel.display_name : "(none)")
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: qsTr("User ID: %1").arg(userModel.monero_address)
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: qsTr("Account age: %1 days old").arg(Backend.getAccountAge(userModel))
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: qsTr("Reputation: %1").arg(Backend.getSellerReputation(ratingsModel) + "%")
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: qsTr("Positive feedback(s): %1").arg(Backend.getSellerGoodRatings(ratingsModel))
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                         Text {
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
                             text: qsTr("Negative feedback(s): %1").arg(Backend.getSellerBadRatings(ratingsModel))
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }

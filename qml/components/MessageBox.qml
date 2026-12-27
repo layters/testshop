@@ -67,6 +67,7 @@ Window {
             // title bar close button
             Button {
                 id: titleBarCloseButton
+                Accessible.name: qsTr("Close")
                 width: 20//25
                 height: this.width
 
@@ -125,6 +126,7 @@ Window {
             
             TextArea {
                 id: messageBoxTextArea
+                Accessible.name: text
                 text: messageBox.text
                 readOnly: true
                 wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width//Text.WordWrap does not move text to the newline but instead it only shows the scrollbar

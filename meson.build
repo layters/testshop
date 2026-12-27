@@ -328,6 +328,7 @@ neroshop_price_srcs = [
     neroshop_core_src_dir + '/price_api/cryptorank/cryptorank.cpp',
     neroshop_core_src_dir + '/price_api/cryptowatch/cryptowatch.cpp',
     neroshop_core_src_dir + '/price_api/fawazahmed0/fawazahmed0.cpp',
+    neroshop_core_src_dir + '/price_api/haveno/haveno.cpp',
     neroshop_core_src_dir + '/price_api/kraken/kraken.cpp',
     neroshop_core_src_dir + '/price_api/currency_converter.cpp'
 ]

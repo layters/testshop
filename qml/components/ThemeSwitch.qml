@@ -8,6 +8,7 @@ Switch {
     id: control
     text: (this.checked) ? qsTr("ON") : qsTr("OFF");
     checked: !NeroshopComponents.Style.darkTheme
+    Accessible.name: qsTr("Light theme")
     onToggled: {
         NeroshopComponents.Style.darkTheme = !this.checked
         settingsDialog.theme.currentIndex = settingsDialog.theme.find((NeroshopComponents.Style.darkTheme) ? settingsDialog.theme.lastUsedDarkTheme : settingsDialog.theme.lastUsedLightTheme) // correct the themeName//console.log("ontoggled",settingsDialog.theme.currentText)

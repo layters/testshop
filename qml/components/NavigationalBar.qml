@@ -254,6 +254,7 @@ RowLayout {
 
     Button {
         id: cartButton
+        Accessible.name: qsTr("Cart (%1)").arg(cartButtonText.text)
         ////ButtonGroup.group: navBarButtonGroup
         ////autoExclusive: true
         // reference: https://doc.qt.io/qt-5/qml-qtquick-layouts-layout.html
@@ -274,6 +275,7 @@ RowLayout {
 
         Text {
             id: cartButtonText
+            Accessible.ignored: true
             text: !User.logged ? "0" : User.cartQuantity
             color: "#ffffff"
             font.bold: true

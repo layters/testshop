@@ -28,6 +28,7 @@ public:
     static double lb_to_kg(double lb); //static double pound_to_kilogram(double pound); // The correct way of abbreviation in expressing singular or plural pounds is “lb.” though “lbs.”, which stands for libra, is the common abbreviation used in expressing pounds
     
     static std::unique_ptr<PriceApi> make_price_source(PriceSource source);
+    static void set_preferred_source(const std::string& name);
     // getters
     static double convert_to_xmr(double amount, const std::string& currency);
     static std::vector<std::string> get_currency_list();

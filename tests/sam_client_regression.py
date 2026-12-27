@@ -71,6 +71,8 @@ def run_case(executable, mode, destination, private):
         assert not worker.is_alive(), 'mock bridge did not stop'
         assert not errors, errors
         assert result.returncode == 0, result.stderr.decode(errors='replace')
+        if private:
+            assert private.encode() not in result.stdout + result.stderr, 'private key was printed'
         assert not any(c.startswith('NAMING LOOKUP ') for c in commands), commands
         if mode in ('fresh', 'restore'):
             assert sum(c.startswith('SESSION CREATE ') for c in commands) == 1

@@ -479,6 +479,7 @@ set(neroshop_price_src
     ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptorank/cryptorank.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/price_api/cryptowatch/cryptowatch.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/price_api/fawazahmed0/fawazahmed0.cpp 
+    ${NEROSHOP_CORE_SRC_DIR}/price_api/haveno/haveno.cpp
     ${NEROSHOP_CORE_SRC_DIR}/price_api/kraken/kraken.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp
 )

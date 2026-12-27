@@ -47,6 +47,7 @@ Page {
                     // Back button
                     Button {
                         id: backButton
+                        Accessible.name: qsTr("Back")
                         Layout.alignment: Qt.AlignTop | Qt.AlignLeft
                         Layout.leftMargin: 24; Layout.topMargin: 20
                         implicitWidth: contentItem.contentWidth + 40; implicitHeight: contentItem.contentHeight + 20
@@ -79,6 +80,8 @@ Page {
                         // Product image
                         Image {
                             id: productImage
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: qsTr("Product image")
                             source: "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg(productPage.model.product_images[0].name)
                             anchors.centerIn: parent
                             width: productImage.minImageSize; height: width
@@ -124,6 +127,14 @@ Page {
                                         }
                                     }
                                     MouseArea {
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: qsTr("Show image %1").arg(index + 1)
+                                        Accessible.onPressAction: clicked(null)
+                                        activeFocusOnTab: true
+                                        onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                        Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                         anchors.fill: parent
                                         acceptedButtons: Qt.LeftButton
                                         onClicked: { 
@@ -153,6 +164,7 @@ Page {
                     // Product name
                     TextArea {
                         id: productNameText
+                        Accessible.name: qsTr("Product name") + (productNameText.text ? ": " + productNameText.text : "")
                         text: qsTr(productPage.model.product_name)
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         readOnly: true
@@ -180,6 +192,7 @@ Page {
                                 
                             TextField { 
                                 id: priceMonero
+                                Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
                                 text: {
                                     if(productPage.model.currency == "XMR") {
                                         return Number(productPage.model.price).toFixed(Backend.getCurrencyDecimals(productPage.model.currency))
@@ -201,6 +214,7 @@ Page {
                         
                         TextField {
                             id: priceFiat
+                            Accessible.name: qsTr("Price") + (priceFiat.text ? ": " + priceFiat.text : "")
                             anchors.left: parent.left
                             text: {
                                 if(productPage.model.currency == "XMR") {
@@ -228,6 +242,8 @@ Page {
                     // Product ratings stars and ratings count
                     Row { 
                         id: starsRow
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: (star_ratings_count <= 0) ? qsTr("No reviews yet") : qsTr("Rating: %1 out of 5, %2 reviews").arg(avg_stars).arg(star_ratings_count)
                         //spacing: 5
                         property real avg_stars: Backend.getProductAverageStars(productPage.starModel)
                         property int star_ratings_count: Backend.getProductStarCount(productPage.starModel)
@@ -249,6 +265,8 @@ Page {
                     // Stock status
                     Text {
                         id: stockStatusText
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
                         property bool status: (stockAvailable > 0)
                         property int stockAvailable: productPage.model.quantity
                         property int quantityPerOrder: productPage.model.hasOwnProperty("quantity_per_order") ? productPage.model.quantity_per_order : stockAvailable
@@ -269,6 +287,7 @@ Page {
                         // Seller name
                         TextArea {
                             id: sellerNameText
+                            Accessible.name: qsTr("Seller") + (sellerNameText.text ? ": " + sellerNameText.text : "")
                             property string displayName: Backend.getDisplayNameByUserId(productPage.model.seller_id)
                             text: qsTr(displayName.length > 0 ? displayName : productPage.model.seller_id)
                             color: "#4169e1"//royalblue
@@ -280,6 +299,14 @@ Page {
                             background: Rectangle { color: "transparent" }
                             padding: 0; leftPadding: 0
                             MouseArea {
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("View seller profile")
+                                Accessible.onPressAction: clicked(null)
+                                activeFocusOnTab: true
+                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
+                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 onClicked: productPage.openSellerPage()
@@ -299,6 +326,8 @@ Page {
                         }
                         Text {
                             id: conditionText
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("Condition: %1").arg(text)
                             text: qsTr(productPage.model.condition)
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             //font.bold: true
@@ -316,6 +345,7 @@ Page {
                             width: 500/*productDescText.contentWidth*/; height: productDescText.contentHeight//250
                             TextArea {
                                 id: productDescText
+                                Accessible.name: qsTr("Description") + (productDescText.text ? ": " + productDescText.text : "")
                                 text: qsTr(productPage.model.product_description)
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 readOnly: true
@@ -333,8 +363,12 @@ Page {
                         // Quantity box
                         SpinBox {
                             id: quantityBox
+                            activeFocusOnTab: true
+                            Accessible.name: qsTr("Quantity") // the value is read from the value itself
                             anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter//anchors.horizontalCenter: parent.horizontalCenter
                             from: 1; to: Math.max(1, stockStatusText.quantityPerOrder)
+                            // one Tab stop: without this Tab moves on to the inner number, which says nothing
+                            Component.onCompleted: contentItem.activeFocusOnTab = false
                         }
                         // Buttons row?
                         Column {

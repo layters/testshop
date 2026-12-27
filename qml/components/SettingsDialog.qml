@@ -70,6 +70,7 @@ Popup {
         const settings_obj = Object.assign({}, initial, {
             // general
             preferred_currency: currencyBox.currentText,
+            price_source: Settings.getString("price_source"),
             dark_theme: NeroshopComponents.Style.darkTheme,//(themeBox.currentText != "DefaultLight"),
             theme: themeBox.currentText,
             language: languageBox.currentText,//currentIndex,
@@ -448,6 +449,7 @@ Popup {
                         }
                         NeroshopComponents.ComboBox {
                             id: themeBox
+                            Accessible.name: qsTr("Theme: %1").arg(displayText)
                             anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                             width: settingsStack.comboBoxWidth
                             currentIndex: model.indexOf(Settings.getString("theme"))//Component.onCompleted: currentIndex = model.indexOf(NeroshopComponents.Style.themeName) // Set the initial currentIndex to the index in the array containing themeName string
@@ -491,6 +493,7 @@ Popup {
                       
                         NeroshopComponents.ComboBox {
                             id: currencyBox
+                            Accessible.name: qsTr("Display currency: %1").arg(displayText)
                             anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                             width: settingsStack.comboBoxWidth
                             currentIndex: model.indexOf(Settings.getString("preferred_currency").toUpperCase())
@@ -508,6 +511,33 @@ Popup {
                             //textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                         }
                     }
+                    // Price source
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: childrenRect.height
+                        Text {
+                            anchors.verticalCenter: priceSourceBox.verticalCenter
+                            text: qsTr("Price source:")
+                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                        }
+
+                        NeroshopComponents.ComboBox {
+                            id: priceSourceBox
+                            anchors.right: parent.right
+                            width: settingsStack.comboBoxWidth
+                            model: [qsTr("Automatic"), "Haveno"]
+                            currentIndex: Settings.getString("price_source") === "Haveno" ? 1 : 0
+                            displayText: currentText
+                            onActivated: {
+                                // save() can run before the combo box has finished loading.
+                                Settings.setString("price_source", index === 1 ? "Haveno" : "Automatic")
+                                settingsDialog.save()
+                            }
+                            indicatorWidth: settingsStack.comboBoxButtonWidth
+                            indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
+                            color: "#f2f2f2"
+                        }
+                    }
                     // Hide homepage button
                     Item {
                         Layout.fillWidth: true
@@ -520,6 +550,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: hideHomepageButtonSwitch
+                            Accessible.name: qsTr("Hide homepage button")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("hide_homepage_button")//true
@@ -540,6 +571,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: priceDisplaySwitch
+                            Accessible.name: qsTr("Hide price display")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("hide_price_display")//false
@@ -560,6 +592,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: walletSyncBarSwitch
+                            Accessible.name: qsTr("Hide wallet sync bar on full")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("hide_wallet_sync_bar_on_full")//false
@@ -606,6 +639,7 @@ Popup {
 
                 NeroshopComponents.ComboBox {
                     id: languageBox
+                    Accessible.name: qsTr("Language: %1").arg(displayText)
                     anchors.right: parent.right//Layout.alignment: Qt.AlignRight; Layout.rightMargin: 0
                     width: settingsStack.comboBoxWidth
                     currentIndex: model.indexOf(Settings.getString("language"))
@@ -655,6 +689,7 @@ Popup {
 
                         NeroshopComponents.ComboBox {
                             id: seedLanguageBox
+                            Accessible.name: qsTr("Seed language: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: Wallet.getSeedLanguages()
@@ -676,6 +711,7 @@ Popup {
 
                         NeroshopComponents.ComboBox {
                             id: balanceDisplayBox
+                            Accessible.name: qsTr("Balance display: %1").arg(displayText)
                             anchors.right: parent.right//; anchors.rightMargin: 0
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All balances", "Locked balance only", "Unlocked balance only"]
@@ -697,6 +733,7 @@ Popup {
 
                         NeroshopComponents.ComboBox {
                             id: balancePrecisionBox
+                            Accessible.name: qsTr("Decimals: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: [3, 6, 9, 12]
@@ -718,6 +755,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: showCurrencySignSwitch
+                            Accessible.name: qsTr("Show currency code")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("monero/wallet/show_currency_sign")//false
@@ -738,6 +776,7 @@ Popup {
                         
                         NeroshopComponents.ComboBox {
                             id: blockExplorerBox
+                            Accessible.name: qsTr("Block explorer: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["xmrchain.net", "monerohash.com/explorer", "localmonero.co/blocks"]
@@ -759,6 +798,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: requirePasswordOnWithdrawalSwitch
+                            Accessible.name: qsTr("Require password on withdrawal")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: true // can NEVER be modified!!
@@ -811,6 +851,7 @@ Popup {
                         
                         NeroshopComponents.ComboBox {
                             id: viewBox
+                            Accessible.name: qsTr("Display: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["Grid view", "List view"]
@@ -832,6 +873,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: hideProductDetailsSwitch
+                            Accessible.name: qsTr("Hide product details")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("catalog/hide_product_details")//false
@@ -852,6 +894,7 @@ Popup {
                         
                         NeroshopComponents.ComboBox {
                             id: priceDisplayBox
+                            Accessible.name: qsTr("Price display: %1").arg(displayText)
                             anchors.right: parent.right
                             width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                             model: ["All prices", "Fiat price only", "Monero price only"]
@@ -874,6 +917,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: gridDetailsAlignCenterSwitch
+                            Accessible.name: qsTr("Align product details at center (Grid)")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("catalog/grid_details_align_center")//false
@@ -895,6 +939,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: hideNsfwProductsSwitch
+                            Accessible.name: qsTr("Hide NSFW products")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             checked: Settings.getBool("catalog/hide_nsfw_products")
                             radius: 13
@@ -915,6 +960,7 @@ Popup {
                         
                         NeroshopComponents.Switch {
                             id: hideIllicitProductsSwitch
+                            Accessible.name: qsTr("Hide illicit products")
                             anchors.right: parent.right; anchors.rightMargin: 5
                             //width: settingsStack.comboBoxWidth
                             checked: Settings.getBool("catalog/hide_illegal_products")//true // ALWAYS hide illicit products by default!!
@@ -1064,6 +1110,7 @@ Item {
                     
                     TextField {
                         id: moneroNodeIPField
+                        Accessible.name: qsTr("Custom node IP address")
                         Layout.preferredWidth: 315
                         Layout.preferredHeight: 50
                         placeholderText: qsTr("Custom node IP address"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -1079,6 +1126,7 @@ Item {
                 
                     TextField {
                         id: moneroNodePortField
+                        Accessible.name: qsTr("Custom node port")
                         Layout.preferredWidth: 125
                         Layout.preferredHeight: 50
                         placeholderText: Wallet.getNetworkPort()
@@ -1095,6 +1143,7 @@ Item {
                     
                     Button {
                         id: addMoneroNodeButton
+                        Accessible.name: qsTr("Add node")
                         Layout.preferredWidth: 50
                         Layout.preferredHeight: 50
                         Layout.fillWidth: true
@@ -1211,6 +1260,7 @@ Item {
                                         
                     NeroshopComponents.Switch {
                         id: autoNodeSyncSwitch
+                        Accessible.name: qsTr("Automatically sync to daemon on login")
                         Layout.alignment: Qt.AlignRight
                         Layout.rightMargin: 5
                         checked: Settings.getBool("monero/daemon/auto_sync")//true
@@ -1232,6 +1282,7 @@ Item {
                 
                 TextField {
                     id: monerodPathField
+                    Accessible.name: qsTr("Path to monerod")
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 500//Layout.fillWidth: true
                     Layout.preferredHeight: 50
@@ -1250,6 +1301,7 @@ Item {
                     // 
                     Button {
                         id: moneroDaemonFileSelectionButton
+                        Accessible.name: qsTr("Choose monerod file")
                         text: FontAwesome.ellipsis
                         anchors.right: parent.right
                         anchors.rightMargin: 10
@@ -1274,6 +1326,7 @@ Item {
                 
                 TextField {
                     id: moneroDataDirField
+                    Accessible.name: qsTr("Monero data directory") + (text ? ": " + text : "")
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 500
                     Layout.preferredHeight: 50
@@ -1292,6 +1345,7 @@ Item {
                     rightPadding: 15 + moneroDataDirFolderSelectionButton.width
                     Button {
                         id: moneroDataDirFolderSelectionButton
+                        Accessible.name: qsTr("Choose data directory")
                         text: FontAwesome.ellipsis
                         anchors.right: parent.right
                         anchors.rightMargin: 10
@@ -1319,6 +1373,7 @@ Item {
                     
                     TextField {
                         id: moneroDaemonIPField
+                        Accessible.name: qsTr("Daemon IP address")
                         Layout.preferredWidth: (moneroDaemonPortField.width * 3) - parent.spacing // Default row spacing is 5 so the width is reduced by 5
                         Layout.preferredHeight: 50
                         placeholderText: qsTr((confirmExternalBindSwitch.checked) ? "0.0.0.0" : "localhost"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -1335,6 +1390,7 @@ Item {
                 
                     TextField {
                         id: moneroDaemonPortField
+                        Accessible.name: qsTr("Daemon port")
                         Layout.preferredWidth: (500 / 4)
                         Layout.preferredHeight: 50
                         placeholderText: Wallet.getNetworkPort()
@@ -1357,6 +1413,7 @@ Item {
                     
                     TextField {
                         id: moneroDaemonRpcLoginUser
+                        Accessible.name: qsTr("Daemon Username (optional)")
                         Layout.preferredWidth: (500 / 2) - parent.spacing // Default row spacing is 5 so the width is reduced by 5
                         Layout.preferredHeight: 50
                         placeholderText: qsTr("Daemon Username (optional)"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -1372,6 +1429,7 @@ Item {
                 
                     TextField {
                         id: moneroDaemonRpcLoginPwd
+                        Accessible.name: qsTr("Daemon Password")
                         Layout.preferredWidth: (500 / 2)
                         Layout.preferredHeight: 50
                         placeholderText: qsTr("Daemon Password"); placeholderTextColor: (NeroshopComponents.Style.darkTheme) ? "#a9a9a9" : "#696969"
@@ -1418,6 +1476,7 @@ Item {
                     
                     NeroshopComponents.Switch {
                         id: confirmExternalBindSwitch
+                        Accessible.name: qsTr("Confirm external bind")
                         Layout.alignment: Qt.AlignRight
                         Layout.rightMargin: 5
                         checked: Settings.getBool("monero/daemon/confirm_external_bind");//false
@@ -1441,6 +1500,7 @@ Item {
                                         
                     NeroshopComponents.Switch {
                         id: restrictedRpcSwitch
+                        Accessible.name: qsTr("Restricted RPC")
                         Layout.alignment: Qt.AlignRight
                         Layout.rightMargin: 5
                         checked: Settings.getBool("monero/daemon/restricted_rpc");//true
@@ -1533,6 +1593,7 @@ Item {
                                         
                     NeroshopComponents.Switch {
                         id: autoDaemonSyncSwitch
+                        Accessible.name: qsTr("Automatically sync to daemon on login")
                         Layout.alignment: Qt.AlignRight
                         Layout.rightMargin: 5
                         checked: Settings.getBool("monero/daemon/auto_sync")//true
@@ -1582,6 +1643,7 @@ Item {
                             font.bold: true
                         }
                         TextField {
+                            Accessible.name: qsTr("This node's address") + (text ? ": " + text : "")
                             width: parent.width
                             text: qsTr((networkMonitor.networkStatus == null) ? "" : (networkMonitor.networkStatus.hasOwnProperty("host") ? networkMonitor.fullAddress : ""))
                             font.pointSize: 10
@@ -1718,6 +1780,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: proxyBox
+                                Accessible.name: qsTr("Proxy: %1").arg(displayText)
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["None", "Tor"]
@@ -1778,6 +1841,7 @@ Item {
                                 clip: true
                                 TextArea {
                                     id: processOutputArea
+                                    Accessible.name: qsTr("Tor output")
                                     text: ProxyManager.torOutput
                                     wrapMode: Text.Wrap
                                     selectByMouse: true
@@ -1856,6 +1920,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: listingExpBox
+                                Accessible.name: qsTr("Listings expiration: %1").arg(displayText)
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never", "30 days", "3 months", "6 months", 
@@ -1878,6 +1943,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: productRatingExpBox
+                                Accessible.name: qsTr("Product ratings expiration: %1").arg(displayText)
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["Never", "2 years", "3 years", "4 years", "5 years"]
@@ -1921,6 +1987,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: orderExpBox
+                                Accessible.name: qsTr("Orders expiration: %1").arg(displayText)
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["2 years", "3 years", "4 years", "5 years"]
@@ -1943,6 +2010,7 @@ Item {
 
                             NeroshopComponents.ComboBox {
                                 id: messageExpBox
+                                Accessible.name: qsTr("Messages expiration: %1").arg(displayText)
                                 anchors.right: parent.right
                                 width: settingsStack.comboBoxWidth; indicatorWidth: settingsStack.comboBoxButtonWidth
                                 model: ["30 days", "3 months", "6 months", "1 year"]
