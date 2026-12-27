@@ -412,17 +412,12 @@ void ListingsModel::reload() {
     QHash<QString, int> newPositions;
     for(int i = 0; i < newKeys.size(); i++) newPositions.insert(newKeys[i], i);
 
-    beginResetModel();
-    rows.clear();
-    priceRates.clear();
-    visibleCount = 0;
-    endResetModel();
-    emit countChanged();
-
     // The mappings have no dates, so the newest few are only known after asking for all of them.
     // Do that in the background, or a search has to wait until it is done.
     const bool inBackground = limit > 0 && categoryId < 0 && searchTerm.isEmpty();
     // Request the new keys before the old ones are cancelled, so that those in both lists keep their place
+    QVector<Row> next;
+    next.reserve(newKeys.size());
     QVector<QByteArray> known;
     for(const QString& key : newKeys) known << ListingsLoader::instance()->load(key, inBackground);
     cancelAll();
@@ -432,8 +427,24 @@ void ListingsModel::reload() {
     hasRow.fill(false, keys.size());
     if(keys.isEmpty()) scheduleRetry();
     for(int i = 0; i < keys.size(); i++) {
-        if(!known[i].isEmpty()) setListing(keys[i], known[i]);
+        Row row;
+        if(!known[i].isEmpty() && readRow(keys[i], known[i], row) && accepted(row)) next.append(row);
     }
+    // The loader can evict its cache before the next refresh. Keep a matching
+    // listing until its reply arrives, but always apply the current filters.
+    for(const auto& old : rows) {
+        if(!positions.contains(old.key)) continue;
+        const int i = positions.value(old.key);
+        if(!known[i].isEmpty() || !accepted(old)) continue;
+        Row row;
+        row.key = old.key;
+        row.position = i;
+        row.listing = old.listing;
+        row.date = old.date;
+        next.append(row);
+    }
+    for(const auto& row : next) hasRow.setBit(row.position);
+    publish(std::move(next));
 }
 
 //-----------------------------------------------------------------------------
@@ -517,25 +528,37 @@ void ListingsModel::onLoaded(const QString& key, const QByteArray& value, bool l
 
 //-----------------------------------------------------------------------------
 
-void ListingsModel::setListing(const QString& key, const QByteArray& value) {
-    Row row;
+bool ListingsModel::accepted(const Row& row) const {
+    return !(hideNsfw && Backend::hasNsfwTag(row.listing)) &&
+           !(hideIllicit && Backend::isIllicitItem(row.listing));
+}
+
+bool ListingsModel::readRow(const QString& key, const QByteArray& value, Row& row) const {
     row.key = key;
     row.position = positions.value(key);
-    if(!parseListing(key, value, row.listing)) return;
+    if(!parseListing(key, value, row.listing)) return false;
     row.date = QDateTime::fromString(row.listing["date"].toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
+    return true;
+}
 
+void ListingsModel::setListing(const QString& key, const QByteArray& value) {
+    Row row;
+    if(!readRow(key, value, row)) return;
     const int old = hasRow.testBit(row.position) ? findRow(key) : -1;
+    if(!accepted(row)) {
+        removeRow(old);
+        return;
+    }
     if(old >= 0) {
-        if(rows[old].listing == row.listing) return; // Nothing new
+        if(rows[old].listing == row.listing) return;
         row.ratingKeys = rows[old].ratingKeys;
         row.ratings = rows[old].ratings;
         row.ratingsRequested = rows[old].ratingsRequested;
-        removeRow(old);
+        auto next = rows;
+        next[old] = row;
+        publish(std::move(next));
+        return;
     }
-    // Skip products with NSFW tags
-    if(hideNsfw && Backend::hasNsfwTag(row.listing)) return;
-    // Skip products with illicit categories/subcategories
-    if(hideIllicit && Backend::isIllicitItem(row.listing)) return;
     hasRow.setBit(row.position);
     insertRow(row);
 }
@@ -654,15 +677,41 @@ void ListingsModel::updatePrice(Row& row) {
 //-----------------------------------------------------------------------------
 
 void ListingsModel::sort() {
-    auto before = [this](const Row& a, const Row& b) { return isBefore(a, b); };
+    publish(rows);
+}
+
+// The views display fixed positions. Replace the contents of shared positions
+// and add or remove only the tail, so a refresh never publishes an empty list.
+void ListingsModel::publish(QVector<Row> next) {
     priceRates.clear();
     if(sortsByPrice()) {
-        for(auto& row : rows) updatePrice(row);
-        if(std::is_sorted(rows.begin(), rows.end(), before)) return;
+        for(auto& row : next) updatePrice(row);
     }
-    beginResetModel();
-    std::sort(rows.begin(), rows.end(), before);
-    endResetModel();
+    auto before = [this](const Row& a, const Row& b) { return isBefore(a, b); };
+    if(!std::is_sorted(next.cbegin(), next.cend(), before))
+        std::sort(next.begin(), next.end(), before);
+    const int count = limit < 0 ? next.size() : std::min(limit, next.size());
+    const int shared = std::min(visibleCount, count);
+    int first = shared, last = -1;
+    for(int i = 0; i < shared; ++i) {
+        const auto& a = rows.at(i);
+        const auto& b = next.at(i);
+        if(a.key != b.key || a.listing != b.listing || a.ratingsRequested != b.ratingsRequested ||
+           a.ratings != b.ratings) {
+            first = std::min(first, i);
+            last = i;
+        }
+    }
+    const int previous = visibleCount;
+    if(count > previous) beginInsertRows(QModelIndex(), previous, count - 1);
+    if(count < previous) beginRemoveRows(QModelIndex(), count, previous - 1);
+    rows.swap(next);
+    visibleCount = count;
+    if(count > previous) endInsertRows();
+    if(count < previous) endRemoveRows();
+    if(last >= first) emit dataChanged(index(first), index(last));
+    // Search suggestions bind to count and call get(), even for equal-sized results.
+    if(count != previous || last >= first) emit countChanged();
 }
 
 //-----------------------------------------------------------------------------

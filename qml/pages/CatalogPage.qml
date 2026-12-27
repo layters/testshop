@@ -30,7 +30,10 @@ Page {
         hideNsfw: settingsDialog.hideNsfwProducts
         hideIllicit: settingsDialog.hideIllicitProducts
         onQueryChanged: pageModel.currentPage = 1
-        onSortingChanged: pageModel.currentPage = 1
+        onSortingChanged: {
+            pageModel.currentPage = 1
+            Qt.callLater(catalogPage.scrollToTop) // The rows change in place now
+        }
     }
     CatalogPageModel {
         id: pageModel

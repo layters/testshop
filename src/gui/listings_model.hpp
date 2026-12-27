@@ -136,6 +136,9 @@ private:
     void scheduleRetry();
     void retryMissing();
     void finishRetry();
+    bool accepted(const Row& row) const;
+    bool readRow(const QString& key, const QByteArray& value, Row& row) const;
+    void publish(QVector<Row> next);
     void insertRow(Row row);
     void removeRow(int row);
     int findRow(const QString& key) const;

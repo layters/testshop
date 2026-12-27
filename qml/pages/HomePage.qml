@@ -204,7 +204,9 @@ Page {
                                 color: NeroshopComponents.Style.getColorsFromTheme()[1]
                                 radius: 3
                                 Image {
-                                    source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"qrc:/assets/images/image_gallery.png"
+                                    readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                                    property string failedPhoto: ""
+                                    source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                                     anchors.centerIn: parent
                                     width: parent.width - 10; height: parent.height - 10//width: 128; height: 128
                                     fillMode: Image.PreserveAspectFit
@@ -213,7 +215,7 @@ Page {
                                     onStatusChanged: {
                                         if (status === Image.Error) {
                                             // Handle the error by displaying a fallback or placeholder image
-                                            source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
+                                            failedPhoto = photo
                                         }
                                     }
                                     MouseArea {
