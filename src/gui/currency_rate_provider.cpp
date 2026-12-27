@@ -10,18 +10,6 @@
 #include "../core/price_api/currency_converter.hpp"
 
 namespace {
-const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
-    neroshop::PriceSource::CoinMarketCap,
-    neroshop::PriceSource::CoinGecko,
-    neroshop::PriceSource::CryptoWatch,
-    neroshop::PriceSource::CoinTelegraph,
-    neroshop::PriceSource::CryptoRank,
-    neroshop::PriceSource::CoinCodex,
-    neroshop::PriceSource::Fawazahmed0,
-    // Exchanges
-    neroshop::PriceSource::Kraken,
-};
-
 QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
 {
     QHash<QPair<int, int>, double> newRates;
@@ -29,14 +17,7 @@ QHash<QPair<int, int>, double> updateRates(const QList<QPair<int, int>> keys)
         const auto currencyFrom = static_cast<neroshop::Currency>(key.first);
         const auto currencyTo = static_cast<neroshop::Currency>(key.second);
 
-        for (const auto &source : SOURCES_TO_USE) {
-            auto price_source = neroshop::Converter::make_price_source(source);
-            auto price_opt = price_source->price(currencyFrom, currencyTo);
-            if (price_opt.has_value()) {
-                newRates[key] = price_opt.value();
-                break;
-            }
-        }
+        newRates[key] = neroshop::Converter::get_price(currencyFrom, currencyTo);
     }
     return newRates;
 }
@@ -124,7 +105,9 @@ void CurrencyExchangeRatesProvider::setRates(const QHash<QPair<int, int>, double
 {
     {
         QMutexLocker locker(&mRatesMutex);
-        mCurrentRates = newRates;
+        // Keep any pairs requested while this batch was running.
+        for (auto it = newRates.cbegin(); it != newRates.cend(); ++it)
+            mCurrentRates.insert(it.key(), it.value());
     } // unlock BEFORE signal emitted
     emit ratesUpdated();
 }

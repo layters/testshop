@@ -7,7 +7,10 @@
 #include "cryptorank/cryptorank.hpp"
 #include "cryptowatch/cryptowatch.hpp"
 #include "fawazahmed0/fawazahmed0.hpp"
+#include "haveno/haveno.hpp"
 #include "kraken/kraken.hpp"
+
+#include <cmath>
 
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
@@ -51,12 +54,14 @@ std::unique_ptr<neroshop::PriceApi> Converter::make_price_source(PriceSource sou
         // Exchanges    
         case PriceSource::Kraken:
             return std::make_unique<KrakenApi>();
+        case PriceSource::Haveno:
+            return std::make_unique<HavenoApi>();
     }
     return nullptr;
 }
 //-------------------------------------------------------
 double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
-    const std::vector<neroshop::PriceSource> SOURCES_TO_USE{
+    const std::vector<neroshop::PriceSource> sources{
         neroshop::PriceSource::CoinMarketCap,
         neroshop::PriceSource::CoinGecko,
         neroshop::PriceSource::CryptoWatch,
@@ -66,15 +71,13 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
         neroshop::PriceSource::Fawazahmed0,
         // Exchanges
         neroshop::PriceSource::Kraken,
+        neroshop::PriceSource::Haveno,
     };
-    
-    double price = 0.0;
-    for (const auto &source : SOURCES_TO_USE) { 
-        auto price_source = make_price_source(source);
-        auto price_opt = price_source->price(from, to);
-        if(price_opt.has_value()) {
-            price = price_opt.value();//std::cout << "get_price result: " << price << "\n";
-            return price;
+
+    for (const auto source : sources) {
+        const auto price = make_price_source(source)->price(from, to);
+        if (price && *price > 0.0 && std::isfinite(*price)) {
+            return *price;
         }
     }
     return 0.0;
