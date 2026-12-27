@@ -6,6 +6,7 @@
 #include "../neroshop_config.hpp"
 #include "backend.hpp"
 #include "currency_rate_provider.hpp"
+#include "search_query.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -306,9 +307,9 @@ QStringList ListingsModel::findKeys() const {
             { QByteArray::fromStdString(get_category_name_by_id(categoryId)) });
     }
     if(!searchTerm.isEmpty()) {
-        // Wrap searchTerm in double quotes for exact matching tokens with colon
-        return selectKeys("SELECT DISTINCT key FROM mappings WHERE (search_term MATCH ?1 OR search_term MATCH ?1 || '*') AND (content = 'listing') LIMIT "
-            + std::to_string(NEROSHOP_MAX_SEARCH_RESULTS) + ";", { "\"" + searchTerm.toUtf8().replace('"', "\"\"") + "\"" });
+        const QList<QByteArray> words = get_search_words(searchTerm);
+        if(words.isEmpty()) return {};
+        return selectKeys(get_search_command(words.size(), NEROSHOP_MAX_SEARCH_RESULTS), words);
     }
     return selectKeys("SELECT DISTINCT key FROM mappings WHERE content = 'listing';", {});
 }
