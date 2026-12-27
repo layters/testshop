@@ -49,13 +49,12 @@ struct MultisigWalletConfig {
     bool regtest = false; // private test chain, needs MAINNET address prefixes
     std::shared_ptr<monero::monero_rpc_connection> daemon;
     // Monero calls multisig experimental and asks for an explicit opt-in.
-    // Set this only after the user has agreed to risk_notice().
+    // Set this only after the user has been warned about the risk and agreed.
     bool accept_experimental_multisig = false;
 };
 
 class MoneroMultisigWallet final : public MultisigWallet {
 public:
-    static const char * risk_notice();
     static bool exists(const std::string& path);
     // False for integrated addresses too: the payment ID in them cannot be compared with the
     // terms before signing. Check this before accepting the terms, or the payout is stuck later.

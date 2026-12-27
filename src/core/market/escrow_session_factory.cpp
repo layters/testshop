@@ -1,3 +1,6 @@
+// default_escrow_session_factory(): the adapter with real Monero wallets. Kept apart so that
+// everything else builds without monero-cpp.
+
 #include "escrow_session_adapter.hpp"
 
 #include "../wallet/monero/multisig_wallet.hpp"

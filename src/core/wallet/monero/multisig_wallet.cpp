@@ -68,13 +68,6 @@ template <typename F> auto MoneroMultisigWallet::guarded(const char * operation,
     catch(const std::exception& error) { throw MultisigError(code_for(operation, error.what()), error.what()); }
 }
 //-----------------------------------------------------------------------------
-const char * MoneroMultisigWallet::risk_notice() {
-    return "Multisig is an experimental feature of Monero and may have bugs. Funds sent to a multisig wallet may "
-        "become impossible to spend, may only be spendable with the help of a malicious participant, or may be "
-        "stolen by a malicious participant. In a 2-of-2 escrow the funds are locked forever if either side "
-        "disappears or loses its wallet.";
-}
-//-----------------------------------------------------------------------------
 bool MoneroMultisigWallet::exists(const std::string& path) { return MultisigFile::exists(path); }
 //-----------------------------------------------------------------------------
 bool MoneroMultisigWallet::is_payout_address(const std::string& address, monero::monero_network_type network) {

@@ -51,8 +51,10 @@ struct EscrowTerms {
     int64_t created_at = 0;
 };
 
+constexpr int escrow_message_version = 1;
+
 struct EscrowMessage {
-    int version = 1;
+    int version = escrow_message_version;
     std::string order_id, terms_hash, type, sender_id;
     uint32_t round = 0;
     std::string payload;

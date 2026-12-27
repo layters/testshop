@@ -3,6 +3,8 @@
 #ifndef MONERO_SIGNATURE_HPP_NEROSHOP
 #define MONERO_SIGNATURE_HPP_NEROSHOP
 
+// Stricter than m_is_good alone: who signed for money has to hold the spend key.
+
 #include <exception>
 #include <string>
 #include <type_traits>

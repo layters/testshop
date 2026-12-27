@@ -1,3 +1,6 @@
+// Puts an EscrowSession and its wallet behind EscrowSessionPort and turns the status into what
+// the Orders page shows. Builds without Monero, the tests use it with their own wallets.
+
 #include "escrow_session_adapter.hpp"
 
 namespace neroshop {

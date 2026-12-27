@@ -301,7 +301,7 @@ On Linux, with `libprotobuf-dev protobuf-compiler` too, the connection between n
     cmake --build build-ipc
     ctest --test-dir build-ipc --output-on-failure
 
-Three more checkout and linking tests are Python scripts that compile what they need (Python 3):
+Four more checkout and linking tests are Python scripts that compile what they need (Python 3):
 
     for t in crypto_link cart_checkout checkout_currency mixed_currency; do python3 tests/order_seal/${t}_test.py || break; done
 
