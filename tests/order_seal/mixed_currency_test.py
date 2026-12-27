@@ -11,6 +11,8 @@ constructors = source[source.index("Order::Order()"):source.index("static nlohma
 getters = "".join(re.search(rf"^[^\n]*Order::{name}\(\) const \{{.*?^\}}\n", source, re.M | re.S)[0] for name in ("get_subtotal", "get_total", "get_items"))
 checkout = source[source.index("void Order::create_order("):source.index("PaymentChoice Order::get_payment_choice(")]
 
+converter = (root / "src/core/price_api/currency_converter.cpp").read_text()
+convert = converter[converter.index("double Converter::convert_to_xmr"):converter.index("std::vector<std::string> Converter::get_currency_list")]
 # Stub the network, signing, exchange rates and storage so no Qt or wallet is needed.
 program = r'''
 #include "core/market/order.hpp"
@@ -27,13 +29,22 @@ public:
     void empty() { contents.clear(); }
     void remove(const std::string&) {}
 };
+enum class Currency { XMR, USD, EUR, GBP };
+const std::map<std::string, std::tuple<Currency>> CurrencyMap {
+    {"XMR", {Currency::XMR}}, {"USD", {Currency::USD}}, {"EUR", {Currency::EUR}}, {"GBP", {Currency::GBP}}
+};
+int display_quotes;
 namespace Converter {
-const std::map<std::string, double> rates {{"USD", 200}, {"EUR", 160}}; // 1 XMR = ? currency
-double convert_to_xmr(double n, const std::string& currency) { return n / rates.at(currency); } // throws for XMR, which needs no rate
-bool is_supported_currency(const std::string&) { return true; }
+double convert_to_xmr(double, const std::string&);
+double get_price(Currency, Currency to) {
+    if(to == Currency::USD) return 200;
+    if(to == Currency::EUR) return 160;
+    return 0;
+}
+bool is_supported_currency(const std::string& code) { return CurrencyMap.count(code); }
 int get_currency_enum(const std::string&) { return 1; }
 std::string get_currency_sign(const std::string&) { return "$"; }
-double get_price(int, int) { return 1; }
+double get_price(int, int) { ++display_quotes; return 1; }
 }
 namespace uuid { std::string generate() { return "order"; } }
 namespace timestamp { std::string get_current_utc_timestamp() { return "now"; } }
@@ -49,16 +60,21 @@ bool send_order(const Order& order, const std::string&, const std::string&) {
     totals[order.get_items().front().seller_id] = order.get_total();
     return true;
 }
-''' + constructors + getters + checkout + r'''
+''' + convert + constructors + getters + checkout + r'''
 }
 int main() {
     using namespace neroshop;
     auto listing = [](const char* currency, double price) {
         return nlohmann::json{{"metadata","listing"}, {"product",{{"name",currency}}}, {"currency",currency}, {"price",price}, {"quantity",9}};
     };
-    const OrderListings listings {{"usd", listing("USD", 100)}, {"eur", listing("EUR", 40)}, {"xmr", listing("XMR", 0.5)}};
+    const OrderListings listings {{"big", listing("XMR", 1e308)}, {"missing", listing("GBP", 10)}, {"unknown", listing("XYZ", 5)}, {"gone", nullptr}, {"usd", listing("USD", 100)}, {"eur", listing("EUR", 40)}, {"xmr", listing("XMR", 0.5)}};
     struct Case { const char* name; std::vector<OrderItem> items; std::map<std::string, double> expected; };
     const std::vector<Case> cases {
+        {"overflow", {{"big",2,"a"}}, {}},
+        {"no quote", {{"missing",1,"a"}}, {}},
+        {"unsupported part", {{"usd",1,"a"}, {"unknown",1,"a"}}, {}},
+        {"one missing quote in batch", {{"usd",1,"a"}, {"missing",1,"b"}}, {}},
+        {"gone listing", {{"gone",1,"a"}, {"usd",1,"a"}}, {}},
         {"one currency", {{"usd",2,"a"}}, {{"a",1.0}}},
         {"USD then EUR", {{"usd",1,"a"}, {"eur",1,"a"}}, {{"a",0.75}}},
         {"EUR then USD", {{"eur",1,"a"}, {"usd",1,"a"}}, {{"a",0.75}}},
@@ -71,9 +87,11 @@ int main() {
         Cart cart;
         cart.contents = test.items;
         totals.clear();
+        display_quotes = 0;
+        bool ok = true;
         try { Order().create_order(cart, "shipping", PaymentOption::Multisig, listings); }
-        catch(const std::exception& e) { std::cerr << e.what() << '\n'; }
-        bool ok = totals.size() == test.expected.size();
+        catch(const std::exception& e) { ok = false; std::cerr << e.what() << '\n'; }
+        ok = ok && display_quotes <= 1 && (!test.expected.empty() || cart.contents.size() == test.items.size()) && totals.size() == test.expected.size();
         for(const auto& [seller, total] : test.expected) ok = ok && totals.count(seller) && std::fabs(totals[seller] - total) < 1e-12;
         std::cerr << (ok ? "ok   " : "FAIL ") << test.name;
         for(const auto& [seller, total] : totals) std::cerr << "  " << seller << "=" << total;
