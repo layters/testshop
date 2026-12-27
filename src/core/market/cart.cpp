@@ -6,6 +6,8 @@
 #include "../tools/uuid.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
+#include <limits>
+
 namespace neroshop {
 ////////////////////
 Cart::Cart() : id("") {} // Note: cart can only hold up to 10 unique items. Cart items can only add up to a quantity of 100
@@ -36,14 +38,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     }
     if (resp_msg.has_error()) {
         log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return nlohmann::json(); // Key is lost or missing from DHT, return empty object
+        return nlohmann::json(); // The seller may just be offline, so keep the key
     } else if(resp_msg.has_response()) {
         log_trace("Received response (get): {}", resp_msg.response().DebugString());
     }
@@ -172,6 +167,12 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
             return CartError::SellerAddOwnItem;
         }
     }
+    // No answer or an answer without the stock doesn't mean that it is sold out
+    const auto stock = listing_obj.find("quantity");
+    if(stock == listing_obj.end() || !stock->is_number_unsigned()) {
+        neroshop::log_error("Could not check the stock of " + item_name);
+        return CartError::StockUnknown;
+    }
     // Get cart uuid
     std::string cart_id = database->get_text_params("SELECT uuid FROM cart WHERE user_id = $1", { user_id });//std::cout << "cart_uuid: " << cart_id << std::endl;
     // Create a cart if cart does not exist in database
@@ -186,9 +187,8 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
         return CartError::Full;
     }
     // Out of stock - exit function
-    // TODO: get listing quantity from DHT
-    int stock_available = (!listing_obj.contains("quantity")) ? 0 : listing_obj["quantity"].get<int>();////database->get_integer_params("SELECT quantity FROM listings WHERE listing_key = $1 AND quantity > 0", { listing_key });
-    if(stock_available <= 0) {
+    const int stock_available = static_cast<int>(std::min<uint64_t>(stock->get<uint64_t>(), std::numeric_limits<int>::max()));
+    if(stock_available == 0) {
         neroshop::log_error(item_name + " is out of stock"); 
         return CartError::ItemOutOfStock;
     }

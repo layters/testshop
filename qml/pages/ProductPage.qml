@@ -433,6 +433,11 @@ Page {
                                         messageBox.open()
                                         return;
                                     }
+                                    if(cartError == Enum.CartError.StockUnknown) {
+                                        messageBox.text = qsTr("Couldn't check the stock. Try again in a moment.")
+                                        messageBox.open()
+                                        return;
+                                    }
                                     if (cartError == Enum.CartError.Ok) {
                                         const added = User.cartQuantity - before
                                         toast.showNotification(added > 0 ? qsTr("Added to cart: %1").arg(added)

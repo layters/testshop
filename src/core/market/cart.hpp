@@ -21,6 +21,7 @@ enum class CartError {
     ItemQuantitySurpassed,
     ItemQuantityNotSpecified,
     SellerAddOwnItem,
+    StockUnknown, // The listing could not be read
 };
 
 struct CartItem {
