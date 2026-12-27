@@ -714,7 +714,8 @@ void Wallet::on_output_received(const monero_output_wallet& output) {
         // get balance (actual)
         double balance = (amount * PICONERO);
         // get the subaddress
-        std::string subaddress = get_address(subaddress_index);
+        // not get_address(): it waits for the sync that is calling this function
+        std::string subaddress = monero_wallet_obj->get_address(account_index, subaddress_index);
         // you've received some xmr but it may be unspendable for the meantime
         if(is_locked) {
             std::cout << "\033[1;92;49m" << "TX incoming (amount: " << std::fixed << std::setprecision(12) << balance << std::fixed << std::setprecision(2) << " xmr, txid: " << tx_hash << ", account_idx: " << account_index << ", subaddress_idx: " << subaddress_index << ")" << "\033[0m" << std::endl;
