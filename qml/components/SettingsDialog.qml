@@ -2041,7 +2041,8 @@ Item {
                     component ArbiterField: TextArea {
                         readonly property bool dark: NeroshopComponents.Style.darkTheme
                         width: parent.width
-                        height: Math.max(52, Math.min(72, contentHeight + topPadding + bottomPadding))
+                        // Allow a 95-character address to wrap at larger font sizes.
+                        height: Math.max(52, Math.min(144, contentHeight + topPadding + bottomPadding))
                         clip: true
                         textFormat: TextEdit.PlainText
                         wrapMode: TextEdit.WrapAnywhere
