@@ -121,7 +121,6 @@ Item {
                     listView.currentIndex = index
                     listView.positionViewAtIndex(index, ListView.Contain)
                     settingsDialog.save()
-                    console.log("Saved selected node:", nodeAddressLabel.text)
                 }
 
                 MouseArea {

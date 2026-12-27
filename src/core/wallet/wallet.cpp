@@ -5,6 +5,8 @@
 ////#include "../tools/process.hpp" // for monerod daemon process
 #include "../settings.hpp" // language
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 
@@ -806,7 +808,21 @@ bool Wallet::daemon_connect_local(const std::string& username, const std::string
 bool Wallet::daemon_connect_remote(const std::string& ip, const std::string& port, const std::string& username, const std::string& password) {
     if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
     
-    const auto node_uri = "http://" + ip + ":" + port;
+    std::string host = ip;
+    const auto scheme = host.find("://");
+    if (scheme == std::string::npos) {
+        host = "http://" + host;
+    } else {
+        std::transform(host.begin(), host.begin() + scheme, host.begin(),
+                       [](unsigned char ch) { return std::tolower(ch); });
+    }
+    const auto name = host.substr(host.find("://") + 3);
+    if ((host.rfind("http://", 0) != 0 && host.rfind("https://", 0) != 0) ||
+        name.empty() || name.find_first_of("@/?# \t\r\n") != std::string::npos ||
+        (name.find(':') != std::string::npos && (name.front() != '[' || name.back() != ']')) ||
+        port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos ||
+        std::stoi(port) < 1 || std::stoi(port) > 65535) throw std::invalid_argument("Invalid node address");
+    const auto node_uri = host + ":" + port;
     auto connection = username.empty() && password.empty()
         ? std::make_shared<monero::monero_rpc_connection>(node_uri)
         : std::make_shared<monero::monero_rpc_connection>(node_uri, username, password);

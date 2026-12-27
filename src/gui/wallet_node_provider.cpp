@@ -35,8 +35,6 @@ WalletNodeProvider::WalletNodeProvider(QObject* parent) : QObject(parent) {
     // Use QTimer::singleShot(0, ...) to defer signal emission until object fully constructed and event loop running
     QTimer::singleShot(0, this, [this, lastSelectedNode]() {
         setLastSelectedNode(lastSelectedNode); // signal emitted here
-        if(!lastSelectedNode.isEmpty())
-            std::cout << "Last selected node: " << lastSelectedNode.toStdString() << "\n";
     });
 }
 

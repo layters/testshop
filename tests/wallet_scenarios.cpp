@@ -92,7 +92,7 @@ void connectionsTest() {
             WalletManager m;
             auto t = openWallet(m,fault);
             if (local) m.daemonConnect("test","example");
-            else m.nodeConnect("127.0.0.1","443","test","example");
+            else m.nodeConnect("HtTPs://127.0.0.1","443","test","example");
             until([] { return !connections.empty(); });
             if (fault == "connect" || fault == "offline" || fault == "probe") {
                 assert(!connections.front() && messages.empty() && !t->starts);
@@ -101,7 +101,7 @@ void connectionsTest() {
                 assert(connections.front());
                 if (fault.empty()) {
                     until([&] { return m.isDaemonSynced(); });
-                    assert(t->uri == (local ? "http://127.0.0.1:38081" : "http://127.0.0.1:443"));
+                    assert(t->uri == (local ? "http://127.0.0.1:38081" : "https://127.0.0.1:443"));
                     assert(t->user == "test" && t->password == "example");
                     m.nodeConnect("127.0.0.1","38089");
                     until([&] { return m.isSynced(); });

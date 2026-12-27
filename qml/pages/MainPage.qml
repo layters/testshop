@@ -44,43 +44,11 @@ Page {
     }
     ///////////////////////////
     function startWalletSync() {
-        if (!Wallet.opened || Wallet.isDaemonSynced()) return
-        // start the monero daemon (local node) (optional)
-        if(settingsDialog.moneroNodeType == 1) {
-            // Dectect any running monero daemon (local)
-            if(Backend.isWalletDaemonRunning()) {
-                console.log("monerod is currently running in the background as detected. Now connecting to local node 127.0.0.1:" + settingsDialog.moneroNodeDefaultPort)
-                Wallet.daemonConnect();//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)
-                return; // exit function and do not proceed any further
-            }
-            
-            if(settingsDialog.monerodPath.length < 1) { // Will not show when redirecting to HomePage
-                messageBox.text = "You've selected Local node, but the path to monerod has not been specified"
-                messageBox.open()
-                return; // exit function and do not proceed any further
-            }
-            
-            Wallet.daemonExecute(settingsDialog.monerodPath, settingsDialog.confirmExternalBind, settingsDialog.restrictedRpc, settingsDialog.moneroDataDir, 0/*Script.getNumber("neroshop.monero.wallet.restore_height")*/);
-            Wallet.daemonConnect();//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)
-            // Don't connect to daemon until we are sure that it has been launched/is ready (or else it will crash app)
-            // TODO: find a way to figure whether a node is connected/working properly
-            if(Wallet.isConnectedToDaemon()) {
-                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-            }
-        }
-        // connect to a remote monero node (default)
-        if(settingsDialog.moneroNodeType == 0) {
-            // settingsDialog.moneroNodeAddress removes http:// from url
-            let remoteNode = settingsDialog.moneroNodeAddress//console.log("remoteNode", remoteNode)
-            let remoteNodeIp = remoteNode.split(":")[0]
-            let remoteNodePort = remoteNode.split(":")[1]
-            console.log("Connecting to remote node " + remoteNodeIp + ":" + remoteNodePort)
-            // TODO: 
-            Wallet.nodeConnect(remoteNodeIp, remoteNodePort)//, moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text);//Wallet.nodeConnect(Script.getString("neroshop.monero.daemon.ip"), Script.getString("neroshop.monero.daemon.port"), moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text);
-            if(Wallet.isConnectedToDaemon()) {
-                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-            }
-        }
+        if (!Wallet.opened || settingsDialog.manualConnection || Wallet.isDaemonSynced()) return
+        if (settingsDialog.moneroNodeType == 1)
+            Wallet.daemonConnect(settingsDialog.moneroDaemonUsername, settingsDialog.moneroDaemonPassword)
+        else if (settingsDialog.moneroNodeType == 0)
+            settingsDialog.connectRemoteNode(true)
     }
     ///////////////////////////
     function generateWalletKeys() {

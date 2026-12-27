@@ -182,13 +182,14 @@ ApplicationWindow {
     Connections {
         target: Wallet
         function onWalletError(message) { mainWindow.showWalletMessage(message) }
+        function onIsOpenedChanged() { moneroDaemonSyncBar.nodeAddress = "monerod" }
         function onRemoteConnectionFinished(connected, address) {
-            if (connected) moneroDaemonSyncBar.nodeAddress = address
-            else mainWindow.showWalletMessage(qsTr("Could not connect to the remote node. Check the address and login or choose another node."))
+            moneroDaemonSyncBar.nodeAddress = connected ? address : "monerod"
+            if (!connected) mainWindow.showWalletMessage(qsTr("Could not connect to the remote node. Check the address and login or choose another node."))
         }
         function onLocalConnectionFinished(connected) {
-            if (connected) moneroDaemonSyncBar.nodeAddress = "127.0.0.1:" + Wallet.getNetworkPort()
-            else mainWindow.showWalletMessage(qsTr("Could not connect to the local node. Check that monerod is running."))
+            moneroDaemonSyncBar.nodeAddress = connected ? "127.0.0.1:" + Wallet.getNetworkPort() : "monerod"
+            if (!connected) mainWindow.showWalletMessage(qsTr("Could not connect to the local node. Check that monerod is running."))
         }
     }
 
