@@ -202,7 +202,9 @@ ListingsLoader::ListingsLoader(QObject * parent) : QObject(parent), loader(
     [this](const std::string& key, const std::string& value, ValueLoader::Result result) {
         // Called in a background thread, so Qt delivers this to the models later, in the GUI thread
         emit loaded(QString::fromStdString(key), QByteArray::fromStdString(value), result == ValueLoader::Result::NotFound);
-    }, NEROSHOP_IPC_DEFAULT_PORT) {}
+    }, NEROSHOP_IPC_DEFAULT_PORT) {
+    connect(this, &ListingsLoader::loaded, this, [this] { loader.acknowledge(); }, Qt::QueuedConnection);
+}
 
 //-----------------------------------------------------------------------------
 
@@ -229,14 +231,14 @@ void ListingsLoader::cancelFresh(quint64 ticket) {
 
 //-----------------------------------------------------------------------------
 
-QByteArray ListingsLoader::load(const QString& key) {
-    return QByteArray::fromStdString(loader.load(key.toStdString()));
+QByteArray ListingsLoader::load(const QString& key, bool background) {
+    return QByteArray::fromStdString(loader.load(key.toStdString(), background));
 }
 
 //-----------------------------------------------------------------------------
 
-void ListingsLoader::cancel(const QString& key) {
-    loader.cancel(key.toStdString());
+void ListingsLoader::cancel(const QString& key, bool background) {
+    loader.cancel(key.toStdString(), background);
 }
 
 //-----------------------------------------------------------------------------
@@ -343,7 +345,7 @@ QStringList ListingsModel::findRatingKeys(const QString& listingUuid) {
 
 void ListingsModel::cancelAll() {
     auto * loader = ListingsLoader::instance();
-    for(auto it = positions.constBegin(); it != positions.constEnd(); ++it) loader->cancel(it.key());
+    for(auto it = positions.constBegin(); it != positions.constEnd(); ++it) loader->cancel(it.key(), background);
     for(auto it = ratingListings.constBegin(); it != ratingListings.constEnd(); ++it) loader->cancel(it.key());
     positions.clear();
     ratingListings.clear();
@@ -363,10 +365,14 @@ void ListingsModel::reload() {
     endResetModel();
     emit countChanged();
 
+    // The mappings have no dates, so the newest few are only known after asking for all of them.
+    // Do that in the background, or a search has to wait until it is done.
+    const bool inBackground = limit > 0 && categoryId < 0 && searchTerm.isEmpty();
     // Request the new keys before the old ones are cancelled, so that those in both lists keep their place
     QVector<QByteArray> known;
-    for(const QString& key : keys) known << ListingsLoader::instance()->load(key);
+    for(const QString& key : keys) known << ListingsLoader::instance()->load(key, inBackground);
     cancelAll();
+    background = inBackground;
     positions = newPositions;
     for(int i = 0; i < keys.size(); i++) {
         if(!known[i].isEmpty()) setListing(keys[i], known[i]);

@@ -42,8 +42,10 @@ public:
     ~ValueLoader(); // Does not wait for unanswered requests
 
     // Returns the last known value or an empty string. The callback follows in both cases
-    std::string load(const std::string& key);
-    void cancel(const std::string& key); // Undoes one load(). Requests that were already sent are not interrupted
+    // Background requests wait until no page needs anything
+    std::string load(const std::string& key, bool background = false);
+    void cancel(const std::string& key, bool background = false); // Undoes one load(). Requests that were already sent are not interrupted
+    void acknowledge(); // Call once for each callback of load() that was handled
 
 private:
     struct Value {
@@ -58,24 +60,28 @@ private:
     struct Request {
         std::string key;
         uint64_t ticket = 0; // Zero selects the original, shared listing subscription.
+        bool background = false;
+    };
+    struct Pending {
+        bool background;
+        bool queued = true; // Otherwise it is being requested
+    };
+    struct Wanted {
+        int pages = 0;
+        int background = 0;
     };
 
-    // Page reads go before background refreshes, in the order requested.
+    // Page reads go before the catalog and searches, and those before the background.
     struct ReadQueue {
-        std::deque<Request> page, catalog;
+        std::deque<Request> page, catalog, background;
 
-        bool empty() const { return page.empty() && catalog.empty(); }
         bool hasFresh() const { return !page.empty(); }
         void push(Request item) {
-            (item.ticket ? page : catalog).push_back(std::move(item));
-        }
-        Request take() {
-            auto& queue = hasFresh() ? page : catalog;
-            auto item = std::move(queue.front());
-            queue.pop_front();
-            return item;
+            (item.ticket ? page : item.background ? background : catalog).push_back(std::move(item));
         }
     };
+
+    std::deque<Request> * nextQueue(bool is_first); // nullptr if there is nothing to do for this thread
 
     Callback callback;
     uint16_t port;
@@ -85,8 +91,10 @@ private:
     std::unordered_map<uint64_t, FreshCallback> fresh;
     ReadQueue local_queue; // To be looked up in our own node
     ReadQueue network_queue; // Not found there
-    std::set<std::string> pending; // Queued or being requested
-    std::unordered_map<std::string, int> wanted; // Number of load() calls without a cancel()
+    std::unordered_map<std::string, Pending> pending; // Queued or being requested
+    std::unordered_map<std::string, Wanted> wanted; // Number of load() calls without a cancel()
+    int background_requests = 0; // To other nodes
+    int unread = 0; // Callbacks that were not acknowledged yet
     std::unordered_map<std::string, Value> values;
     std::set<Client *> clients;
     bool connected = false;
