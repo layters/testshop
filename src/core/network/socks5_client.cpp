@@ -10,6 +10,7 @@
 #include <fcntl.h>      // fcntl, F_GETFL, F_SETFL, O_NONBLOCK
 #include <poll.h>       // poll, pollfd, POLLOUT
 #include <errno.h>      // errno
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -258,15 +259,32 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
     set_socket_timeout(IO_TIMEOUT_MS);
 
     // === PHASE 1: Greeting ===
-    unsigned char greeting[3] = {0x05, 0x01, 0x00};
-    if (send_all(greeting, 3, 0, IO_TIMEOUT_MS) != 3) {
+    unsigned char greeting[4] = {0x05, 0x02, 0x00, 0x02}; // no auth, or username and password
+    if (send_all(greeting, 4, 0, IO_TIMEOUT_MS) != 4) {
         throw std::runtime_error("SOCKS5 greeting send failed");
     }
 
-    unsigned char method_reply[2];
-    if (recv_all(method_reply, 2, 0, IO_TIMEOUT_MS) != 2 || method_reply[1] != 0x00) {
-        throw std::runtime_error("SOCKS5 auth method rejected: " + 
-                                std::string(1, method_reply[1]));
+    unsigned char method_reply[2] = {0x00, 0xFF};
+    if (recv_all(method_reply, 2, 0, IO_TIMEOUT_MS) != 2 || (method_reply[1] != 0x00 && method_reply[1] != 0x02)) {
+        throw std::runtime_error("SOCKS5 auth method rejected: " + std::to_string(method_reply[1]));
+    }
+
+    // Tor accepts any username and password, but never puts two connections with different ones on the same circuit
+    // (IsolateSOCKSAuth). Otherwise it keeps using a circuit that is stuck, and connecting again does not help
+    if (method_reply[1] == 0x02) {
+        static std::atomic<uint64_t> connection_count(0);
+        const std::string username = "neroshop";
+        const std::string password = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + "-" + std::to_string(++connection_count);
+        std::string auth = "\x01"; // version
+        auth += static_cast<char>(username.size());
+        auth += username;
+        auth += static_cast<char>(password.size());
+        auth += password;
+        unsigned char auth_reply[2] = {0x00, 0xFF};
+        if (send_all(auth.data(), auth.size(), 0, IO_TIMEOUT_MS) != static_cast<ssize_t>(auth.size())
+            || recv_all(auth_reply, 2, 0, IO_TIMEOUT_MS) != 2 || auth_reply[1] != 0x00) {
+            throw std::runtime_error("SOCKS5 authentication failed");
+        }
     }
 
     // === PHASE 2: CONNECT request ===
@@ -285,7 +303,10 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
 
     // === PHASE 3: CONNECT reply (dynamic length) ===
     unsigned char header[4];
-    if (recv_all(header, 4, 0, IO_TIMEOUT_MS) != 4 || header[0] != 0x05 || header[1] != 0x00) {
+    if (recv_all(header, 4, 0, IO_TIMEOUT_MS) != 4) {
+        throw std::runtime_error("SOCKS5 connect failed: no answer in time");
+    }
+    if (header[0] != 0x05 || header[1] != 0x00) {
         throw std::runtime_error("SOCKS5 connect failed: " + socks5_error(header[1]));
     }
 
