@@ -225,7 +225,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             }
         }
     }
-    else if (method == "put") {
+    else if (method == "put" || (method == "set" && ipc_mode)) {
         auto it_key = args_map.find("key");
         auto it_val = args_map.find("value");
         if (it_key == args_map.end() || it_val == args_map.end()) {

@@ -7,6 +7,7 @@
 #include "../database/database.hpp"
 #include "../tools/logger.hpp"
 #include "../protocol/p2p/serializer.hpp"
+#include "../protocol/p2p/signed_text.hpp"
 #include "../protocol/transport/client.hpp"
 #include "../crypto/rsa.hpp"
 #include "../crypto/sha3.hpp"
@@ -45,7 +46,7 @@ User::~User()
 ////////////////////
 ////////////////////
 ////////////////////
-void User::rate_seller(const std::string& seller_id, int score, const std::string& comments, const std::string& signature) { // perfected 99.9%!!
+void User::rate_seller(const std::string& seller_id, int score, const std::string& comments) { // perfected 99.9%!!
     if(seller_id.empty()) return;
     
     // score must be between 0 and 1
@@ -120,19 +121,13 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
                 std::string rater_id = value_obj["rater_id"].get<std::string>();
                 if(rater_id == this->id) {
                     std::cerr << "\033[1;33mYou have previously rated this seller\033[0m\n";
-                    // Self-verify the signature
-                    std::string old_comments = value_obj["comments"].get<std::string>();
-                    std::string old_signature = value_obj["signature"].get<std::string>();
-                    bool self_verified = wallet->verify_message(old_comments, old_signature);
-                    if(!self_verified) { neroshop::log_error("Data verification failed."); return; }
                     // Modify/Update the seller rating and re-signed to reflect the modification
                     value_obj["comments"] = comments;
                     value_obj["score"] = score;
-                    assert(old_signature != signature && "Signature is outdated");
-                    value_obj["signature"] = signature;
+                    value_obj["seller_id"] = seller_id;
                     value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
                     // Send set request containing the updated value with the same key as before
-                    std::string modified_value = value_obj.dump();
+                    std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second;
                     std::vector<uint8_t> response;
                     client->set(key, modified_value, response); // key MUST remain unchanged!!
                     #if defined(NEROSHOP_USE_PROTOBUF)
@@ -155,9 +150,9 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
 
     sqlite3_finalize(stmt);
     //----------------------------------
-    SellerRating seller_rating = { this->id, comments, signature, seller_id, static_cast<unsigned int>(score) };
+    SellerRating seller_rating = { this->id, comments, "", seller_id, static_cast<unsigned int>(score) };
     
-    auto data = Serializer::serialize(seller_rating);
+    auto data = Serializer::sign(Serializer::serialize(seller_rating).second, *wallet);
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
@@ -179,7 +174,7 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
 } 
 ////////////////////
 ////////////////////
-void User::rate_item(const std::string& product_id, int stars, const std::string& comments, const std::string& signature) { // perfected 99%!!!
+void User::rate_item(const std::string& product_id, int stars, const std::string& comments) { // perfected 99%!!!
     if(product_id.empty()) return;
     
     // star ratings must be between 1 and 5
@@ -249,19 +244,13 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
                 std::string rater_id = value_obj["rater_id"].get<std::string>();
                 if(rater_id == this->id) {
                     std::cerr << "\033[91mYou have already rated this product or service\033[0m\n";
-                    // Self-verify the signature
-                    std::string old_comments = value_obj["comments"].get<std::string>();
-                    std::string old_signature = value_obj["signature"].get<std::string>();
-                    bool self_verified = wallet->verify_message(old_comments, old_signature);
-                    if(!self_verified) { neroshop::log_error("Data verification failed."); return; }
                     // Modify/Update the product rating and re-signed to reflect the modification
                     value_obj["comments"] = comments;
                     value_obj["stars"] = stars;
-                    assert(old_signature != signature && "Signature is outdated");
-                    value_obj["signature"] = signature;
+                    value_obj["product_id"] = product_id;
                     value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
                     // Send set request containing the updated value with the same key as before
-                    std::string modified_value = value_obj.dump();
+                    std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second;
                     std::vector<uint8_t> response;
                     client->set(key, modified_value, response); // key MUST remain unchanged!!
                     #if defined(NEROSHOP_USE_PROTOBUF)
@@ -284,9 +273,9 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
 
     sqlite3_finalize(stmt);
     //----------------------------------
-    ProductRating product_rating = { this->id, comments, signature, product_id, static_cast<unsigned int>(stars) };
+    ProductRating product_rating = { this->id, comments, "", product_id, static_cast<unsigned int>(stars) };
     
-    auto data = Serializer::serialize(product_rating);
+    auto data = Serializer::sign(Serializer::serialize(product_rating).second, *wallet);
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
@@ -455,6 +444,28 @@ void User::load_favorites() {
     sqlite3_finalize(stmt);
 }
 ////////////////////
+////////////////////
+void User::renew_account(const std::string& user_key) {
+    Client * client = Client::get_main_client();
+    std::vector<uint8_t> response;
+    client->get(user_key, response);
+    neroshop::DhtMessage resp_msg;
+    if(response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || !resp_msg.has_response()) return;
+    const auto& data_map = resp_msg.response().response().data();
+    auto it = data_map.find("value");
+    if(it == data_map.end()) return;
+    
+    nlohmann::json value_obj = nlohmann::json::parse(it->second, nullptr, false);
+    if(!value_obj.is_object() || value_obj.value("metadata", "") != "user" || value_obj.value("monero_address", "") != this->id) return;
+    if(wallet->verify_message(get_signed_text(it->second), value_obj.value("signature", ""))) return; // Nothing to do
+    if(public_key.empty()) { neroshop::log_error("renew_account: The public key file is missing"); return; }
+    
+    // The old signature did not cover the public key, so take ours and not the one in the record
+    value_obj["public_key"] = public_key;
+    value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
+    client->set(user_key, Serializer::sign(value_obj.dump(), *wallet).second, response);
+    neroshop::log_info("Your account has been signed again");
+}
 ////////////////////
 ////////////////////
 // avatar-related stuff here

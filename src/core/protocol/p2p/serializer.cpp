@@ -1,5 +1,6 @@
 #include "serializer.hpp"
 
+#include "signed_text.hpp"
 #include "../../crypto/sha3.hpp"
 #include "../../tools/logger.hpp"
 #include "../../tools/string.hpp"
@@ -520,28 +521,20 @@ std::pair<std::string, std::string> Serializer::serialize(const User& user) {
         avatar_obj["piece_size"] = avatar->piece_size;
         json_object["avatar"] = avatar_obj;
     }
-    std::string signature = seller->get_wallet()->sign_message(user_id, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    json_object["signature"] = signature;
     json_object["created_at"] = neroshop::timestamp::get_current_utc_timestamp();
     json_object["metadata"] = "user";
     
-    // Generate key-value pair
-    std::string value = json_object.dump();
-    std::string key = neroshop::crypto::sha3_256(value);
-    
-    // Data verification tests
-    #ifdef NEROSHOP_DEBUG0
-    auto result = seller->get_wallet()->verify_message(user_id, signature);
-    std::cout << "\033[1mverified: " << (result == 1 ? "\033[32mpass" : "\033[91mfail") << "\033[0m\n";
-    assert(result == true);
-    
-    std::vector<uint8_t> value_bytes = nlohmann::json::to_msgpack(json_object);
-    nlohmann::json bytes_to_json = nlohmann::json::from_msgpack(value_bytes);
-    assert(value == bytes_to_json.dump()); // The value should be the same as the bytes dumped
-    #endif
-    
     // Return key-value pair
-    return std::make_pair(key, value);
+    return sign(json_object.dump(), *seller->get_wallet());
+}
+
+//-----------------------------------------------------------------------------
+
+std::pair<std::string, std::string> Serializer::sign(const std::string& value, const Wallet& wallet) {
+    nlohmann::json json_object = nlohmann::json::parse(value);
+    json_object["signature"] = wallet.sign_message(get_signed_text(value), monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    std::string signed_value = json_object.dump();
+    return std::make_pair(neroshop::crypto::sha3_256(signed_value), signed_value);
 }
 
 //-----------------------------------------------------------------------------

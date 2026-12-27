@@ -1533,6 +1533,7 @@ int neroshop::Backend::loginWithWalletFile(WalletManager* wallet_manager, const 
     buffer << private_key_file.rdbuf();
     std::string private_key = buffer.str();    
     user_manager->_user->set_private_key(private_key); // Set RSA private key
+    user_manager->_user->renew_account(user_key);
     //----------------------------------------
     emit user_manager->userChanged();
     emit user_manager->userLogged();
@@ -1619,6 +1620,7 @@ int neroshop::Backend::loginWithMnemonic(WalletManager* wallet_manager, const QS
     buffer << private_key_file.rdbuf();
     std::string private_key = buffer.str();    
     user_manager->_user->set_private_key(private_key); // Set RSA private key
+    user_manager->_user->renew_account(user_key);
     
     // Emit signals
     emit user_manager->userChanged();
