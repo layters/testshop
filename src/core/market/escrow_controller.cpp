@@ -798,8 +798,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const bool reopen = row->done && row->alarm.empty() && row->stage == "active" && (type == "dispute.open"
         || (type.size() > news.size() && type.compare(type.size() - news.size(), news.size(), news) == 0));
     if(row->finished() && !reopen) { // no wallet needed, just stop the sender repeating
-        std::string error;
-        transaction([&] { finish(keys); acknowledge(*row, e.message.sender_id, digest); }, &error);
+        transaction([&] { finish(keys); acknowledge(*row, e.message.sender_id, digest); });
         return true;
     }
     if(row->stage != "active") return false;

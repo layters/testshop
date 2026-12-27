@@ -515,8 +515,6 @@ void EscrowSession::refresh_balance() {
     progress();
 }
 
-EscrowRole EscrowSession::cosigner_of(const Attempt& attempt) const { return attempt.winner; }
-
 bool EscrowSession::is_opener() const { return opener_of(state.attempt.path) == self; }
 
 bool EscrowSession::attempt_live() const { return state.attempt.step != Step::Void && state.attempt.step != Step::Done; }
@@ -745,7 +743,7 @@ bool EscrowSession::advance_attempt() {
 
 bool EscrowSession::advance_opener() {
     Attempt& a = state.attempt;
-    const EscrowRole other = cosigner_of(a);
+    const EscrowRole other = a.winner; // the receiving side signs second
     if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
         const Slot * reject = got(type_of(a.path, "reject"), other);
         if(reject && reject->round == a.round) {
@@ -1375,7 +1373,7 @@ EscrowStatus EscrowSession::status() const {
             : ", but part of the money would stay behind for good. Confirm to accept that.";
         else if(s.needs_confirmation) s.text += ", but no dispute was opened here. Confirm to accept the ruling and the arbiter fee.";
         if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
-            s.waiting_on = { is_opener() ? cosigner_of(a) : opener_of(a.path) };
+            s.waiting_on = { is_opener() ? a.winner : opener_of(a.path) };
             s.text += ", waiting for " + names();
         } else if(a.step == Step::NeedExport && a.total > state.balance) s.text += ", waiting for this wallet to sync";
     } else if(ruled_against_us) {

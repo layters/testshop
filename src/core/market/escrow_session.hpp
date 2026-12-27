@@ -228,7 +228,6 @@ private:
     void reopen();
     void refuse(const std::string& code, bool tell);
     void refresh_balance();
-    EscrowRole cosigner_of(const Attempt& attempt) const;
     bool is_opener() const;
     bool attempt_live() const;
     std::vector<Payout> payouts(const Attempt& attempt) const;
