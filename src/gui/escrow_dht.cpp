@@ -44,7 +44,7 @@ DhtEscrowTransport::DhtEscrowTransport() {
     const std::string path = neroshop::get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
     if(sqlite3_open_v2(path.c_str(), &mappings, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
         sqlite3_close(mappings);
-        throw std::runtime_error("cannot open the database");
+        throw std::runtime_error("Cannot open the neroshop database. Restart neroshop and try again.");
     }
     sqlite3_busy_timeout(mappings, 2000);
 }

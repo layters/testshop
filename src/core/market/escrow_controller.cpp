@@ -85,12 +85,12 @@ sqlite3 * open_escrow_database(const std::string& path) {
     const int file = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     const bool ok = file >= 0 && ::fchmod(file, 0600) == 0;
     if(file >= 0) ::close(file);
-    if(!ok) throw std::runtime_error("cannot open the escrow database");
+    if(!ok) throw std::runtime_error("Cannot open the escrow database. Do not pay or ship. Close other copies of neroshop and start it again.");
 #endif
     sqlite3 * database = nullptr;
     if(sqlite3_open(path.c_str(), &database) != SQLITE_OK) {
         sqlite3_close(database);
-        throw std::runtime_error("cannot open the escrow database");
+        throw std::runtime_error("Cannot open the escrow database. Do not pay or ship. Close other copies of neroshop and start it again.");
     }
     return database;
 }
@@ -235,9 +235,9 @@ std::optional<EscrowController::Row> EscrowController::row_for(const EscrowMessa
     return std::nullopt;
 }
 
-static const char * const ARBITER_MISMATCH = "the arbiter or fee address in this offer is not the one configured here";
-static const char * const FEE_MISMATCH = "the arbiter fee in this offer is not the one configured here";
-static const char * const RULE_MISMATCH = "the buyer's version of neroshop has another rule for the arbiter fee, both need the same version";
+static const char * const ARBITER_MISMATCH = "This offer names a different arbiter or fee address than your settings, so it cannot be accepted. No money has moved. Agree on one arbiter with the buyer.";
+static const char * const FEE_MISMATCH = "This offer has a different arbiter fee than your app expects, so it cannot be accepted. No money has moved. Decline it and ask the buyer to update neroshop.";
+static const char * const RULE_MISMATCH = "The buyer runs a neroshop version with another arbiter fee rule. No money has moved. Both need the same version.";
 
 // Why the seller or the arbiter cannot accept this offer here, empty if they can
 static std::string refusal(const EscrowTerms& terms, const std::string& offer, const EscrowArbiter& trusted, const EscrowPolicy& policy) {
@@ -273,7 +273,7 @@ static bool usable_key(const std::string& public_key) {
         return false;
     }
 }
-static const char * const BAD_TERMS = "escrow is not possible for this order: the amount is too small, or the arbiter fee or an address is not allowed";
+static const char * const BAD_TERMS = "Escrow cannot be used for this order: the amount is too small, or the arbiter fee or an address is not accepted. No money has moved.";
 
 static std::string slot_of(const EscrowTerms& terms, const EscrowMessage& message, const std::string& recipient) {
     return escrow_digest(nlohmann::json{ terms.order_id, terms.buyer_id, recipient, message.type, message.round, message.payload }.dump());
@@ -316,7 +316,7 @@ void EscrowController::queue(const Row& row, const EscrowMessage& message, const
         if(key.empty() && message.type == TYPE_OFFER) key = transport.lookup_public_key(recipient);
         if(key.empty()) {
             if(message.type == TYPE_DECLINE || ack) continue;
-            throw std::runtime_error("no public key for a participant");
+            throw std::runtime_error("The key of someone in this order was not found on the network. Try again in a few minutes.");
         }
         EscrowEnvelope envelope;
         envelope.message = message;
@@ -400,7 +400,7 @@ EscrowSessionPort& EscrowController::session(const Row& row) {
         execute("UPDATE escrow_session SET session = ?1 WHERE order_id = ?2 AND buyer_id = ?3 AND user_id = ?4;", { base64_encode(state), order_id, buyer_id, user_id });
     };
     auto port = factory(row.terms, row.role, row.blob.empty() ? std::string() : base64_decode(row.blob), persist);
-    if(!port) throw std::runtime_error("cannot open the escrow wallet");
+    if(!port) throw std::runtime_error("Cannot open the escrow wallet. Do not pay or ship. Restart neroshop and try again.");
     if(!row.blob.empty()) { // queue what a crash may have swallowed; known messages are skipped
         std::string error; // all or nothing: a message with a part missing would count as known
         if(!transaction([&] { for(const auto& message : port->resend()) queue(row, message); }, &error)) throw std::runtime_error(error);
@@ -442,8 +442,8 @@ bool EscrowController::room_for_offer(const EscrowTerms& terms) {
 void EscrowController::drive(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action,
     const std::vector<std::string>& seen, const std::function<void()>& also, bool reopen) {
     auto row = load(ref);
-    if(!row || row->stage != "active") throw std::runtime_error("the escrow session is not active yet");
-    if(row->finished() && !reopen) throw std::runtime_error("this escrow is over or stopped");
+    if(!row || row->stage != "active") throw std::runtime_error("This escrow is not ready yet. Wait until all participants have accepted. Do not pay yet.");
+    if(row->finished() && !reopen) throw std::runtime_error("This escrow is over or stopped, so nothing more was sent.");
     EscrowSessionPort& port = session(*row);
     const std::vector<EscrowMessage> messages = action(port); // the session stores itself through `persist`
     const std::string blob = base64_encode(port.serialize());
@@ -479,9 +479,9 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
 
 std::string EscrowController::offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
     const std::string& seller_id, const EscrowArbiter& arbiter, int64_t created_at) {
-    if(!available()) return "escrow is switched off or not available in this build";
-    if(order_id.empty() || amount == 0 || seller_id.empty()) return "incomplete order";
-    if(seller_id == identity.id()) return "you cannot open escrow with yourself";
+    if(!available()) return "Escrow is turned off or not supported by this version, so nothing was sent.";
+    if(order_id.empty() || amount == 0 || seller_id.empty()) return "This order is missing information, so escrow was not opened. No money has moved.";
+    if(seller_id == identity.id()) return "You cannot open escrow with yourself. No money has moved.";
     Row row;
     row.role = EscrowRole::Buyer;
     row.stage = "offered";
@@ -492,8 +492,8 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
     row.terms.seller_id = seller_id;
     row.terms.created_at = created_at;
     if(mode == EscrowMode::TwoOfThree) {
-        if(arbiter.id.empty() || arbiter.fee_address.empty()) return "no arbiter is configured";
-        if(arbiter.id == identity.id() || arbiter.id == seller_id) return "the arbiter must be a third party";
+        if(arbiter.id.empty() || arbiter.fee_address.empty()) return "No arbiter is set up. Add escrow_arbiter to settings.json and log in again. No money has moved.";
+        if(arbiter.id == identity.id() || arbiter.id == seller_id) return "The arbiter cannot be the buyer or the seller. Set another arbiter in settings.json. No money has moved.";
         row.terms.arbiter_id = arbiter.id;
         row.terms.arbiter_fee_address = arbiter.fee_address;
         row.terms.arbiter_fee = escrow_fee(amount, arbiter.fee_basis_points);
@@ -504,7 +504,7 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
             EscrowTerms same = old->terms;
             same.buyer_refund = row.terms.buyer_refund;
             same.created_at = row.terms.created_at;
-            if(old->stage != "offered" || escrow_negotiation_hash(same) != escrow_negotiation_hash(row.terms)) return "escrow already exists for this order";
+            if(old->stage != "offered" || escrow_negotiation_hash(same) != escrow_negotiation_hash(row.terms)) return "This order already has an escrow. Look at it on the Orders page.";
             const EscrowMessage message = escrow_envelope_from_json(nlohmann::json::parse(old->offer)).message;
             std::string error;
             if(transaction([&] {
@@ -543,18 +543,18 @@ std::string EscrowController::offer(const std::string& order_id, uint64_t amount
 }
 
 std::string EscrowController::accept(const std::string& ref) {
-    if(!available()) return "escrow is switched off or not available in this build";
+    if(!available()) return "Escrow is turned off or not supported by this version, so nothing was sent.";
     std::optional<Row> row;
     try {
         row = load(ref);
-        if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) return "there is no offer to accept";
+        if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) return "There is no escrow offer to accept. It may already be accepted or declined.";
         const std::string reason = refusal(row->terms, row->offer, trusted, limits.policy);
         if(!reason.empty()) return reason;
         if(row->role == EscrowRole::Seller) {
             // The seller may have seen the other one and ship for less than its total
             for(const auto& order : transport.lookup_order(row->terms.order_id)) {
                 if(order.customer_id == row->terms.buyer_id && order.seller_id == identity.id() && order.total != row->terms.amount)
-                    return "the buyer signed two orders with this id and different totals, decline this offer and ask for a new order";
+                    return "The buyer signed two orders with the same number and different totals. Do not ship. Decline this offer and ask for a new order.";
             }
             row->terms.seller_payout = payout_address(row->terms);
         }
@@ -591,11 +591,11 @@ std::string EscrowController::accept(const std::string& ref) {
 }
 
 std::string EscrowController::decline(const std::string& ref) {
-    if(!factory) return "escrow is not available in this build";
+    if(!factory) return "This version of neroshop cannot do escrow, so nothing was sent.";
     std::string error;
     transaction([&] {
         auto row = load(ref);
-        if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) throw std::runtime_error("there is no offer to decline");
+        if(!row || row->stage != "offered" || row->role == EscrowRole::Buyer) throw std::runtime_error("There is no escrow offer to decline. It may already be accepted or declined.");
         row->stage = "declined";
         EscrowMessage message;
         message.type = TYPE_DECLINE;
@@ -619,7 +619,7 @@ void EscrowController::start_session(const std::string& ref) {
 }
 
 std::string EscrowController::act(const std::string& ref, const std::function<std::vector<EscrowMessage>(EscrowSessionPort&)>& action) {
-    if(!factory) return "escrow is not available in this build";
+    if(!factory) return "This version of neroshop cannot do escrow, so nothing was sent.";
     try {
         start_session(ref);
         drive(ref, action);
@@ -639,7 +639,7 @@ std::string EscrowController::request_refund(const std::string& ref) {
 }
 std::string EscrowController::open_dispute(const std::string& ref) {
     auto record = find(ref);
-    if(record && record->terms.mode == EscrowMode::TwoOfTwo) return "2-of-2 has no arbiter, disputes are not possible";
+    if(record && record->terms.mode == EscrowMode::TwoOfTwo) return "2-of-2 has no arbiter, so you cannot open a dispute. Talk to the other side.";
     return act(ref, [](EscrowSessionPort& s) { return s.open_dispute(); });
 }
 std::string EscrowController::rule_dispute(const std::string& ref, EscrowRole winner) {
@@ -653,12 +653,12 @@ std::string EscrowController::cancel_attempt(const std::string& ref) {
 }
 
 std::string EscrowController::backup_seed(const std::string& ref, std::string& seed) {
-    if(!factory) return "escrow is not available in this build";
+    if(!factory) return "This version of neroshop cannot do escrow, so nothing was sent.";
     try {
         const auto row = load(ref);
-        if(!row || row->stage != "active" || row->finished() || row->blob.empty()) return "there is no escrow wallet to back up";
+        if(!row || row->stage != "active" || row->finished() || row->blob.empty()) return "There is no escrow wallet to back up for this order right now.";
         seed = session(*row).backup_seed();
-        return seed.empty() ? "this escrow wallet has no backup" : "";
+        return seed.empty() ? "This escrow wallet has no backup seed. Do not send money to it." : "";
     } catch(const std::exception& e) {
         close(ref);
         return e.what();
@@ -719,8 +719,8 @@ bool EscrowController::receive_accept(const EscrowEnvelope& e) {
     if(!row->terms.seller_payout.empty()) { // already accepted
         if(escrow_negotiation_hash(row->terms) == escrow_negotiation_hash(terms)) return true;
         // Once the session runs there may be money in escrow. An alarm would lock it, so keep the agreed terms.
-        if(row->stage == "active") row->warning = "the seller sent different terms later, they are ignored";
-        else row->alarm = "the seller sent two different sets of terms";
+        if(row->stage == "active") row->warning = "The seller sent different terms later. They are ignored and the agreed terms still apply.";
+        else row->alarm = "The seller sent two different sets of terms. Do not pay. Start a new order.";
         save(*row);
         return true;
     }
@@ -957,7 +957,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     for(const auto& item : incoming) {
         if(item.envelope.message.version == 1) continue;
         const auto row = row_for(item.envelope.message);
-        if(row && !row->finished()) set_error(ref_of(row->terms), "another participant uses a newer version of neroshop, update to go on");
+        if(row && !row->finished()) set_error(ref_of(row->terms), "Someone in this order uses a newer version of neroshop. Update neroshop to go on.");
     }
     if(!std::exchange(started, true)) hurry(""); // we were away ourselves, and the acknowledgements from then are read now
     deadline = clock() + limits.round_budget;
@@ -1020,7 +1020,7 @@ std::vector<EscrowRecord> EscrowController::list() {
             EscrowRecord broken;
             broken.terms.order_id = split(ref).at(0);
             broken.ref = ref;
-            broken.error = "this escrow record cannot be read";
+            broken.error = "This escrow record is damaged and cannot be read. Do not pay or ship. Keep your neroshop folder and wallet seeds, and ask for help.";
             records.push_back(broken);
         }
     }

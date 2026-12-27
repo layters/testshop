@@ -1320,24 +1320,24 @@ EscrowStatus EscrowSession::status() const {
 
     if(state.halted) {
         s.phase = EscrowPhase::Halted;
-        s.text = "Stopped during setup. Do not pay. Start a new order.";
+        s.text = "Stopped during setup, before any payment address was shown. Do not pay. Start a new order.";
         can_stall = false;
     } else if(!state.started) {
-        s.text = "Not started";
+        s.text = "Not started. Do not send any money.";
         can_stall = false;
     } else if(!state.outcome.empty() && !is_opener() && !state.final && state.last_error == "submit") {
         s.phase = EscrowPhase::Broadcasting;
-        s.text = gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship."
-            : std::string("The payout is no longer in the network and sending it again failed. You have not been paid. Do not ship. If this lasts, cancel it to ask the ")
-                + role_name(opener_of(a.path)) + " for a new one.";
+        s.text = gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship. Check with the other side."
+            : std::string("The Monero network dropped your payout and sending it again failed. You have not been paid. Do not ship. If this goes on, press Cancel pending payout to ask the ")
+                + role_name(opener_of(a.path)) + " to sign a new one.";
         can_stall = false;
     } else if(!state.outcome.empty() || (!observed.empty() && (a.step != Step::NeedSubmit || state.last_error == "submit"))) {
         s.phase = EscrowPhase::Settled;
         if(state.outcome.empty()) {
             s.outcome = observed;
-            s.text = only_a_claim ? "One participant reports a payout. This wallet has not verified it."
-                : "Settled, as reported by the other participants. This wallet does not track confirmations.";
-        } else if(is_opener()) s.text = "Settled locally. The recipient reports submitting the payout. This wallet does not track confirmations.";
+            s.text = only_a_claim ? "One participant reports a payout. This wallet has not verified it. Check your own wallet before you rely on it."
+                : "Settled, as reported by the other participants. This wallet does not track confirmations. Nothing else to do here.";
+        } else if(is_opener()) s.text = "Settled. The recipient reports that the payout was sent. This wallet does not track confirmations. Nothing else to do here.";
         else if(state.final) s.text = "Settled on chain";
         else s.text = "Paid out, waiting for 10 confirmations";
         s.finished = state.outcome.empty() ? a.step != Step::NeedSubmit && !only_a_claim : is_opener() || state.final; // keep trying to send ours
@@ -1355,14 +1355,14 @@ EscrowStatus EscrowSession::status() const {
             s.phase = EscrowPhase::AddressCheck;
             missing("setup.address#0");
             if(s.waiting_on.empty()) missing("setup.ready#0");
-            s.text = "Comparing the escrow address";
+            s.text = "Checking that everyone has the same escrow address";
         }
         if(!s.waiting_on.empty()) s.text += ", waiting for " + names();
         s.text += ". Do not pay yet.";
     } else if(a.step == Step::NeedSubmit) {
         s.phase = EscrowPhase::Broadcasting;
-        s.text = state.last_error == "submit" && gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship."
-            : state.last_error == "submit" ? "The payout is signed, but the network has not accepted it. You have not been paid. Do not ship."
+        s.text = state.last_error == "submit" && gone ? "Your payout cannot be sent, the money has left the escrow another way. You have not been paid. Do not ship. Check with the other side."
+            : state.last_error == "submit" ? "The payout is signed, but the network has not accepted it. You have not been paid. Do not ship. Keep neroshop running, it keeps trying."
             : "The payout is fully signed and is being sent to the network";
         can_stall = false;
     } else if(attempt_live()) {
@@ -1372,23 +1372,23 @@ EscrowStatus EscrowSession::status() const {
         s.needs_confirmation = a.step == Step::NeedConfirm;
         if(s.needs_confirmation && a.surplus == 1) s.text += locked >= min_surplus
             ? ", but a payment is still arriving and would stay behind for good. Cancel and ask for a new payout in 20 minutes, or confirm to accept that."
-            : ", but part of the money would stay behind for good. Confirm to accept that.";
-        else if(s.needs_confirmation) s.text += ", but no dispute was opened here. Confirm to accept the ruling and the arbiter fee.";
+            : ", but this payout does not move everything in escrow, and the rest would be stuck there for good. Cancel and ask for a new payout, or confirm to accept that.";
+        else if(s.needs_confirmation) s.text += ", but your app has not seen a dispute for this order. Confirm only if you accept the ruling and the arbiter fee.";
         if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
             s.waiting_on = { is_opener() ? cosigner_of(a) : opener_of(a.path) };
             s.text += ", waiting for " + names();
         } else if(a.step == Step::NeedExport && a.total > state.balance) s.text += ", waiting for this wallet to sync";
     } else if(ruled_against_us) {
         s.phase = EscrowPhase::Ruling;
-        s.text = "The arbiter ruled for the other side";
+        s.text = "The arbiter ruled for the other side, so this payout goes to them";
         can_stall = false;
     } else if(state.funded && gone) {
         s.phase = EscrowPhase::DepositMissing;
-        s.text = "The money has left the escrow, but nobody told us how it ended. Do not ship.";
+        s.text = "The money has left the escrow, but nobody told us how it ended. Do not ship. Check your own wallet and ask the other side.";
     } else if(dispute_known()) {
         s.phase = EscrowPhase::Disputed;
         if(self != EscrowRole::Arbiter) s.waiting_on = { EscrowRole::Arbiter };
-        s.text = self == EscrowRole::Arbiter ? "Dispute open, your decision is needed" : "Dispute open, waiting for the arbiter";
+        s.text = self == EscrowRole::Arbiter ? "Dispute open, your decision is needed. Rule for the buyer or for the seller." : "Dispute open, waiting for the arbiter";
     } else if(!state.kept.empty()) {
         const EscrowRole signer = opener_of(state.kept.back().path);
         s.phase = EscrowPhase::Broadcasting;
@@ -1399,17 +1399,17 @@ EscrowStatus EscrowSession::status() const {
         s.text = "Paid into escrow";
     } else if(state.funded && state.balance < terms.amount) {
         s.phase = EscrowPhase::DepositMissing;
-        s.text = "The deposit is no longer visible. Do not ship.";
+        s.text = "Your wallet no longer sees the full payment in escrow. Do not ship or pay again. Wait, and if this stays, ask the other side.";
     } else if(state.funded) {
         s.phase = EscrowPhase::Funded;
         if(self != EscrowRole::Buyer) s.waiting_on = { EscrowRole::Buyer };
-        s.text = self == EscrowRole::Buyer ? "Paid into escrow. Release the money after the order arrives."
+        s.text = self == EscrowRole::Buyer ? "Paid into escrow. Release the money only after the order arrives."
             : "Paid into escrow, waiting for the buyer to release the money";
         can_stall = false;
     } else {
         s.phase = state.balance > 0 ? EscrowPhase::PartlyFunded : EscrowPhase::AwaitingDeposit;
         if(self != EscrowRole::Buyer) s.waiting_on = { EscrowRole::Buyer };
-        s.text = state.balance > 0 ? "The deposit is too small so far" : "Waiting for the deposit";
+        s.text = state.balance > 0 ? "The deposit is too small so far, the rest of the price is still missing" : "Waiting for the deposit";
     }
     if((!balance_current || locked) && (s.phase == EscrowPhase::AwaitingDeposit || s.phase == EscrowPhase::PartlyFunded || s.phase == EscrowPhase::Funded)) {
         s.text = balance_current ? "A payment is awaiting confirmation. Do not pay again or ship yet."
@@ -1419,15 +1419,15 @@ EscrowStatus EscrowSession::status() const {
     }
     if(signed_away() && s.phase != EscrowPhase::Settled) {
         if(s.text.back() != '.') s.text += ".";
-        s.text += self == EscrowRole::Seller ? " You signed a refund. The buyer can complete it at any time, whatever the buyer says. Do not ship."
+        s.text += self == EscrowRole::Seller ? " You signed a refund. The buyer can complete it at any time, even after saying otherwise. Do not ship."
             : " You signed a release. The seller can complete it at any time.";
     }
     if(state.outcome.empty() && s.phase != EscrowPhase::Settled && !attempt_live() && !gone) for(EscrowPath path : all_paths) {
         for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) if(winner != self && report(path, winner).word == Report::Lost) {
             if(s.text.back() != '.') s.text += ".";
             s.text += std::string(" The ") + role_name(winner) + " says that the " + path_name(path) + " was lost before it was confirmed.";
-            if(opener_of(path) == self) s.text += " Sign it again with today's network fee: both spend the same money, so only one can be paid.";
-            if(path == EscrowPath::Release && self == EscrowRole::Buyer) s.text += " Do not if you have sent money to the escrow again since you signed.";
+            if(opener_of(path) == self) s.text += " Sign it again to send it with today's network fee. Old and new spend the same money, so only one can be paid.";
+            if(path == EscrowPath::Release && self == EscrowRole::Buyer) s.text += " Do not sign again if you have sent more money to the escrow since you first signed.";
         }
     }
     if(self == EscrowRole::Seller && ruled_against_us && s.phase == EscrowPhase::Releasing) s.text += ". The arbiter ruled for the other side meanwhile. Do not ship.";
@@ -1437,7 +1437,7 @@ EscrowStatus EscrowSession::status() const {
     if(can_stall && clock() - state.last_progress > policy.stall_after) {
         s.stalled = true;
         if(s.text.back() != '.') s.text += ".";
-        s.text += " No progress for a long time.";
+        s.text += " No progress for a long time, ask the others to open neroshop.";
         if(state.setup_done && terms.mode == EscrowMode::TwoOfTwo) s.text += " Without the other side the money cannot be moved.";
         else if(!state.setup_done) s.text += " No money is at risk, the order can be dropped.";
     }

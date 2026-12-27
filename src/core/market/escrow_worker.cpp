@@ -103,7 +103,7 @@ void EscrowWorker::run() {
                     publish(*controller);
                 }
             }
-            if(!controller) throw std::runtime_error("escrow is not ready");
+            if(!controller) throw std::runtime_error("Escrow is still starting, so nothing was sent. Try again in a moment.");
             if(action.second) {
                 error = action.second(*controller);
                 next_poll = std::chrono::steady_clock::now();

@@ -255,7 +255,11 @@ Quit a `neroshopd` of an older version that still runs in the background: it ans
 ### Payment options
 With escrow on, the buyer picks one at checkout. An option is only offered if every listing in the cart accepts it; sellers choose the accepted options when they list a product (Escrow only by default).
 
-- **Escrow**, 2-of-3 (buyer, seller and arbiter): any two participants can move the money, so only accept an arbiter you trust. The arbiter gets 0.5% of every order that was paid in full, also of a release or a refund. It is taken out of the escrow. If more than the price was paid, the fee stays the same and the rest goes back to the buyer. If less was paid, it can only go back to the buyer, and there is no fee.
+- **Escrow**, 2-of-3 (buyer, seller and arbiter): any two participants can move the money, so only accept an arbiter you trust. The arbiter gets 0.5% of every order that was paid in full, also of a release or a refund. It is taken out of the escrow. What happens to money paid on top of the price depends on when it arrived:
+  - It is already unlocked when the payout is prepared: that payout moves it too. The fee stays the same and the extra goes back to the buyer. Less than 0.001 XMR extra is not sent and stays in the escrow for good.
+  - It is still locked then, or arrives later: that payout does not include it, and once the order is settled it cannot be moved. neroshop offers no release while 0.001 XMR or more is still arriving. Before a refund or a ruling for the buyer that would leave that much behind, it asks the buyer to confirm. A ruling for the seller does not wait and does not ask.
+
+  If less was paid, it can only go back to the buyer, and there is no fee.
 - **Multisig**, 2-of-2 (buyer and seller): if either side disappears or loses its wallet, the money is locked forever. There is no time-out, and nobody can recover it.
 - **Finalize**: no escrow. The Orders page shows the buyer the seller's address and the amount, and the money goes straight to the seller. There is no protection, and the seller checks their own wallet for the payment.
 
