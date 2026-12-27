@@ -14,9 +14,9 @@ import "." as NeroshopComponents
 // default monero nodes cannot be modified but user may add addtional nodes to the nodelist
 
 Popup {
-    focus: true // so Tab moves inside the dialog
     id: settingsDialog
     visible: false
+    focus: true
     modal: true//clip: true
     closePolicy: Popup.CloseOnEscape
     property alias currentIndex: settingsStack.currentIndex
@@ -215,6 +215,7 @@ Popup {
             
             Button {
                 id: closeButton
+                Accessible.name: qsTr("Close settings")
                 width: 25//20
                 height: this.width
 
@@ -222,7 +223,6 @@ Popup {
                 anchors.right: titleBar.right
                 anchors.rightMargin: 10
                 text: qsTr(FontAwesome.xmark)
-                Accessible.name: qsTr("Close")
                 contentItem: Text {  
                     text: closeButton.text
                     color: "#ffffff"
