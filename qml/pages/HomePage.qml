@@ -159,7 +159,10 @@ Page {
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
                             onClicked: {
-                                if(Backend.getCategoryProductCount(modelData.id) <= 0) return;
+                                if (Backend.getCategoryProductCount(modelData.id) <= 0) {
+                                    toast.showNotification(qsTr("No listings in this category"))
+                                    return
+                                }
                                 navBar.uncheckAllButtons()
                                 pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "categoryId": modelData.id }, StackView.Immediate)
                             }
