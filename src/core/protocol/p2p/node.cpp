@@ -2177,18 +2177,24 @@ bool Node::validate_fields(const std::string& value) {
 
 //-----------------------------------------------------------------------------
 
+// An empty wallet that only checks signatures. Making one takes a second or more, because it prepares 10000
+// subaddresses, so there is one for all of them. Checking changes nothing in it, so threads can share it.
+// It is never deleted, since a thread may still use it when the daemon exits
+static const monero::monero_wallet_full& signature_wallet() {
+    static const monero::monero_wallet_full * const wallet = [] {
+        monero::monero_wallet_config wallet_config_obj;
+        wallet_config_obj.m_path = "";
+        wallet_config_obj.m_password = "";
+        wallet_config_obj.m_network_type = monero_network_type::STAGENET;
+        return monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr);
+    }();
+    return *wallet;
+}
+
 // Signature of a message made with the spend key of a primary address
 static bool verify_order_signature(const std::string& message, const std::string& address, const std::string& signature) {
-    auto network_type = monero_network_type::STAGENET;
-    if(!monero_utils::is_valid_address(address, network_type)) return false;
-    monero::monero_wallet_config wallet_config_obj;
-    wallet_config_obj.m_path = "";
-    wallet_config_obj.m_password = "";
-    wallet_config_obj.m_network_type = network_type;
-    std::unique_ptr<monero::monero_wallet_full> wallet(monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr));
-    bool verified = neroshop::is_spend_key_signature(wallet->verify_message(message, address, signature));
-    wallet->close(false);
-    return verified;
+    if(!monero_utils::is_valid_address(address, monero_network_type::STAGENET)) return false;
+    return neroshop::is_spend_key_signature(signature_wallet().verify_message(message, address, signature));
 }
 
 //-----------------------------------------------------------------------------
@@ -2239,20 +2245,10 @@ bool Node::verify(const std::string& value) const {
     }
 
     // Verify the signed message
-    monero::monero_wallet_config wallet_config_obj;
-    wallet_config_obj.m_path = "";
-    wallet_config_obj.m_password = "";
-    wallet_config_obj.m_network_type = network_type;
-    std::unique_ptr<monero::monero_wallet_full> monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
-    bool verified = monero_wallet_obj->verify_message(signed_message, signing_address, signature).m_is_good;
-    if(!verified) {
+    if(!signature_wallet().verify_message(signed_message, signing_address, signature).m_is_good) {
         log_error("verify: Data verification failed");
-        monero_wallet_obj->close(false);
-        monero_wallet_obj.reset();
         return false;
     }
-    monero_wallet_obj->close(false);
-    monero_wallet_obj.reset();
 
     return true;
 }
