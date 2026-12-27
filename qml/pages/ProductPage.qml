@@ -1,524 +1,453 @@
-// This page displays the product page upon clicking on a product in the catalog view
 import QtQuick 2.12
 import QtQuick.Controls 2.12
 import QtQuick.Layouts 1.12
-
 import FontAwesome 1.0
-
-import neroshop.CurrencyExchangeRates 1.0
 import neroshop.Enums 1.0
 import neroshop.ListingsModel 1.0
-
 import "../components" as NeroshopComponents
+import "../components/PriceFormat.js" as PriceFormat
 
 Page {
     id: productPage
-    background: Rectangle {
-        color: "transparent"
-    }
+    background: Rectangle { color: "transparent" }
+
     property var model: null
+    property int currentImageIndex: 0
+    property bool favorited: false
+
+    property bool suspended: false
+    readonly property string listingKey: String((model && model.key) || "")
+    readonly property var listing: details.listings[listingKey] || model || ({})
+    readonly property string stateName: details.states[listingKey] || ""
+    readonly property string stockIssue: stateName === "unavailable" ? qsTr("Unavailable or delisted")
+        : stateName === "unknown" || listing.quantity == null ? qsTr("Couldn't check the stock. Try again in a moment.") : ""
+    readonly property bool canAdd: inStock && stateName === "ready" && listing.price != null
+
+    CartListings {
+        id: details
+        objectName: "productListings"
+        keys: productPage.listingKey && !productPage.suspended ? [productPage.listingKey] : []
+    }
+    StackView.onDeactivated: suspended = true
+    StackView.onActivating: suspended = false
+    Connections {
+        target: User
+        onUserChanged: productPage.updateUser()
+        onUserLogged: productPage.updateUser()
+    }
+    Component.onCompleted: updateUser()
+
+    readonly property string productName: String(listing.product_name || "")
+    readonly property string sellerId: String(listing.seller_id || "")
+    readonly property var productImages: (listing.product_images && listing.product_images.length) ? listing.product_images : []
+    readonly property var categories: (listing.product_categories && listing.product_categories.length) ? listing.product_categories : []
+    readonly property int topCategoryId: categories.length > 0 ? Backend.getCategoryIdByName(String(categories[0])) : -1
+    readonly property int stockAvailable: listing.quantity !== undefined ? Number(listing.quantity) : 0
+    readonly property bool inStock: stockAvailable > 0
+    readonly property int maxOrderQty: (listing.quantity_per_order > 0 && listing.quantity_per_order < stockAvailable)
+        ? Number(listing.quantity_per_order) : stockAvailable
+    readonly property bool hasDesc: String(listing.product_description || "").trim().length > 0
+
     ProductRatings {
         id: productRatings
-        listingUuid: productPage.model && productPage.model.listing_uuid ? productPage.model.listing_uuid : ""
+        listingUuid: String(productPage.listing.listing_uuid || "")
     }
-    readonly property var starModel: productRatings.ratings
-    function openSellerPage() {
-        pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", {"productModel": productPage.model})
+    readonly property int starRatingsCount: Backend.getProductStarCount(productRatings.ratings)
+
+    readonly property var specRows: [
+        [qsTr("Condition"), listing.condition],
+        [qsTr("Category"), categories.join(" › ")],
+        [qsTr("Location"), listing.location],
+        [qsTr("Availability"), stockIssue || (inStock ? qsTr("%1 in stock").arg(stockAvailable) : qsTr("Out of stock"))],
+        [qsTr("Limit per order"), maxOrderQty < stockAvailable ? maxOrderQty : ""],
+        [qsTr("Delivery"), (listing.delivery_options || []).join(", ")],
+        [qsTr("Shipping"), (listing.shipping_options || []).join(", ")],
+        [qsTr("Accepted coins"), (listing.payment_coins || []).join(", ")],
+        [qsTr("Payment options"), (listing.payment_options || []).join(", ")],
+        [qsTr("Listed"), listing.date ? String(listing.date).split("T")[0] : ""]
+    ].filter(function(r) { return Boolean(r[1]) })
+
+    onMaxOrderQtyChanged: {
+        if (maxOrderQty > 0 && quantityBox.value > maxOrderQty) quantityBox.value = maxOrderQty
     }
-    
-    Flickable {
-        anchors.fill: parent
-        anchors.margins: 20
-        contentWidth: width; contentHeight: productPageLayout.childrenRect.height
-        clip: true
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AlwaysOn
+    onProductImagesChanged: if (currentImageIndex >= productImages.length) currentImageIndex = 0
+    onListingKeyChanged: {
+        currentImageIndex = 0
+        quantityBox.value = 1
+        updateFavorite()
+    }
+    function updateUser() {
+        details.sessionKey = User.logged ? User.getId() : "guest"
+        updateFavorite()
+    }
+    function updateFavorite() {
+        favorited = User.logged && listingKey.length > 0 && User.hasFavorited(listingKey)
+    }
+
+    function showMessage(msg) {
+        messageBox.text = msg
+        messageBox.open()
+    }
+    function handleAddToCart() {
+        if (!User.logged) {
+            showMessage(qsTr("Sign in to add items to your cart."))
+            return
         }
-        
-        RowLayout {
-            id: productPageLayout
-            width: parent.width//anchors.fill: parent//height: parent.height//width: parent.width // Layout height should be set automatically
-            spacing: 0
-            Flow {
-                id: productPageFlow
-                Layout.fillWidth: true//Layout.preferredWidth: parent.parent.width//Layout.fillWidth: true; Layout.fillHeight: true
-                Layout.maximumWidth: parent.parent.width
-                spacing: 30
-                // Column 1
-                Column {
-                    id: productImageColumn
-                    //width: parent.width / 2//Layout.fillWidth: true//; Layout.fillHeight: true
-                    spacing: 10
-                    // Back button
-                    Button {
-                        id: backButton
-                        Accessible.name: qsTr("Back")
-                        Layout.alignment: Qt.AlignTop | Qt.AlignLeft
-                        Layout.leftMargin: 24; Layout.topMargin: 20
-                        implicitWidth: contentItem.contentWidth + 40; implicitHeight: contentItem.contentHeight + 20
-                        text: qsTr("←  Back")//"⇦  Back")
-                        hoverEnabled: true
-                        contentItem: Text {
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            text: backButton.text
-                            color: "#ffffff"
-                        }
-                        background: Rectangle {
-                            radius: 5
-                            color: backButton.hovered ? NeroshopComponents.Style.neroshopPurpleColor : "#50446f"
-                        }
+        if (!canAdd) return
+        const before = User.cartQuantity
+        const err = User.addToCart(listingKey, quantityBox.value)
+        if (err !== Enum.CartError.Ok) {
+            showMessage(PriceFormat.cartErrorMessage(err, productName, stockAvailable, Backend, Enum.CartError))
+            return
+        }
+        const added = User.cartQuantity - before
+        toast.showNotification(added > 0 ? qsTr("Added to cart: %1").arg(added) : qsTr("Cart quantity updated"))
+        quantityBox.value = 1
+    }
+    function toggleFavorite() {
+        if (!User.logged) {
+            showMessage(qsTr("Sign in to save favorites."))
+            return
+        }
+        favorited = !favorited
+        if (favorited) User.addToFavorites(listingKey)
+        else User.removeFromFavorites(listingKey)
+    }
+
+    Flickable {
+        id: pageFlickable
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: outerContainer.height + 40
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: outerContainer
+            readonly property real targetWidth: Math.min(pageFlickable.width - 40, 1140)
+            x: (pageFlickable.width - targetWidth) / 2
+            y: 20
+            width: targetWidth
+            spacing: 16
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                NeroshopComponents.ActionButton {
+                    compact: true
+                    implicitHeight: 34
+                    boldText: true
+                    text: qsTr("← Back")
+                    Accessible.name: qsTr("Back")
+                    onClicked: pageStack.goBack()
+                }
+                Row {
+                    visible: productPage.categories.length > 0
+                    Layout.fillWidth: true
+                    spacing: 4
+                    clip: true
+                    NeroshopComponents.ActionButton {
+                        objectName: "categoryBreadcrumbLink"
+                        visible: productPage.topCategoryId >= 0
+                        variant: "link"
+                        boldText: false
+                        fontPointSize: 9
+                        text: String(productPage.categories[0] || "")
+                        anchors.verticalCenter: parent.verticalCenter
                         onClicked: {
-                            pageStack.goBack()
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onPressed: mouse.accepted = false
-                            cursorShape: Qt.PointingHandCursor
+                            navBar.uncheckAllButtons()
+                            pageStack.pushPageWithProperties("qrc:/qml/pages/CatalogPage.qml", { "categoryId": productPage.topCategoryId }, StackView.Immediate)
                         }
                     }
-                    
-                    Rectangle {
-                        id: productImageRect
-                        width: 625/*parent.parent.width*/; height: 524//600
-                        color: "transparent"; border.color: "#ffffff"
-                        // Product image
-                        Image {
-                            id: productImage
-                            Accessible.role: Accessible.Graphic
-                            Accessible.name: qsTr("Product image")
-                            source: "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg(productPage.model.product_images[0].name)
-                            anchors.centerIn: parent
-                            width: productImage.minImageSize; height: width
-                            fillMode: Image.PreserveAspectFit
-                            mipmap: true
-                            asynchronous: true
-                            property real minImageSize: 512//576
-                            onStatusChanged: {
-                                if(status == Image.Ready) {
-                                    console.log("original size", sourceSize)
-                                    width = (sourceSize.width < productImage.minImageSize) ? sourceSize.width : productImage.minImageSize
-                                    height = (sourceSize.height < productImage.minImageSize) ? sourceSize.height : productImage.minImageSize
-                                }
-                                if(status === Image.Error) {
-                                    source = "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg("thumbnail.jpg")
-                                }
-                            }
-                        }
-                    }
-                    // Product gallery (up to 6 images maximum)
-                    Row {////ListView {
-                        id: productImageGallery
-                        width: productImageRect.width; height: 100
-                        ////orientation: ListView.Horizontal
-                        spacing: 5
-                        Repeater {
-                            id: productImageRepeater
-                            model: productPage.model.product_images
-                            delegate: Rectangle {
-                                color: "transparent"; border.color: "#ffffff"
-                                width: 100/*Math.min((parent.width / productImageRepeater.count) - (productImageGallery.spacing * (productImageRepeater.count - 1)), 100)*/; height: parent.height
-                                Image {
-                                    source: "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg(modelData.name)
-                                    anchors.fill: parent
-                                    fillMode: Image.PreserveAspectFit
-                                    mipmap: true
-                                    asynchronous: true
-                                    onStatusChanged: {
-                                        if(status === Image.Error) {
-                                            if(index == 0) {
-                                                source = "image://listing?id=%1&image_id=%2".arg(productPage.model.key).arg("thumbnail.jpg")
-                                            }
-                                        }
-                                    }
-                                    MouseArea {
-                                        Accessible.role: Accessible.Button
-                                        Accessible.name: qsTr("Show image %1").arg(index + 1)
-                                        Accessible.onPressAction: clicked(null)
-                                        activeFocusOnTab: true
-                                        onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
-                                        Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
-                                        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
-                                        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
-                                        anchors.fill: parent
-                                        acceptedButtons: Qt.LeftButton
-                                        onClicked: { 
-                                            productImage.source = parent.source
-                                        }
-                                    }
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onPressed: mouse.accepted = false
-                                    cursorShape: Qt.PointingHandCursor
-                                    hoverEnabled: true
-                                    onEntered: parent.border.color = "#4169e1"
-                                    onExited: parent.border.color = "#ffffff"
-                                }
-                            }
-                        } // Repeater
+                    Text {
+                        textFormat: Text.PlainText
+                        font.pointSize: 9
+                        color: NeroshopComponents.Style.mutedTextColor
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: productPage.topCategoryId >= 0
+                            ? (productPage.categories.length > 1 ? ("› " + productPage.categories.slice(1).join(" › ")) : "")
+                            : productPage.categories.join(" › ")
                     }
                 }
-                // Column 2
-                Column {
-                    //Layout.fillWidth: true
-                    //Layout.fillHeight: true
-                    // Product details
-                    /*width: parent.width*/// Layout should automatically set the height based on its children's height
-                    spacing: 5
-                    // Product name
-                    TextArea {
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+
+                NeroshopComponents.ProductGallery {
+                    objectName: "productGallery"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: outerContainer.targetWidth * 0.52
+                    Layout.minimumHeight: 340
+                    listingKey: productPage.listingKey
+                    productImages: productPage.productImages
+                    fallbackThumbnail: String(productPage.listing.product_thumbnail || "")
+                    currentImageIndex: productPage.currentImageIndex
+                    onSelectImage: if (productPage.productImages.length > 0) productPage.currentImageIndex = (idx + productPage.productImages.length) % productPage.productImages.length
+                }
+
+                NeroshopComponents.SectionCard {
+                    objectName: "productBuyCard"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: outerContainer.targetWidth * 0.48
+                    cardPadding: 17
+                    contentSpacing: 12
+
+                    Text {
                         id: productNameText
-                        Accessible.name: qsTr("Product name") + (productNameText.text ? ": " + productNameText.text : "")
-                        text: qsTr(productPage.model.product_name)
-                        color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                        readOnly: true
-                        wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width
-                        selectByMouse: true
+                        objectName: "productTitleText"
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        text: productPage.productName || qsTr("Untitled listing")
+                        color: NeroshopComponents.Style.textColor
                         font.bold: true
-                        font.pointSize: 20
-                        background: Rectangle { color: "transparent" }
-                        padding: 0; leftPadding: 0
-                    }
-                    // Prices            
-                    Column {
-                        id: prices
-                        readonly property bool inXmr: String(productPage.model.currency).toUpperCase() === "XMR"
-                        readonly property real amount: Number(productPage.model.price)
-                        readonly property string fiatCode: inXmr ? "USD" : productPage.model.currency
-                        readonly property var converted: {
-                            if (amount === 0) return 0
-                            const rate = CurrencyExchangeRates.getXmrPrice(fiatCode)
-                            if (rate <= 0 || !isFinite(rate)) return null
-                            return inXmr ? amount * rate : amount / rate
+                        font.pointSize: productPage.productName.length > 70 ? 14 : 17
+                        Accessible.role: Accessible.Heading
+                        MouseArea {
+                            visible: productNameText.truncated
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.NoButton
+                            ToolTip.visible: containsMouse
+                            ToolTip.text: productPage.productName
+                            ToolTip.delay: 200
                         }
-                        spacing: 5//10
-                        Row {
-                            spacing: 5
-                                
-                            Image {
-                                id: moneroSymbol
-                                source: "qrc:/assets/images/monero_symbol_white.png"
-                                visible: priceMonero.visible
-                                width: 24; height: 24
-                                fillMode:Image.PreserveAspectFit
-                                mipmap: true
-                            }
-                                
-                            TextField { 
-                                id: priceMonero
-                                Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
-                                readonly property var value: prices.inXmr ? prices.amount : prices.converted
-                                text: value === null ? "" : value.toFixed(Backend.getCurrencyDecimals("XMR"))
-                                visible: prices.converted === null ? prices.inXmr : true
-                                color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                                anchors.verticalCenter: moneroSymbol.verticalCenter
-                                font.bold: true
-                                font.pointSize: 16
-                                readOnly: true
-                                selectByMouse: true
-                                background: Rectangle {
-                                    color: "transparent"
-                                }
-                                padding: 0; leftPadding: 0 // With the padding at zero, we can freely set the Row spacing
-                            }
-                        }
-                        
-                        TextField {
-                            id: priceFiat
-                            Accessible.name: qsTr("Price") + (priceFiat.text ? ": " + priceFiat.text : "")
-                            anchors.left: parent.left
-                            readonly property var value: prices.inXmr ? prices.converted : prices.amount
-                            text: value === null ? "" : qsTr("%1%2 %3").arg(Backend.getCurrencySign(prices.fiatCode))
-                                .arg(value.toFixed(Backend.getCurrencyDecimals(prices.fiatCode))).arg(prices.fiatCode)
-                            visible: prices.converted === null ? !prices.inXmr : true
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            font.bold: !priceMonero.visible ? true : false
-                            font.pointSize: !priceMonero.visible ? 16 : Qt.application.font.pointSize
-                            readOnly: true
-                            selectByMouse: true
-                            background: Rectangle {
-                                color: "transparent"
-                            }
-                            padding: 0; leftPadding: 0 // With the padding at zero, we can freely set the Row spacing
-                        } 
                     }
-                    // Product ratings stars and ratings count
-                    Row { 
-                        id: starsRow
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: (star_ratings_count <= 0) ? qsTr("No reviews yet") : qsTr("Rating: %1 out of 5, %2 reviews").arg(avg_stars).arg(star_ratings_count)
-                        //spacing: 5
-                        property real avg_stars: Backend.getProductAverageStars(productPage.starModel)
-                        property int star_ratings_count: Backend.getProductStarCount(productPage.starModel)
-                        //Component.onCompleted: console.log("avg stars", starsRow.avg_stars)
-                        Repeater {
-                            model: 5
-                            delegate: Text {
-                                text: (starsRow.star_ratings_count <= 0) ? qsTr(FontAwesome.star) : ((starsRow.avg_stars > index && starsRow.avg_stars < (index + 1)) ? qsTr(FontAwesome.starHalfStroke) : qsTr(FontAwesome.star)) // not sure?
-                                color: ((index + 1) > Math.ceil(starsRow.avg_stars) || (starsRow.star_ratings_count <= 0)) ? "#777" : "#ffb344" // good!
-                                font.bold: true
-                                font.family: FontAwesome.fontFamily                            
-                            }       
+                    NeroshopComponents.StarRating {
+                        average: Backend.getProductAverageStars(productRatings.ratings)
+                        count: productPage.starRatingsCount
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: NeroshopComponents.Style.subtleBorderColor
+                    }
+                    NeroshopComponents.PriceDisplay {
+                        Layout.fillWidth: true
+                        amount: productPage.listing.price != null ? Number(productPage.listing.price) : NaN
+                        currency: String(productPage.listing.currency || "USD")
+                        preferredFiat: PriceFormat.preferredFiat(Settings.getString("preferred_currency"), settingsDialog.currency.currentText, Backend)
+                        emphasized: true
+                        selectable: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Rectangle {
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: !productPage.stockIssue && productPage.inStock ? NeroshopComponents.Style.successColor : NeroshopComponents.Style.errorColor
                         }
                         Text {
-                            text: qsTr(" %1"/* ratings"*/).arg((starsRow.star_ratings_count <= 0) ? "No reviews yet" : "(" + starsRow.star_ratings_count + " reviews)")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WordWrap
+                            font.bold: true
+                            font.pointSize: 10
+                            color: !productPage.stockIssue && productPage.inStock ? NeroshopComponents.Style.successColor : NeroshopComponents.Style.errorColor
+                            text: productPage.stockIssue || (!productPage.inStock ? qsTr("Out of stock")
+                                : (productPage.maxOrderQty < productPage.stockAvailable
+                                    ? qsTr("In stock (%1 available) · Limit %2 per order").arg(productPage.stockAvailable).arg(productPage.maxOrderQty)
+                                    : qsTr("In stock (%1 available)").arg(productPage.stockAvailable)))
                         }
                     }
-                    // Stock status
-                    Text {
-                        id: stockStatusText
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: text
-                        property bool status: (stockAvailable > 0)
-                        property int stockAvailable: productPage.model.quantity
-                        property int quantityPerOrder: productPage.model.hasOwnProperty("quantity_per_order") ? productPage.model.quantity_per_order : stockAvailable
-                        text: qsTr(status ? "In stock" : "Out of stock")
-                        color: status ? "#31652c" : "#d61f1f"
-                        font.bold: true
-                    }
-                    // Sold by
-                    Row {
-                        spacing: 5
-                        //width: 200//;height: 30
-                        //clip: true
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
                         Text {
                             text: qsTr("Sold by")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            font.bold: true
+                            textFormat: Text.PlainText
+                            font.pointSize: 10
+                            color: NeroshopComponents.Style.mutedTextColor
                         }
-                        // Seller name
-                        TextArea {
-                            id: sellerNameText
-                            Accessible.name: qsTr("Seller") + (sellerNameText.text ? ": " + sellerNameText.text : "")
-                            property string displayName: Backend.getDisplayNameByUserId(productPage.model.seller_id)
-                            text: qsTr(displayName.length > 0 ? displayName : productPage.model.seller_id)
-                            color: "#4169e1"//royalblue
-                            font.bold: true
-                            //font.underline: true
-                            readOnly: true
-                            wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width
-                            selectByMouse: true
-                            background: Rectangle { color: "transparent" }
-                            padding: 0; leftPadding: 0
-                            MouseArea {
-                                Accessible.role: Accessible.Button
-                                Accessible.name: qsTr("View seller profile")
-                                Accessible.onPressAction: clicked(null)
-                                activeFocusOnTab: true
-                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
-                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
-                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
-                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: productPage.openSellerPage()
-                                onEntered: parent.color = "blue"
-                                onExited: parent.color = "#4169e1"
-                                cursorShape: Qt.PointingHandCursor
-                            }
+                        NeroshopComponents.ActionButton {
+                            objectName: "productSellerLink"
+                            variant: "link"
+                            enabled: productPage.sellerId.length > 0
+                            text: productPage.sellerId ? (Backend.getDisplayNameByUserId(productPage.sellerId) || productPage.sellerId) : ""
+                            elideMode: Text.ElideMiddle
+                            Layout.fillWidth: true
+                            onClicked: if (productPage.model && productPage.sellerId) pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", { "productModel": productPage.listing })
                         }
                     }
-                    // Condition
-                    Row {
-                        spacing: 5
-                        Text {
-                            text: qsTr("Condition")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            font.bold: true
-                        }
-                        Text {
-                            id: conditionText
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Condition: %1").arg(text)
-                            text: qsTr(productPage.model.condition)
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                            //font.bold: true
-                        }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: NeroshopComponents.Style.subtleBorderColor
                     }
-                    // Description
-                    Column {
-                        spacing: 5
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
                         Text {
-                            text: qsTr("Description")
-                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                            text: qsTr("Quantity")
+                            textFormat: Text.PlainText
                             font.bold: true
-                        }            
-                        ScrollView {
-                            width: 500/*productDescText.contentWidth*/; height: productDescText.contentHeight//250
-                            TextArea {
-                                id: productDescText
-                                Accessible.name: qsTr("Description") + (productDescText.text ? ": " + productDescText.text : "")
-                                text: qsTr(productPage.model.product_description)
-                                color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                                readOnly: true
-                                wrapMode: Text.Wrap //Text.Wrap moves text to the newline when it reaches the width
-                                selectByMouse: true
-                                background: Rectangle { color: "transparent" }//(NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#1d1d1d") : "#c9c9cd" }
-                                padding: 0; leftPadding: 0
-                            }
+                            font.pointSize: 10
+                            color: NeroshopComponents.Style.textColor
                         }
-                    }
-                    // Controls
-                    Column {
-                        Layout.fillHeight: true
-                        spacing: 10
-                        // Quantity box
-                        SpinBox {
+                        NeroshopComponents.QuantityStepper {
                             id: quantityBox
-                            activeFocusOnTab: true
-                            Accessible.name: qsTr("Quantity") // the value is read from the value itself
-                            anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter//anchors.horizontalCenter: parent.horizontalCenter
-                            from: 1; to: Math.max(1, stockStatusText.quantityPerOrder)
-                            // one Tab stop: without this Tab moves on to the inner number, which says nothing
-                            Component.onCompleted: contentItem.activeFocusOnTab = false
+                            objectName: "productQuantityStepper"
+                            maximumValue: Math.max(1, productPage.maxOrderQty)
+                            enabled: productPage.inStock
+                            implicitHeight: 32
                         }
-                        // Buttons row?
-                        Column {
+                        Item { Layout.fillWidth: true }
+                    }
+                    NeroshopComponents.ActionButton {
+                        Layout.fillWidth: true
+                        implicitHeight: 42
+                        variant: "primary"
+                        enabled: productPage.canAdd || Boolean(productPage.stockIssue && productPage.listingKey)
+                        text: productPage.stockIssue ? qsTr("Retry") : productPage.inStock ? qsTr("Add to cart") : qsTr("Out of stock")
+                        onClicked: productPage.stockIssue ? details.refresh() : productPage.handleAddToCart()
+                    }
+                    NeroshopComponents.ActionButton {
+                        Layout.fillWidth: true
+                        implicitHeight: 36
+                        boldText: true
+                        iconText: FontAwesome.heart
+                        iconSolid: productPage.favorited
+                        iconColor: productPage.favorited ? NeroshopComponents.Style.errorColor : NeroshopComponents.Style.mutedTextColor
+                        text: productPage.favorited ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                        onClicked: productPage.toggleFavorite()
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+            }
+
+            NeroshopComponents.SectionCard {
+                Layout.fillWidth: true
+                title: qsTr("Description")
+                TextEdit {
+                    Layout.fillWidth: true
+                    readOnly: true
+                    selectByMouse: productPage.hasDesc
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: productPage.hasDesc
+                        ? String(productPage.listing.product_description)
+                        : qsTr("No description provided by the seller.")
+                    font.pointSize: 10
+                    font.italic: !productPage.hasDesc
+                    color: productPage.hasDesc ? NeroshopComponents.Style.textColor : NeroshopComponents.Style.mutedTextColor
+                }
+            }
+
+            NeroshopComponents.SectionCard {
+                visible: productPage.specRows.length > 0
+                Layout.fillWidth: true
+                title: qsTr("Details")
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: 24
+                    rowSpacing: 8
+                    Repeater {
+                        model: productPage.specRows
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 116
+                                Layout.alignment: Qt.AlignTop
+                                text: modelData[0]
+                                textFormat: Text.PlainText
+                                font.pointSize: 10
+                                color: NeroshopComponents.Style.mutedTextColor
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(modelData[1])
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font.pointSize: 10
+                                font.bold: modelData[0] === qsTr("Condition")
+                                color: NeroshopComponents.Style.textColor
+                            }
+                        }
+                    }
+                }
+                Flow {
+                    visible: Boolean(productPage.listing.product_tags && productPage.listing.product_tags.length > 0)
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: productPage.listing.product_tags || []
+                        Rectangle {
+                            radius: 4
+                            color: NeroshopComponents.Style.surfaceAltColor
+                            border.color: NeroshopComponents.Style.subtleBorderColor
+                            implicitWidth: tagLabel.implicitWidth + 12
+                            implicitHeight: tagLabel.implicitHeight + 6
+                            Text {
+                                id: tagLabel
+                                anchors.centerIn: parent
+                                text: "#" + String(modelData)
+                                textFormat: Text.PlainText
+                                font.pointSize: 9
+                                color: NeroshopComponents.Style.mutedTextColor
+                            }
+                        }
+                    }
+                }
+            }
+
+            NeroshopComponents.SectionCard {
+                objectName: "productReviewsCard"
+                visible: productPage.starRatingsCount > 0
+                Layout.fillWidth: true
+                title: qsTr("Reviews (%1)").arg(productPage.starRatingsCount)
+                Repeater {
+                    model: productRatings.ratings
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: reviewCol.implicitHeight + 18
+                        radius: 5
+                        color: NeroshopComponents.Style.surfaceAltColor
+                        border.color: NeroshopComponents.Style.subtleBorderColor
+                        ColumnLayout {
+                            id: reviewCol
+                            anchors.fill: parent
+                            anchors.margins: 9
                             spacing: 5
-                            // Add to cart button
-                            Button {
-                                id: cartButton
-                                anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter
-                                width: 500; height: 50//Layout.preferredWidth: 500; Layout.preferredHeight: 50
-                                hoverEnabled: true
-                                text: qsTr("Add to cart")
-                                property string color: "#ff6600"
-                                property string lightColor: "#ff7e29"
-                                property string darkColor: "#d65600"
-                                background: Rectangle {
-                                    color: parent.hovered ? cartButton.lightColor : cartButton.color
-                                    border.color: cartButton.darkColor
-                                    border.width: 2
-                                    radius: 3
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                NeroshopComponents.StarRating {
+                                    average: Number(modelData.stars || 0)
+                                    count: 1
+                                    starSize: 11
+                                    showLabel: false
                                 }
-                                contentItem: Text {
-                                    text: parent.text
-                                    color: "#ffffff"
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                onClicked: {
-                                    const before = User.cartQuantity
-                                    let cartError = User.addToCart(productPage.model.key, quantityBox.value)
-                                    console.log("cartError",cartError)
-                                    if(cartError == Enum.CartError.Missing) {
-                                        messageBox.text = "Cart is missing from database"
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if(cartError == Enum.CartError.Full) {
-                                        messageBox.text = "Cart is full"
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if(cartError == Enum.CartError.ItemOutOfStock) {
-                                        messageBox.text = "%1 is out of stock".arg(productNameText.text)
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if(cartError == Enum.CartError.ItemQuantitySurpassed) {
-                                        messageBox.text = "Only %1 %2 left in stock".arg(stockStatusText.stockAvailable).arg(productNameText.text)
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if(cartError == Enum.CartError.ItemQuantityNotSpecified) {
-                                        messageBox.text = "Quantity must be greater than zero"
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if(cartError == Enum.CartError.SellerAddOwnItem) {
-                                        messageBox.text = "You can't add your own listings to your cart"
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if(cartError == Enum.CartError.StockUnknown) {
-                                        messageBox.text = qsTr("Couldn't check the stock. Try again in a moment.")
-                                        messageBox.open()
-                                        return;
-                                    }
-                                    if (cartError == Enum.CartError.Ok) {
-                                        const added = User.cartQuantity - before
-                                        toast.showNotification(added > 0 ? qsTr("Added to cart: %1").arg(added)
-                                                                         : qsTr("Cart quantity updated"))
-                                        quantityBox.value = 1
-                                    }
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onPressed: mouse.accepted = false
-                                    cursorShape: Qt.PointingHandCursor
+                                Text {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideMiddle
+                                    font.bold: true
+                                    font.pointSize: 9
+                                    color: NeroshopComponents.Style.textColor
+                                    text: modelData.rater_id
+                                        ? (Backend.getDisplayNameByUserId(String(modelData.rater_id)) || String(modelData.rater_id))
+                                        : qsTr("Buyer")
                                 }
                             }
-                            // Add to favorites button
-                            Button {
-                                id: favoritesButton
-                                anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter
-                                width: 500; height: 50//Layout.preferredWidth: 500; Layout.preferredHeight: 50
-                                hoverEnabled: true
-                                text: favorited ? qsTr("Remove from favorites") : qsTr("Add to favorites")
-                                property string color: favorited ? "#29d6d6" : "#d62929"
-                                property string lightColor: favorited ? "#34b4b4" : "#dd4b4b"
-                                property string darkColor: favorited ? "#75dddd" : "#b42222"
-                                property bool favorited: User.hasFavorited(productPage.model.key)
-                                background: Rectangle {
-                                    color: parent.hovered ? favoritesButton.lightColor : favoritesButton.color////parent.hovered ? (parent.down ? favoritesButton.darkColor : favoritesButton.lightColor) : favoritesButton.color
-                                    border.color: favoritesButton.darkColor//parent.hovered ? favoritesButton.color : favoritesButton.lightColor
-                                    border.width: 2
-                                    radius: 3
-                                }
-                                contentItem: Text {
-                                    text: parent.text
-                                    color: "#ffffff"
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                onClicked: {
-                                    if(!favorited) {
-                                        favorited = true
-                                        User.addToFavorites(productPage.model.key)
-                                    }
-                                    else {
-                                        favorited = false
-                                        User.removeFromFavorites(productPage.model.key)
-                                    }
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onPressed: mouse.accepted = false
-                                    cursorShape: Qt.PointingHandCursor
-                                }
-                            }                            
-                            // Rate product button
-                            Button {
-                                id: rateProductButton
-                                anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter
-                                width: 500; height: 50//Layout.preferredWidth: 500; Layout.preferredHeight: 50
-                                hoverEnabled: true
-                                text: qsTr("Write a review")
-                                property string color: "#53469f"
-                                property string lightColor: "#6c60b9"
-                                property string darkColor: "#483d8b"
-                                enabled: false
-                                background: Rectangle {
-                                    color: parent.hovered ? (parent.down ? rateProductButton.darkColor : rateProductButton.lightColor) : rateProductButton.color
-                                    border.color: rateProductButton.darkColor
-                                    border.width: 2
-                                    radius: 3
-                                }
-                                contentItem: Text {
-                                    text: parent.text
-                                    color: "#ffffff"
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                onClicked: {}
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onPressed: mouse.accepted = false
-                                    cursorShape: Qt.PointingHandCursor
-                                }
+                            Text {
+                                visible: Boolean(modelData.comments && String(modelData.comments).trim())
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WordWrap
+                                font.pointSize: 10
+                                color: NeroshopComponents.Style.textColor
+                                text: String(modelData.comments || "")
                             }
                         }
                     }
