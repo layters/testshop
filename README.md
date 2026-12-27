@@ -296,7 +296,7 @@ On Linux, with `libprotobuf-dev protobuf-compiler` too, the connection between n
 
 Three more checkout and linking tests are Python scripts that compile what they need (Python 3):
 
-    for t in crypto_link cart_checkout checkout_currency; do python3 tests/order_seal/${t}_test.py || break; done
+    for t in crypto_link cart_checkout checkout_currency mixed_currency; do python3 tests/order_seal/${t}_test.py || break; done
 
 The tests with real wallets on a private regtest chain need the `external/monero-cpp` submodule and are described in [tests/escrow_wallet](tests/escrow_wallet/README.md).
 
