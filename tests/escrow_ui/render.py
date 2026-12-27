@@ -22,7 +22,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
-from PyQt5 import pyrcc_main
+from PyQt5 import pyrcc_main # Debian and Ubuntu: pyqt5-dev-tools
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, QEventLoop, QUrl, qInstallMessageHandler
 from PyQt5.QtGui import QGuiApplication
 from PyQt5.QtQml import QQmlApplicationEngine, QQmlNetworkAccessManagerFactory
