@@ -24,9 +24,10 @@ public:
     User();
     virtual ~User(); // by making this virtual both base and derived class destructors will be called instead of just the base destructor alone
     // account-related stuff (will continue adding more account features)
-    void rate_seller(const std::string& seller_id, int score, const std::string& comments, const std::string& signature); // seller score (0-1) // use int and NOT unsigned int 'cause unsigned int assumes the arg will never be negative number, but when arg is negative, it converts it to some random positive number
-    void rate_item(const std::string& item_id, int stars, const std::string& comments, const std::string& signature); // star ratings (1-5)    
+    void rate_seller(const std::string& seller_id, int score, const std::string& comments); // seller score (0-1) // use int and NOT unsigned int 'cause unsigned int assumes the arg will never be negative number, but when arg is negative, it converts it to some random positive number
+    void rate_item(const std::string& item_id, int stars, const std::string& comments); // star ratings (1-5)    
     //void report_user(const User& user, const std::string& reason); // report a user
+    void renew_account(const std::string& user_key); // Older versions only signed the user ID and other nodes no longer accept that
     void delete_account();
     void logout();
     // cart-related stuff (50% complete - cart class still needs some more work)
