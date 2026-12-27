@@ -62,7 +62,8 @@ Popup {
     }
     
     function save() { 
-        const settings_obj = {
+        // Keys that have no control here (experimental_escrow, escrow_arbiter) stay as they are in the file
+        const settings_obj = Object.assign(Settings.getJsonRootObject(), {
             // general
             preferred_currency: currencyBox.currentText,
             dark_theme: NeroshopComponents.Style.darkTheme,//(themeBox.currentText != "DefaultLight"),
@@ -117,7 +118,7 @@ Popup {
             },
             // paths
             wallet_directory: (Settings.getString("wallet_directory").length > 0) ? Settings.getString("wallet_directory") : neroshopDefaultWalletDirPath,
-        };
+        });
         
         const settings_json = JSON.stringify(settings_obj);
         //console.log("Settings changed: ")

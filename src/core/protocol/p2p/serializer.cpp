@@ -276,7 +276,7 @@ std::pair<std::string, std::string/*std::vector<uint8_t>*/> Serializer::serializ
         if(delivery_option == DeliveryOption::Shipping) {
             json_object["shipping_option"] = get_shipping_option_as_string(order.shipping_option);
         }
-        json_object["notes"] = order.get_notes(); // TODO: encrypt notes
+        json_object["notes"] = order.get_notes(); // encrypted by order_seal before it is sent
         for(const auto& item : order.get_items()) {
             nlohmann::json order_item_obj = {};
             order_item_obj["listing_key"] = item.key;

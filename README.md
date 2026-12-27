@@ -21,6 +21,7 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
   - [Using Tor (default)](#using-tor-default)
   - [Using i2p](#using-i2p)
   - [Using Reticulum](#using-reticulum)
+- [Escrow (experimental)](#escrow-experimental)
 - [Contributing](#contributing) <!-- - [Bug Bounty Program]-->
 - [License](#license)
 - [Donations](#donations)
@@ -230,6 +231,66 @@ java -jar i2pinstall_<version>.jar
 ```bash
 ./neroshop
 ```
+
+
+## Escrow (experimental)
+Off by default. **Do not use it with money you cannot afford to lose.** Monero itself still marks multisig as experimental: funds may become unspendable, or be stolen by a malicious participant.
+
+### Switching it on
+Add the key to `settings.json` next to the existing ones, then log in again. neroshop creates the file when the GUI first starts:
+
+- Linux: `~/.config/neroshop/settings.json`
+- macOS: `~/Library/Preferences/neroshop/settings.json`
+- Windows: `%LOCALAPPDATA%\neroshop\settings.json`
+
+```json
+"experimental_escrow": true,
+"escrow_arbiter": { "id": "<user id>", "fee_address": "<Monero address>" }
+```
+
+`escrow_arbiter` is only needed for 2-of-3, and buyer, seller and arbiter have to enter the same one. The user id of an account is the primary address of its wallet; the arbiter can copy it from the Wallet page. `fee_address` is where the fee is paid: a standard address or a subaddress (not an integrated one) of the same Monero network. The arbiter has to switch escrow on too, and accepts each order before the buyer pays.
+
+### Payment options
+With escrow on, the buyer picks one at checkout. An option is only offered if every listing in the cart accepts it; sellers choose the accepted options when they list a product (Escrow only by default).
+
+- **Escrow**, 2-of-3 (buyer, seller and arbiter): any two participants can move the money, so only accept an arbiter you trust. The arbiter gets 0.5% of every order that was paid in full, also of a release or a refund. It is taken out of the escrow. If more than the price was paid, the fee stays the same and the rest goes back to the buyer. If less was paid, it can only go back to the buyer, and there is no fee.
+- **Multisig**, 2-of-2 (buyer and seller): if either side disappears or loses its wallet, the money is locked forever. There is no time-out, and nobody can recover it.
+- **Finalize**: no escrow. The Orders page shows the buyer the seller's address and the amount, and the money goes straight to the seller. There is no protection, and the seller checks their own wallet for the payment.
+
+### Using an escrow
+The escrow buttons are on the Orders page.
+
+- Release, refund and ruling cannot be taken back. Whoever receives the money pays the network fee.
+- The network can lose a payout before it has 10 confirmations. Neroshop sends it again. If the network refuses it by then, whoever receives the money can cancel it, and the other side has to sign a new one. In a 2-of-2 order nobody can force the other side to do that.
+- The seed of your main wallet does not restore an escrow wallet. neroshop shows a separate seed before it shows the address to pay; write it down. There is no screen for restoring it yet. Never put back an older copy of an escrow wallet file: signing twice from the same state can expose a key.
+- Pay the exact amount, once, and only while the order shows the address. Money sent to the escrow after the order is settled cannot be recovered.
+- Both sides have to come online now and then. Nothing is paid out by a timer.
+- Switching escrow off only stops new escrows. Existing ones can still be finished.
+
+### Changes that apply even when escrow is off
+- Orders are signed by the buyer, and nodes reject an order whose signature does not verify. Orders in the old format are still shown, marked as unsigned.
+- The shipping address is encrypted for the seller. Older versions cannot read it, so buyers and sellers should update together.
+- Nodes only store an order or a message under the hash of its content.
+- An order can only be placed if the seller's public key is found on the network, because the address is never sent unencrypted.
+- New accounts sign the public key in their user record, and the newest signed record wins. If only unsigned records exist and their keys differ, no order can be placed with that seller. Accounts from older versions get the signature when they are registered again. That replaces the local keys, so finish open orders first.
+- The Orders page lists your purchases and sales.
+
+### Tests
+None of these touch stagenet or mainnet. From a fresh clone, with a C++17 compiler, CMake 3.16 or newer and the OpenSSL and SQLite development files (on Debian or Ubuntu: `build-essential cmake libssl-dev libsqlite3-dev`). `external/json` and `external/fmt` are part of the repository, no submodule is needed:
+
+    cmake -S tests/escrow -B build-escrow -D CMAKE_CXX_FLAGS=-O1
+    cmake --build build-escrow -j4
+    ctest --test-dir build-escrow -j4 --output-on-failure
+
+    cmake -S tests/order_seal -B build-order
+    cmake --build build-order
+    ctest --test-dir build-order --output-on-failure
+
+Three more checkout and linking tests are Python scripts that compile what they need (Python 3):
+
+    for t in crypto_link cart_checkout checkout_currency; do python3 tests/order_seal/${t}_test.py || break; done
+
+The tests with real wallets on a private regtest chain need the `external/monero-cpp` submodule and are described in [tests/escrow_wallet](tests/escrow_wallet/README.md).
 
 
 ## Contributing
