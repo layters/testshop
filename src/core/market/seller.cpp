@@ -10,6 +10,7 @@
 #include "../wallet/wallet.hpp"
 #include "../protocol/transport/client.hpp"
 #include "../protocol/p2p/serializer.hpp"
+#include "../protocol/p2p/signed_text.hpp"
 #include "../tools/base64.hpp"
 #include "../crypto/rsa.hpp"
 #include "../tools/timestamp.hpp"
@@ -83,23 +84,15 @@ std::string Seller::list_item(
 
     std::string created_at = neroshop::timestamp::get_current_utc_timestamp();//std::cout << "created_at: " << created_at << "\n";
     
-    std::string signature = wallet->sign_message(listing_id, monero_message_signature_type::SIGN_WITH_SPEND_KEY);//std::cout << "signature: " << signature << "\n\n";
-    
-    #ifdef NEROSHOP_DEBUG0
-    auto result = wallet->verify_message(listing_id, signature);
-    std::cout << "\033[1mverified: " << (result == 1 ? "\033[32mpass" : "\033[91mfail") << "\033[0m\n";
-    assert(result == true);
-    #endif
-    
     Listing listing { listing_id, product, seller_id,
         quantity, price, currency,
-        condition, location, created_at, signature, quantity_per_order, 
+        condition, location, created_at, "", quantity_per_order, 
         PaymentMethod::Crypto/*payment_method*/, payment_coins, 
         payment_options, delivery_options, shipping_options, shipping_costs,
         custom_rates
     };//listing.print_listing();
     
-    auto data = Serializer::serialize(listing);
+    auto data = Serializer::sign(Serializer::serialize(listing).second, *wallet);
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
@@ -166,11 +159,6 @@ void Seller::delist_item(const std::string& listing_key) {
             neroshop::log_error("delist_item: you cannot delist this since you are not the listing's creator");
             return;
         }
-        // Verify with the signature
-        std::string listing_id = value_obj["id"].get<std::string>();
-        std::string old_signature = value_obj["signature"].get<std::string>();
-        bool self_verified = wallet->verify_message(listing_id, old_signature);
-        if(!self_verified) { neroshop::log_error("Data verification failed."); return; }
         // Remove listing from database
         client->remove(listing_key, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
@@ -396,19 +384,15 @@ void Seller::set_stock_quantity(const std::string& listing_key, int quantity) {
             return;
         }
         // Verify the signature
-        std::string listing_id = value_obj["id"].get<std::string>();
         std::string old_signature = value_obj["signature"].get<std::string>();
-        bool self_verified = wallet->verify_message(listing_id, old_signature);
-        if(!self_verified) { neroshop::log_error("Data verification failed."); return; }
+        bool self_verified = wallet->verify_message(get_signed_text(value), old_signature);
+        if(!self_verified) { neroshop::log_error("This listing is not signed as a whole. Delist it and list it again"); return; }
         // Finally, modify the quantity
         value_obj["quantity"] = quantity;
-        // Re-sign to reflect the modification
-        std::string signature = wallet->sign_message(listing_id, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-        value_obj["signature"] = signature;
         // Add a last_modified or last_updated field so nodes can compare dates and choose the most recent listing
         value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
         // Send set request containing the updated value with the same key as before
-        std::string modified_value = value_obj.dump();
+        std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second; // Re-sign to reflect the modification
         std::vector<uint8_t> response;
         client->set(listing_key, modified_value, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
