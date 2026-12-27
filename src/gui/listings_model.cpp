@@ -7,10 +7,15 @@
 #include "backend.hpp"
 #include "currency_rate_provider.hpp"
 #include "search_query.hpp"
+#include "seller_keys.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QTimer>
+#include <QFutureWatcher>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QtConcurrent>
 
 #include <nlohmann/json.hpp>
 
@@ -204,6 +209,22 @@ ListingsLoader::ListingsLoader(QObject * parent) : QObject(parent), loader(
 ListingsLoader * ListingsLoader::instance() {
     static ListingsLoader * loader = new ListingsLoader(QCoreApplication::instance()); // Deleted together with the application
     return loader;
+}
+
+//-----------------------------------------------------------------------------
+
+quint64 ListingsLoader::loadFresh(const QString& key) {
+    return loader.loadFresh(key.toStdString(),
+        [this](uint64_t ticket, const std::string& key, const std::string& value, ValueLoader::Result result) {
+            emit freshLoaded(ticket, QString::fromStdString(key), QByteArray::fromStdString(value),
+                             result == ValueLoader::Result::NotFound);
+        });
+}
+
+//-----------------------------------------------------------------------------
+
+void ListingsLoader::cancelFresh(quint64 ticket) {
+    loader.cancelFresh(ticket);
 }
 
 //-----------------------------------------------------------------------------
@@ -536,5 +557,138 @@ bool ListingsModel::isBefore(const Row& a, const Row& b) const {
 }
 
 //-----------------------------------------------------------------------------
+
+SellerProfile::SellerProfile(QObject * parent)
+    : QAbstractListModel(parent), loader(ListingsLoader::instance()) {
+    // A batch of local answers only needs one update of the rating list and totals.
+    feedbackTimer.setSingleShot(true);
+    feedbackTimer.setInterval(16);
+    connect(&feedbackTimer, &QTimer::timeout, this, &SellerProfile::ratingsChanged);
+    connect(this, &SellerProfile::sellerIdChanged, this, &SellerProfile::reload);
+    connect(this, &SellerProfile::filtersChanged, this, &SellerProfile::filter);
+    connect(loader.data(), &ListingsLoader::freshLoaded, this, &SellerProfile::onLoaded, Qt::QueuedConnection);
+}
+
+SellerProfile::~SellerProfile() {
+    cancel();
+}
+
+int SellerProfile::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : visible.size();
+}
+
+QHash<int, QByteArray> SellerProfile::roleNames() const {
+    return { { ListingsModel::ModelDataRole, "modelData" } };
+}
+
+QVariant SellerProfile::data(const QModelIndex& index, int role) const {
+    if(role != ListingsModel::ModelDataRole || !index.isValid() || index.row() >= visible.size()) return {};
+    return listings.value(visible.at(index.row()));
+}
+
+void SellerProfile::cancel() {
+    if(loader) {
+        for(auto it = pending.cbegin(); it != pending.cend(); ++it) loader->cancelFresh(it.key());
+    }
+    pending.clear();
+}
+
+void SellerProfile::reload() {
+    const auto current = ++generation;
+    cancel();
+    feedbackTimer.stop();
+    beginResetModel();
+    visible.clear();
+    listings.clear();
+    account.clear();
+    feedback.clear();
+    endResetModel();
+    emit userChanged();
+    emit ratingsChanged();
+    if(sellerId.isEmpty() || current != generation) return;
+
+    // The worker only sees copies of the path and address. A page can disappear
+    // or change sellers while SQLite is waiting for a lock.
+    auto * watcher = new QFutureWatcher<SellerKeys>(this);
+    connect(watcher, &QFutureWatcher<SellerKeys>::finished, this, [this, watcher, current] {
+        watcher->deleteLater();
+        if(current != generation || !loader) return;
+        const auto keys = watcher->result();
+        if(!keys.user.empty()) request(keys.user, Kind::Account, 0);
+        // Give both tabs a chance to fill even if the other has many slow keys.
+        for(size_t i = 0; i < std::max(keys.listings.size(), keys.ratings.size()); ++i) {
+            if(i < keys.listings.size()) request(keys.listings[i], Kind::Listing, static_cast<int>(i));
+            if(i < keys.ratings.size()) request(keys.ratings[i], Kind::Rating, static_cast<int>(i));
+        }
+    });
+    const auto path = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
+    watcher->setFuture(QtConcurrent::run(readSellerKeys, path, sellerId.toStdString()));
+}
+
+void SellerProfile::request(const std::string& key, Kind kind, int position) {
+    const auto name = QString::fromStdString(key);
+    pending.insert(loader->loadFresh(name), Request{name, kind, position});
+}
+
+bool SellerProfile::show(const QVariantMap& listing) const {
+    return !(hideNsfw && Backend::hasNsfwTag(listing)) && !(hideIllicit && Backend::isIllicitItem(listing));
+}
+
+void SellerProfile::filter() {
+    // Keep filtered rows so changing a setting never repeats the requests.
+    beginResetModel();
+    visible.clear();
+    for(auto it = listings.cbegin(); it != listings.cend(); ++it) {
+        if(show(it.value())) visible.append(it.key());
+    }
+    endResetModel();
+}
+
+void SellerProfile::onLoaded(quint64 token, const QString& key, const QByteArray& value, bool lost) {
+    const auto it = pending.find(token);
+    if(it == pending.end() || it->key != key) return;
+    const Request item = it.value();
+    pending.erase(it);
+    if(lost || value.isEmpty()) return;
+
+    if(item.kind == Kind::Listing) {
+        QVariantMap listing;
+        if(!parseListing(key, value, listing) || listing.value("seller_id").toString() != sellerId) return;
+        listings.insert(item.position, listing);
+        if(!show(listing)) return;
+        const int row = std::lower_bound(visible.cbegin(), visible.cend(), item.position) - visible.cbegin();
+        beginInsertRows(QModelIndex(), row, row);
+        visible.insert(row, item.position);
+        endInsertRows();
+        return;
+    }
+
+    const auto object = QJsonDocument::fromJson(value).object();
+    if(!object["signature"].isString()) return;
+    if(item.kind == Kind::Account) {
+        if(object["metadata"].toString() != "user" || object["monero_address"].toString() != sellerId ||
+           object["public_key"].toString().isEmpty() || !object["created_at"].isString()) return;
+        account = {
+            {"key", key}, {"monero_address", sellerId}, {"user_id", sellerId},
+            {"public_key", object["public_key"].toString()}, {"signature", object["signature"].toString()},
+            {"created_at", object["created_at"].toString()}
+        };
+        if(object["display_name"].isString()) account.insert("display_name", object["display_name"].toString());
+        const auto avatar = object["avatar"].toObject();
+        if(avatar["name"].isString()) account.insert("avatar", avatar.toVariantMap());
+        emit userChanged();
+        return;
+    }
+
+    if(object["metadata"].toString() != "seller_rating" || object["seller_id"].toString() != sellerId ||
+       !object["rater_id"].isString() || !object["comments"].isString()) return;
+    const int score = object["score"].toInt(-1);
+    if(score != 0 && score != 1) return;
+    feedback.insert(item.position, QVariantMap{
+        {"key", key}, {"rater_id", object["rater_id"].toString()}, {"comments", object["comments"].toString()},
+        {"signature", object["signature"].toString()}, {"score", score}
+    });
+    if(!feedbackTimer.isActive()) feedbackTimer.start();
+}
 
 }

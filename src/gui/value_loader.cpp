@@ -38,11 +38,30 @@ ValueLoader::~ValueLoader() {
 
 //-----------------------------------------------------------------------------
 
+uint64_t ValueLoader::loadFresh(const std::string& key, FreshCallback done) {
+    std::scoped_lock lock(mutex);
+    const auto ticket = ++lastTicket;
+    fresh.emplace(ticket, std::move(done));
+    // An open page should not wait behind the catalog's offline retries.
+    local_queue.push({key, ticket});
+    cv.notify_all();
+    return ticket;
+}
+
+//-----------------------------------------------------------------------------
+
+void ValueLoader::cancelFresh(uint64_t ticket) {
+    std::scoped_lock lock(mutex);
+    fresh.erase(ticket);
+}
+
+//-----------------------------------------------------------------------------
+
 std::string ValueLoader::load(const std::string& key) {
     std::scoped_lock lock(mutex);
     ++wanted[key];
     if (pending.insert(key).second) {
-        local_queue.push_back(key);
+        local_queue.push({key});
         cv.notify_all();
     }
     auto it = values.find(key);
@@ -70,11 +89,14 @@ void ValueLoader::run(bool is_first) {
         });
         if (stopped) break;
 
-        const bool local = !local_queue.empty();
-        auto& queue = local ? local_queue : network_queue;
-        const std::string key = queue.front();
-        queue.pop_front();
-        if (wanted.count(key) == 0) { // Cancelled
+        // Always reserve the first worker for local reads. Other workers finish
+        // one-shot lookups before retrying ordinary catalog subscriptions.
+        const bool local = is_first || (!local_queue.empty() && !network_queue.hasFresh());
+        auto item = (local ? local_queue : network_queue).take();
+        const auto& key = item.key;
+        if (item.ticket) {
+            if (!fresh.count(item.ticket)) continue;
+        } else if (wanted.count(key) == 0) { // Cancelled
             pending.erase(key);
             continue;
         }
@@ -86,10 +108,34 @@ void ValueLoader::run(bool is_first) {
         lock.lock();
         if (stopped) break;
 
-        connected = sent;
+        if (item.ticket) {
+            if (sent) {
+                connected = true;
+                cv.notify_all();
+            }
+            auto entry = fresh.find(item.ticket);
+            if (entry == fresh.end()) continue; // Cancelled while waiting for the daemon
+            if (sent && local && result != Result::Found) {
+                network_queue.push(std::move(item));
+                continue;
+            }
+            auto done = std::move(entry->second);
+            fresh.erase(entry);
+            lock.unlock();
+            done(item.ticket, key, value, result);
+            lock.lock();
+            continue;
+        }
+
+        // A failed catalog read must not put the network workers to sleep
+        // with tickets still awaiting their final (possibly NoReply) answer.
+        connected = sent || network_queue.hasFresh();
         if (!sent) { // The daemon is not running yet, so try again later
-            local_queue.push_front(key);
-            cv.wait_for(lock, std::chrono::seconds(1), [&] { return stopped; });
+            local_queue.push(std::move(item));
+            cv.wait_for(lock, std::chrono::seconds(1), [&] {
+                return stopped || local_queue.hasFresh()
+                    || (!is_first && network_queue.hasFresh());
+            });
             continue;
         }
         cv.notify_all();
@@ -98,7 +144,7 @@ void ValueLoader::run(bool is_first) {
         if (local && result != Result::Found) {
             // If our own node had it before, it was probably removed
             if (it == values.end() || it->second.local || std::chrono::steady_clock::now() - it->second.time > LOADER_REFRESH_INTERVAL) {
-                network_queue.push_back(key);
+                network_queue.push(std::move(item));
                 continue;
             }
             value = it->second.text; // From another node, but still new
