@@ -424,7 +424,7 @@ ApplicationWindow {
                 width: priceDisplayRow.width
                 height: childrenRect.height
                 color: "transparent"
-                visible: !settingsDialog.hidePriceDisplay
+                visible: !settingsDialog.hidePriceDisplay && priceDisplayText.price > 0
                 //border.color: NeroshopComponents.Style.moneroOrangeColor
                 
                 Row {
