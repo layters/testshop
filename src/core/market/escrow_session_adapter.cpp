@@ -2,6 +2,7 @@
 // the Orders page shows. Builds without Monero, the tests use it with their own wallets.
 
 #include "escrow_session_adapter.hpp"
+#include "escrow_text.hpp"
 
 namespace neroshop {
 
@@ -59,8 +60,8 @@ public:
         if(s.phase == EscrowPhase::Settled) {
             if(s.outcome == "release") out.state += " (Release to the seller)";
             else if(s.outcome == "refund") out.state += " (Refund to the buyer)";
-            else if(s.outcome == "ruling:buyer") out.state += " (Ruling for the buyer)";
-            else if(s.outcome == "ruling:seller") out.state += " (Ruling for the seller)";
+            else if(s.outcome == "ruling:buyer") out.state += escrow_text::ruling_buyer;
+            else if(s.outcome == "ruling:seller") out.state += escrow_text::ruling_seller;
         }
         if(s.may_ship && s.outcome.empty()) out.state += (out.state.back() == '.' ? " " : ". ") + std::string("You can ship.");
         out.address = s.deposit_address;
@@ -72,6 +73,7 @@ public:
         out.needs_confirmation = s.needs_confirmation;
         out.actions = s.actions;
         out.phase = phase_name(s.phase);
+        out.hint = s.hint;
         out.finished = s.finished; // not at Settled: a payout can still vanish before 10 confirmations
         return out;
     }

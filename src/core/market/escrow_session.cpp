@@ -1431,8 +1431,10 @@ EscrowStatus EscrowSession::status() const {
         s.text += self == EscrowRole::Seller ? " You signed a refund. The buyer can complete it at any time, even after saying otherwise. Do not ship."
             : " You signed a release. The seller can complete it at any time.";
     }
+    bool reported_lost = false;
     if(state.outcome.empty() && s.phase != EscrowPhase::Settled && !attempt_live() && !emptied) for(EscrowPath path : all_paths) {
         for(EscrowRole winner : { EscrowRole::Buyer, EscrowRole::Seller }) if(winner != self && report(path, winner).word == Report::Lost) {
+            reported_lost = true;
             if(s.text.back() != '.') s.text += ".";
             s.text += std::string(" The ") + role_name(winner) + " says that the " + path_name(path) + " was lost before it was confirmed.";
             if(opener_of(path) == self) s.text += " Sign it again to send it with today's network fee. Old and new spend the same money, so only one can be paid.";
@@ -1472,6 +1474,12 @@ EscrowStatus EscrowSession::status() const {
             if(self == EscrowRole::Seller && s.phase != EscrowPhase::Refunding) s.actions.emplace_back("refund");
         }
     }
+    // A funded order can still carry a warning. Never replace it with a short instruction.
+    if(s.outcome == "ruling:buyer" || s.outcome == "ruling:seller" ||
+        (s.phase == EscrowPhase::Broadcasting && a.path == EscrowPath::Ruling)) s.hint = "ruling";
+    else if(!reported_lost && s.may_ship && s.outcome.empty()) s.hint = "ship";
+    else if(!reported_lost && s.phase == EscrowPhase::Funded && self == EscrowRole::Buyer && balance_current && !locked)
+        s.hint = "release";
     return s;
 }
 

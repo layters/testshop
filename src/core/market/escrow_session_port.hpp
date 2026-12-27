@@ -21,6 +21,7 @@ struct EscrowSessionStatus {
     // "disputed", "releasing", "refunding", "ruling", "signed_away", "broadcasting", "settled" or "halted"
     std::string phase;
     std::vector<std::string> actions; // live decisions, never restored from the database
+    std::string hint; // display only, see EscrowStatus
 };
 
 class EscrowSessionPort {

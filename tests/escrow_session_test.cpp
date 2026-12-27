@@ -558,6 +558,13 @@ static void test_someone_disappears() {
         w.setup();
         CHECK(w[S].status().phase == EscrowPhase::AwaitingDeposit);
         w.fund();
+        CHECK(w[B].status().hint == "release" && w[S].status().hint == "ship");
+        const std::string address = w.at(B).wallet->address();
+        w.chain.locked[address] = 1000;
+        w.poll();
+        CHECK(w[B].status().hint.empty() && w[S].status().hint.empty());
+        w.chain.locked[address] = 0;
+        w.poll();
         w.at(B).offline = true;
         w.now += days;
         EscrowStatus s = w[S].status();

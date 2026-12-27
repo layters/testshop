@@ -89,6 +89,7 @@ struct EscrowStatus {
     std::vector<std::string> txids;
     std::vector<EscrowAlert> alerts;
     std::vector<std::string> actions; // available now, in addition to needs_confirmation
+    std::string hint; // Orders page only: "release", "ship", "ruling" or empty. Never stored or sent.
 };
 
 class EscrowSession {

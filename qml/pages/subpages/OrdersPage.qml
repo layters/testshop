@@ -75,7 +75,7 @@ Page {
         return value.indexOf(".") < 0 ? value : value.replace(/0+$/, "").replace(/\.$/, "")
     }
     function thirdStep(e) {
-        if (e && (e.phase === "disputed" || e.phase === "ruling")) return qsTr("Dispute")
+        if (e && (e.phase === "disputed" || e.phase === "ruling" || e.hint === "ruling")) return qsTr("Dispute")
         if (e && e.phase === "refunding") return qsTr("Refund")
         if (e && (e.phase === "broadcasting" || (e.phase === "settled" && !e.finished))) return qsTr("Payout")
         return qsTr("Receive")
@@ -99,6 +99,9 @@ Page {
     }
     function busy(c) {
         return c.escrow ? c.escrow.pending : escrowEnabled && c.role === "buyer" && User.isEscrowPending(c.ref)
+    }
+    function canShip(e) {
+        return !!e && e.role === "seller" && e.hint === "ship"
     }
     function headline(c) {
         const e = c.escrow
@@ -131,9 +134,9 @@ Page {
         // The worker may say not to ship or pay even in the funded or awaiting_deposit phases.
         if (e.needs_confirmation) return qsTr("Review the payout before you confirm.")
         if (e.error) return qsTr("Check the escrow wallet before you continue.")
-        if (e.state === "Paid into escrow. Release the money after the order arrives.")
+        if (e.phase === "funded" && e.role === "buyer" && e.hint === "release")
             return qsTr("Release payment only after your order arrives.")
-        if (e.state === "Paid into escrow, waiting for the buyer to release the money. You can ship.")
+        if (e.phase === "funded" && canShip(e))
             return qsTr("Payment is in escrow. You can ship the order.")
         if (e.phase === "refunding") return e.role === "seller"
             ? qsTr("A refund is in progress. Do not ship.") : qsTr("Wait for the refund to finish.")
@@ -159,18 +162,12 @@ Page {
     }
     function explain(text) {
         if (text === "no arbiter is configured") return qsTr("Add an arbiter in Settings and sign in again.")
-        if (text === "wallet_not_available") return qsTr("The wallet is unavailable. Check that it’s open.")
-        if (text === "retrying: unlocked_balance") return qsTr("Checking the available balance again.")
-        if (text === "retrying: submit") return qsTr("Trying to send the payout again.")
-        if (text === "address_mismatch (seller)") return qsTr("The seller reported a different escrow address.")
-        return text.replace(/_/g, " ")
+        return text
     }
     function warning(c) {
         const e = c.escrow
         if (!e) return escrowEnabled && c.role === "buyer" ? explain(User.escrowError(c.ref)) : ""
         const notices = e.notice ? e.notice.split("; ") : []
-        if (e.mode === "2-of-2" && notices[0] && notices[0].indexOf("2-of-2:") === 0)
-            notices[0] = qsTr("Both people must sign. If either disappears or refuses, the funds stay locked forever.")
         return [e.error].concat(notices).filter(Boolean).map(explain).join("\n")
     }
     function details(c) {
@@ -701,7 +698,7 @@ Page {
                     Column {
                         width: parent.width
                         visible: card.shipping && (detailsButton.checked || !!card.order.pay_amount
-                            || !!(card.escrow && card.escrow.state.indexOf("You can ship.") >= 0))
+                            || ordersPage.canShip(card.escrow))
                         spacing: 3
                         Label {
                             textFormat: Text.PlainText

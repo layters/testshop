@@ -438,6 +438,7 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("notice", QString::fromStdString(escrow_text::explain_notice(record.status.notice)));
         object.insert("needs_confirmation", record.status.needs_confirmation);
         object.insert("phase", QString::fromStdString(record.status.phase));
+        object.insert("hint", QString::fromStdString(record.status.hint));
         QVariantList actions;
         for(const auto& action : record.status.actions) actions.append(QString::fromStdString(action));
         object.insert("actions", actions);

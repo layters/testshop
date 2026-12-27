@@ -1,16 +1,49 @@
 #!/usr/bin/env python3
 """Exercise order cards, backup and payment controls against the fake backend."""
 
+import re
 import sys
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QGuiApplication
 
-from render import ORDERS, Page, wait
-from scenarios import ADDRESS, BUYER, ENABLED, MONEY_BUTTONS, ORDER_ID, PAY_AMOUNT, SCENARIOS, SELLER, order
+from render import ORDERS, ROOT, Page, wait
+from scenarios import ADDRESS, BUYER, ENABLED, MONEY_BUTTONS, ORDER_ID, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
 
 app = QGuiApplication(sys.argv[:1])
 SIZE = (540, 640)
+
+
+def status_messages():
+    """Include the worker's literals and fragments as well as assembled scenario text."""
+    texts = {e["state"] for case in SCENARIOS.values() for e in case["escrows"] if e["state"]}
+    market = ROOT / "src/core/market"
+    for name in ("escrow_session.cpp", "escrow_session_adapter.cpp", "escrow_controller.cpp"):
+        source = (market / name).read_text(encoding="utf-8")
+        assignments = re.findall(r"\.(?:text|state)\s*\+?=([^;]+);", source)
+        parts = {part for expr in assignments for part in re.findall(r'"([^"]+)"', expr) if " " in part}
+        assert parts, name
+        texts.update(parts)
+    return texts
+
+
+# A different sentence must never grant permission to ship, hide a warning or change a ruling.
+page = Page(ORDERS, SIZE)
+orders, = [item for item in page.items() if hasattr(item, "headline")]
+for text in status_messages():
+    buyer = escrow("buyer", state=text, phase="funded", hint="release")
+    seller = escrow("seller", state=text, phase="funded", hint="ship")
+    assert orders.headline({"escrow": buyer}) == "Release payment only after your order arrives.", text
+    assert orders.headline({"escrow": seller}) == "Payment is in escrow. You can ship the order.", text
+    assert orders.canShip(seller) and orders.canShip(dict(seller, phase="releasing")), text
+    for row in (buyer, seller):
+        unconfirmed = dict(row, hint="")
+        assert orders.headline({"escrow": unconfirmed}) == text, text
+        assert not orders.canShip(unconfirmed), text
+        done = dict(row, phase="settled", finished=True)
+        assert orders.thirdStep(dict(done, hint="ruling")) == "Dispute", text
+        assert orders.thirdStep(dict(done, hint="")) == "Receive", text
+page.close()
 
 
 def named(page, name):
@@ -46,6 +79,21 @@ def update(page, **changes):
     wait(300)
 
 
+# Finishing a payout must not turn the dispute step back into "Receive".
+page = Page(ORDERS, SIZE, **SCENARIOS["16_settled"])
+assert page.shows("Receive")
+update(page, hint="ruling")
+assert page.shows("Dispute") and not page.shows("Receive")
+page.close()
+
+# Wording can change without changing the seller's shipping instruction.
+page = Page(ORDERS, SIZE, **SCENARIOS["09_paid_seller"])
+update(page, hint="ship", state="Updated wording")
+assert page.shows("You can ship the order.") and page.shows("Shipping address")
+update(page, hint="", state="Waiting for the wallet to sync. Do not pay or ship yet.")
+assert page.shows("Waiting for the wallet") and not page.shows("Shipping address")
+page.close()
+
 # The last digit would be lost if the page used a floating-point amount.
 page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
 hidden_payment(page)
@@ -58,7 +106,7 @@ page.click("I saved it")
 check_payment(page, ADDRESS, "5000.000000000006")
 # A warning must hide the payment controls even with a cached address and a backup.
 page.qr.requests.clear()
-update(page, alarm="Stopped during setup. Do not pay.")
+update(page, alarm=SCENARIOS["17_setup_stopped"]["escrows"][0]["alarm"])
 hidden_payment(page)
 page.close()
 

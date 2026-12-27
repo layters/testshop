@@ -1,5 +1,5 @@
 """Escrow states shown on the orders page. The state/notice strings follow the
-ones produced by EscrowSession::status()."""
+display text from the session adapter and UserManager."""
 
 ORDER_ID = "6f1c2a9e-3b7d-4c55-9a1e-8d2f4b6c7e90"
 ARBITER = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
@@ -30,7 +30,7 @@ def escrow(role="buyer", mode="2-of-3", stage="active", state="", **extra):
               "release_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
               "refund_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
               "ruling_amount": "1.243750000000" if mode == "2-of-3" else "1.250000000000",
-              "stage": stage, "state": state, "address": "", "alarm": "", "error": "",
+              "stage": stage, "state": state, "hint": "", "address": "", "alarm": "", "error": "",
               "notice": "", "needs_confirmation": False, "finished": False, "pending": False}
     record.update(extra)
     return record
@@ -53,6 +53,9 @@ def one(record):
 PAID = "Paid into escrow. Release the money after the order arrives."
 PAID_SELLER = "Paid into escrow, waiting for the buyer to release the money. You can ship."
 
+STOPPED = "Stopped during setup, before any payment address was shown. Do not pay. Start a new order."
+RETRY = " yet. neroshop keeps trying, keep it open and check your connection."
+
 SCENARIOS = {
     "01_no_escrow_yet": {"orders": [order()], "escrows": []},
     "02_buyer_waits_for_seller": one(escrow(stage="offered")),
@@ -63,32 +66,35 @@ SCENARIOS = {
     "06_ready_to_pay": one(ready("buyer", "Waiting for the deposit", amount="5000.000000000006",
                                  arbiter_fee="25.000000000000", release_amount="4975.000000000006",
                                  refund_amount="4975.000000000006", ruling_amount="4975.000000000006")),
-    "07_deposit_too_small": one(ready("buyer", "The deposit is too small so far")),
-    "08_paid_buyer_can_release": one(funded("buyer", PAID)),
-    "09_paid_seller": one(funded("seller", PAID_SELLER)),
-    "10_releasing": one(funded("seller", "Releasing the money to the seller, waiting for the buyer. You can ship.")),
+    "07_deposit_too_small": one(ready("buyer", "The deposit is too small so far, the rest of the price is still missing")),
+    "08_paid_buyer_can_release": one(funded("buyer", PAID, hint="release")),
+    "09_paid_seller": one(funded("seller", PAID_SELLER, hint="ship")),
+    "10_releasing": one(funded("seller", "Releasing the money to the seller, waiting for the buyer. You can ship.", hint="ship")),
     "11_refunding": one(funded("buyer", "Refunding the buyer, waiting for the seller")),
     "12_dispute_buyer": one(funded("buyer", "Dispute open, waiting for the arbiter")),
-    "13_dispute_arbiter": one(funded("arbiter", "Dispute open, your decision is needed")),
-    "14_ruling_needs_confirm": one(funded("seller", "The arbiter ruled for the seller, but no dispute was opened here. "
-                                          "Confirm to accept the ruling and the arbiter fee.", needs_confirmation=True)),
+    "13_dispute_arbiter": one(funded("arbiter", "Dispute open, your decision is needed. Rule for the buyer or for the seller.")),
+    "14_ruling_needs_confirm": one(funded("seller", "The arbiter ruled for the seller, but your app has not seen a dispute for this order. "
+                                          "Confirm only if you accept the ruling and the arbiter fee.", needs_confirmation=True)),
     "15_broadcasting": one(funded("seller", "The payout is fully signed and is being sent to the network")),
-    "16_settled": one(funded("buyer", "Settled", finished=True)),
-    "17_setup_stopped": one(escrow(state="Stopped during setup. Do not pay. Start a new order.",
-                                   alarm="Stopped during setup. Do not pay. Start a new order.",
-                                   notice="address_mismatch (seller)", finished=True)),
-    "18_errors": {"orders": [order()], "failure": "wallet_not_available",
-                  "escrows": [funded("buyer", PAID, error="cannot open the escrow wallet",
-                                     notice="retrying: unlocked_balance")]},
+    "16_settled": one(funded("buyer", "Settled. The recipient reports that the payout was sent. "
+                              "This wallet does not track confirmations. Nothing else to do here. (Release to the seller)",
+                              finished=True)),
+    "17_setup_stopped": one(escrow(state=STOPPED, alarm=STOPPED, finished=True,
+                                   notice="The seller sees a different escrow address. Do not pay. Start a new order.")),
+    "18_errors": {"orders": [order()],
+                  "failure": "Your wallet cannot check the escrow right now, so nothing was sent. Check your connection and try again.",
+                  "escrows": [funded("buyer", PAID, hint="release",
+                                     error="Cannot open the escrow wallet. Do not pay or ship. Restart neroshop and try again.",
+                                     notice="Could not read the escrow balance" + RETRY)]},
     "19_two_of_two_warning": {"orders": [order(option="Multisig")],
                               "escrows": [ready("buyer", "Waiting for the deposit", mode="2-of-2", notice=WARNING_22)]},
     "20_two_of_two_stalled": {"orders": [order("seller", option="Multisig")],
-                              "escrows": [funded("seller", "Refunding the buyer, waiting for the buyer. No progress for a long time. "
+                              "escrows": [funded("seller", "Refunding the buyer, waiting for the buyer. No progress for a long time, ask the others to open neroshop. "
                                                  "Without the other side the money cannot be moved.",
                                                  mode="2-of-2", notice=WARNING_22)]},
     "21_long_text": {"orders": [dict(order(total="184467.440737095516"), signed=False), order("seller", order_id=ORDER_ID[::-1])],
-                     "escrows": [funded("seller", PAID_SELLER,
-                                        notice="; ".join(["conflicting_message (arbiter)"] * 6),
+                     "escrows": [funded("seller", PAID_SELLER, hint="ship",
+                                        notice="; ".join(["The arbiter sent a message about different terms. It was ignored."] * 6),
                                         error="std::runtime_error: " + "x" * 300)]},
     "31_direct_buyer": {"orders": [order(option="Finalize", total=PAY_AMOUNT, pay_amount=PAY_AMOUNT, pay_address=SELLER)], "escrows": []},
     "32_direct_seller": {"orders": [order("seller", option="Finalize", total=PAY_AMOUNT, pay_amount=PAY_AMOUNT)], "escrows": []},
@@ -97,14 +103,18 @@ SCENARIOS = {
     "22_empty": {"orders": [], "escrows": []},
     "24_signed_release": one(funded("buyer", "Paid into escrow. You signed a release. The seller can complete it at any time.")),
     "25_signed_refund": one(funded("seller", "Paid into escrow. You signed a refund. The buyer can complete it at any time, "
-                                   "whatever the buyer says. Do not ship.")),
-    "26_money_stays_behind": one(funded("seller", "Releasing the money to the seller, but part of the money would stay behind "
-                                        "for good. Confirm to accept that.", needs_confirmation=True)),
-    "27_deposit_gone": one(ready("buyer", "The deposit is no longer visible. Do not ship.")),
+                                   "even after saying otherwise. Do not ship.")),
+    "26_money_stays_behind": one(funded("seller", "Releasing the money to the seller, but this payout does not move everything "
+                                        "in escrow, and the rest would be stuck there for good. Cancel and ask for a new payout, "
+                                        "or confirm to accept that.", needs_confirmation=True)),
+    "27_deposit_gone": one(ready("buyer", "Your wallet no longer sees the full payment in escrow. "
+                                   "Do not ship or pay again. Wait, and if this stays, ask the other side.")),
     "28_payout_not_accepted": one(funded("seller", "The payout is signed, but the network has not accepted it. "
-                                         "You have not been paid. Do not ship.", notice="retrying: submit")),
-    "29_processing": one(funded("buyer", PAID, pending=True)),
-    "30_paid_out_unconfirmed": one(funded("seller", "Paid out, waiting for 10 confirmations")),
+                                         "You have not been paid. Do not ship. Keep neroshop running, it keeps trying.",
+                                         notice="Could not send the payout to the network" + RETRY)),
+    "29_processing": one(funded("buyer", PAID, hint="release", pending=True)),
+    "30_paid_out_unconfirmed": one(funded("seller", "Paid out, waiting for 10 confirmations (Release to the seller)")),
+    "34_settled_ruling": one(funded("buyer", "Settled on chain (Ruling for the buyer)", hint="ruling", finished=True)),
 }
 
 # EscrowSessionStatus.phase belonging to each state above, see phase_name()
@@ -113,7 +123,7 @@ PHASES = {
     "10": "releasing", "11": "refunding", "12": "disputed", "13": "disputed", "14": "ruling",
     "15": "broadcasting", "16": "settled", "17": "halted", "18": "funded", "19": "awaiting_deposit",
     "20": "refunding", "21": "funded", "24": "signed_away", "25": "signed_away", "26": "releasing",
-    "27": "deposit_missing", "28": "broadcasting", "29": "funded", "30": "settled",
+    "27": "deposit_missing", "28": "broadcasting", "29": "funded", "30": "settled", "34": "settled",
 }
 # Decisions supplied by the controller. A phase can have different sets of actions.
 ACTIONS = {
@@ -145,5 +155,5 @@ ENABLED = {
     "19": [], "20": ["Cancel pending payout"], "23": [],
     "24": ["Approve release", "Open dispute"], "25": ["Request refund", "Open dispute"],
     "26": ["Request refund", "Open dispute", "Cancel pending payout", "Confirm"],
-    "27": ["Open dispute"], "28": ["Open dispute", "Cancel pending payout"], "29": [], "30": [], "31": [], "32": [], "33": [],
+    "27": ["Open dispute"], "28": ["Open dispute", "Cancel pending payout"], "29": [], "30": [], "31": [], "32": [], "33": [], "34": [],
 }

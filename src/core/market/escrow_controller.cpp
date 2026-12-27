@@ -3,6 +3,7 @@
 // messages (offer, accept, join, then the session's own), poll() and the list for the window.
 
 #include "escrow_controller.hpp"
+#include "escrow_text.hpp"
 
 #include "../tools/base64.hpp"
 
@@ -1019,7 +1020,13 @@ std::optional<EscrowRecord> EscrowController::find(const std::string& ref) {
             record.error = reason;
     }
     const auto current = sessions.find(record.ref);
-    if(!record.finished && current != sessions.end()) record.status.actions = current->second->status().actions;
+    if(!record.finished && current != sessions.end()) {
+        const auto live = current->second->status();
+        record.status.actions = live.actions;
+        record.status.hint = live.hint;
+    } else if(record.finished && record.status.phase == "settled" && escrow_text::has_ruling(record.status.state)) {
+        record.status.hint = "ruling";
+    }
     return record;
 }
 

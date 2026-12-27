@@ -39,7 +39,7 @@ void EscrowWorker::publish(EscrowController& controller) {
     std::string print;
     for(const auto& r : records) {
         for(const std::string& field : { r.ref, r.stage, r.status.state, r.status.address, r.status.alarm,
-            r.status.notice, r.status.phase, r.error }) print += std::to_string(field.size()) + ":" + field;
+            r.status.notice, r.status.phase, r.status.hint, r.error }) print += std::to_string(field.size()) + ":" + field;
         print += r.status.needs_confirmation ? '1' : '0';
         print += r.finished ? '1' : '0';
         for(const auto& action : r.status.actions) print += std::to_string(action.size()) + ":" + action;

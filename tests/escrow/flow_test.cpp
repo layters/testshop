@@ -182,7 +182,10 @@ static bool play_once(const Case& test, int party, int cut_at, std::vector<int> 
             test.goal == Goal::RuleForBuyer ? "Ruling for the buyer" : "Ruling for the seller";
         for(const auto& p : world.parties) {
             if(p.get() == &world.arbiter() && test.mode == EscrowMode::TwoOfTwo) continue;
-            const auto shown = p->record(order.id).status.state;
+            const auto status = p->record(order.id).status;
+            check((status.hint == "ruling") == (test.goal == Goal::RuleForBuyer || test.goal == Goal::RuleForSeller),
+                p->file + " identifies a ruling after the wallet has closed");
+            const auto& shown = status.state;
             check(contains(shown, outcome), p->file + " should show " + outcome + ", saw " + shown);
         }
     }
