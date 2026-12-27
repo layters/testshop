@@ -408,7 +408,7 @@ EscrowSessionPort& EscrowController::session(const Row& row) {
     return *(sessions[ref] = std::move(port));
 }
 
-void EscrowController::finish(const std::vector<std::string>& keys) {
+void EscrowController::mark_read(const std::vector<std::string>& keys) {
     for(const auto& key : keys) {
         execute("INSERT OR IGNORE INTO escrow_seen(user_id, dht_key, received) VALUES(?1, ?2, ?3);", { identity.id(), key, std::to_string(clock()) });
         execute("DELETE FROM escrow_chunk WHERE user_id = ?1 AND dht_key = ?2;", { identity.id(), key });
@@ -464,7 +464,7 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
         // Nearly every poll changes nothing: then there is nothing to force to the disk
         if(messages.empty() && seen.empty() && !also && current.outcome() == stored.outcome()) return;
         save(current);
-        finish(seen);
+        mark_read(seen);
         if(also) also();
     }, &error);
     if(!error.empty()) {
@@ -624,7 +624,7 @@ std::string EscrowController::act(const std::string& ref, const std::function<st
         start_session(ref);
         drive(ref, action);
     } catch(const std::exception& e) {
-        close(ref); // reload from what is stored
+        drop_session(ref); // reload from what is stored
         return e.what();
     }
     try_flush();
@@ -660,7 +660,7 @@ std::string EscrowController::backup_seed(const std::string& ref, std::string& s
         seed = session(*row).backup_seed();
         return seed.empty() ? "this escrow wallet has no backup" : "";
     } catch(const std::exception& e) {
-        close(ref);
+        drop_session(ref);
         return e.what();
     }
 }
@@ -752,12 +752,12 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const std::string& digest = parts.back();
     const std::string& type = e.message.type;
     // Sent by a newer version of neroshop. Not acknowledged and not marked as read, so that it is still there after an update
-    if(e.message.version != 1) return false;
+    if(e.message.version != escrow_message_version) return false;
     const bool negotiation = type == TYPE_OFFER || type == TYPE_ACCEPT || type == TYPE_JOIN || type == TYPE_DECLINE;
     if(type == TYPE_ACK) {
         execute("UPDATE escrow_outbox SET acked = 1, text = '' WHERE user_id = ?1 AND recipient = ?2 AND digest = ?3;",
             { identity.id(), e.message.sender_id, e.message.payload });
-        finish(keys);
+        mark_read(keys);
         return true;
     }
     if(negotiation) {
@@ -770,10 +770,10 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
                 else if(type == TYPE_ACCEPT) consumed = receive_accept(e);
                 else if(type == TYPE_JOIN) consumed = receive_join(e);
                 else {
-                    auto row = row_for(e.message);
+                    auto declined = row_for(e.message);
                     consumed = true;
-                    if(row && row->stage != "active"
-                        && e.message.sender_id != row->terms.buyer_id) { row->stage = "declined"; save(*row); }
+                    if(declined && declined->stage != "active"
+                        && e.message.sender_id != declined->terms.buyer_id) { declined->stage = "declined"; save(*declined); }
                 }
             } catch(const nlohmann::json::exception&) {
                 consumed = true; // malformed payload: drop it for good
@@ -781,7 +781,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
                 consumed = true;
             }
             if(!consumed) return;
-            finish(keys);
+            mark_read(keys);
             row = row_for(e.message);
             if(row) acknowledge(*row, e.message.sender_id, digest);
         }, &error);
@@ -790,7 +790,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         return consumed;
     }
     const auto row = row_for(e.message);
-    if(!row) { finish(keys); return true; } // from a stranger: nobody sends these before the escrow is known here
+    if(!row) { mark_read(keys); return true; } // from a stranger: nobody sends these before the escrow is known here
     const std::string ref = ref_of(row->terms);
     // The network can lose a payout after it was reported. The session decides whether that is true, and keeps
     // a dispute that arrives before the news.
@@ -798,7 +798,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
     const bool reopen = row->done && row->alarm.empty() && row->stage == "active" && (type == "dispute.open"
         || (type.size() > news.size() && type.compare(type.size() - news.size(), news.size(), news) == 0));
     if(row->finished() && !reopen) { // no wallet needed, just stop the sender repeating
-        transaction([&] { finish(keys); acknowledge(*row, e.message.sender_id, digest); });
+        transaction([&] { mark_read(keys); acknowledge(*row, e.message.sender_id, digest); });
         return true;
     }
     if(row->stage != "active") return false;
@@ -865,7 +865,7 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
     transaction([&] {
         for(const auto& [key, value, message, owner] : items) execute("INSERT OR IGNORE INTO escrow_chunk(user_id, dht_key, value, message, owner, received) VALUES(?1, ?2, ?3, ?4, ?5, ?6);",
             { user, key, value, message, owner, std::to_string(clock()) });
-        finish(junk);
+        mark_read(junk);
     });
     return ok;
 }
@@ -890,17 +890,17 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     for(const auto& [blob, keys] : reassembler.complete()) {
         try {
             const auto text = escrow_open(identity.private_key(), identity.id(), blob);
-            if(!text) { finish(keys); continue; }
+            if(!text) { mark_read(keys); continue; }
             EscrowEnvelope e = escrow_envelope_from_json(nlohmann::json::parse(*text));
             // Nothing reaches the session unless the sender's Monero address signed it for us
             if(e.recipient_id != identity.id() || !identity.verify(escrow_signing_text(e), e.message.sender_id, e.signature)) {
-                finish(keys);
+                mark_read(keys);
                 continue;
             }
             incoming.push_back({ std::move(e), keys });
             incoming.back().keys.push_back(escrow_digest(blob));
         } catch(const std::exception&) {
-            finish(keys); // malformed
+            mark_read(keys); // malformed
         }
     }
     // Messages can arrive in any order, so go again as long as something was consumed
@@ -954,7 +954,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
         }
     }
     for(const auto& item : incoming) {
-        if(item.envelope.message.version == 1) continue;
+        if(item.envelope.message.version == escrow_message_version) continue;
         const auto row = row_for(item.envelope.message);
         if(row && !row->finished()) set_error(ref_of(row->terms), "another participant uses a newer version of neroshop, update to go on");
     }
@@ -970,7 +970,7 @@ void EscrowController::set_error(const std::string& ref, const std::string& erro
     if(!name.empty()) execute("UPDATE escrow_session SET error = ?1 WHERE order_id = ?2 AND buyer_id = ?3 AND user_id = ?4 AND error != ?1;", { error, name[0], name[1], identity.id() });
 }
 
-void EscrowController::close(const std::string& ref) {
+void EscrowController::drop_session(const std::string& ref) {
     const auto name = split(ref);
     if(!name.empty()) sessions.erase(ref_of(name[0], name[1]));
 }

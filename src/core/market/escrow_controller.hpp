@@ -128,8 +128,8 @@ private:
     void hurry(const std::string& recipient); // empty: everybody
     void try_flush();
     void set_error(const std::string& ref, const std::string& error);
-    void close(const std::string& ref); // the session, it is read from the database again when needed
-    void finish(const std::vector<std::string>& keys); // handled: never read these again
+    void drop_session(const std::string& ref); // it is read from the database again when needed
+    void mark_read(const std::vector<std::string>& keys); // handled: never read these again
     void postpone(const std::vector<std::string>& keys); // drops them here, reads them again later
     void trim(const std::string& owner, size_t limit); // postpones the oldest messages above the limit
     bool room_for_offer(const EscrowTerms& terms);

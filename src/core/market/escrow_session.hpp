@@ -187,7 +187,7 @@ private:
     void guard() const;
     void flush();
     void commit_wallet(const std::string& change);
-    std::vector<EscrowMessage> finish();
+    std::vector<EscrowMessage> take_messages(); // stores what changed, hands out what is to be sent
 
     std::vector<EscrowRole> peers() const;
     const std::string& id_of(EscrowRole role) const;
@@ -217,7 +217,7 @@ private:
     bool ruling_blocked(EscrowRole winner) const;
     void begin(EscrowPath path, EscrowRole winner, bool leave_surplus);
     bool signed_away() const;
-    bool gone() const;
+    bool escrow_empty() const;
     bool paid_out() const;
     bool payout_lost() const;
     bool own_payout_lost() const;
