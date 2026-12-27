@@ -6,6 +6,7 @@
 #include <map>
 
 #include <QAbstractListModel>
+#include <QBitArray>
 #include <QByteArray>
 #include <QHash>
 #include <QQmlParserStatus>
@@ -13,10 +14,13 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QSet>
 #include <QVector>
 #include <QMap>
 #include <QPointer>
 #include <QTimer>
+
+#include <set>
 
 #include "enum_wrapper.hpp"
 #include "value_loader.hpp"
@@ -103,6 +107,10 @@ private:
     void setListing(const QString& key, const QByteArray& value);
     void setRating(const QString& key, const QByteArray& value);
     void requestRatings(int row);
+    void dropRatings(int row);
+    void scheduleRetry();
+    void retryMissing();
+    void finishRetry();
     void insertRow(Row row);
     void removeRow(int row);
     int findRow(const QString& key) const;
@@ -118,8 +126,17 @@ private:
     bool complete = false;
     std::map<QString, double> priceRates; // Shared by sorted rows and later arrivals
     QVector<Row> rows; // Sorted. May contain more than the limit
+    QBitArray hasRow; // Indexed by search position, including rows beyond the limit
     int visibleCount = 0;
     bool background = false; // How the listings were requested
+    QStringList keys; // By search position
+    std::set<int> missing; // Search positions of listings that did not arrive
+    QSet<QString> retrying; // Asked for again, but not answered yet
+    QTimer retryTimer;
+    int retryRound = 0;
+    int retryFrom = 0; // The next search position to try
+    int retryCount = 0;
+    int retryFound = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result
     QHash<QString, QString> ratingListings; // Rating key -> listing key
 };
