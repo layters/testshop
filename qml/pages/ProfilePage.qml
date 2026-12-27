@@ -18,7 +18,7 @@ Page {
     property var userModel: Backend.getUser((productModel === null) ? messagesModel.sender_id : productModel.seller_id)
     property var productModel: null // <- the product listing that redirected user to this profile page
     property var ratingsModel: Backend.getSellerRatings((productModel === null) ? messagesModel.sender_id : productModel.seller_id)
-    property var listingsModel: Backend.getInventory((productModel === null) ? messagesModel.sender_id : productModel.seller_id, settingsDialog.hideIllegalProducts)//Backend.getListingsBySearchTerm(productModel.seller_id)
+    property var listingsModel: Backend.getInventory((productModel === null) ? messagesModel.sender_id : productModel.seller_id, settingsDialog.hideNsfwProducts, settingsDialog.hideIllicitProducts)
     property var messagesModel: null
     
     ColumnLayout {
