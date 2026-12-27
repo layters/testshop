@@ -11,6 +11,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QProcess> // Note: QProcess is not supported on VxWorks, iOS, tvOS, or watchOS.
 #include <QUuid>
 #include <QDateTime>
@@ -1313,13 +1315,27 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantMap neroshop::Backend::getNetworkStatus() const {
-    if(!DaemonManager::isDaemonServerBound()) { return {}; }
-    
-    Client * client = Client::get_main_client();
+void neroshop::Backend::requestNetworkStatus() {
+    if (statusPending) return;
+    statusPending = true;
+    auto* watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher] {
+        statusPending = false;
+        const auto status = watcher->result();
+        watcher->deleteLater();
+        emit networkStatusReady(status);
+    });
+    watcher->setFuture(QtConcurrent::run(&Backend::getNetworkStatus));
+}
+
+// A late reply belongs to this poll alone. The worker owns its connection
+// and never touches the window, even if the user closes it during a poll.
+QVariantMap neroshop::Backend::getNetworkStatus() {
+    Client client;
+    if (!client.connect(NEROSHOP_IPC_DEFAULT_PORT, NEROSHOP_LOOPBACK_ADDRESS)) return {};
     std::vector<uint8_t> response;
-    client->get("status", response);
-    
+    client.get("status", response, 2000);
+
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
