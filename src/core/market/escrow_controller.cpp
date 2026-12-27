@@ -1,3 +1,7 @@
+// EscrowController: everything around the sessions. In this file, in this order: the database,
+// outgoing messages (seal, queue, repeat), sessions, the actions of the user, incoming
+// messages (offer, accept, join, then the session's own), poll() and the list for the window.
+
 #include "escrow_controller.hpp"
 
 #include "../tools/base64.hpp"
@@ -279,6 +283,9 @@ static std::string slot_of(const EscrowTerms& terms, const EscrowMessage& messag
     return escrow_digest(nlohmann::json{ terms.order_id, terms.buyer_id, recipient, message.type, message.round, message.payload }.dump());
 }
 
+//-----------------------------------------------------------------------------
+// Outgoing messages
+
 // Encrypts a signed message and stores its chunks for flush()
 void EscrowController::seal(const std::string& slot, const std::string& recipient, const std::string& text, int64_t delay, int renewals) {
     const auto parts = nlohmann::json::parse(text);
@@ -384,6 +391,9 @@ void EscrowController::try_flush() {
     try { flush(interrupt); } catch(const std::exception&) {} // already stored, poll() sends it
 }
 
+//-----------------------------------------------------------------------------
+// Sessions
+
 void EscrowController::activate_if_ready(Row& row) {
     for(const auto& id : participants(row.terms)) {
         if(id != identity.id() && row.keys.value(id, "").empty()) return;
@@ -476,6 +486,9 @@ void EscrowController::drive(const std::string& ref, const std::function<std::ve
         sessions.erase(ref_of(row->terms)); // closes the escrow wallet
     }
 }
+
+//-----------------------------------------------------------------------------
+// Actions of the user
 
 std::string EscrowController::offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
     const std::string& seller_id, const EscrowArbiter& arbiter, int64_t created_at) {
@@ -663,6 +676,9 @@ std::string EscrowController::backup_seed(const std::string& ref, std::string& s
     }
 }
 
+//-----------------------------------------------------------------------------
+// Incoming messages
+
 bool EscrowController::receive_offer(const EscrowEnvelope& e) {
     const EscrowTerms terms = escrow_terms_from_json(nlohmann::json::parse(e.message.payload));
     if(terms.order_id != e.message.order_id || escrow_negotiation_hash(terms) != e.message.terms_hash) return true;
@@ -806,6 +822,9 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         [&] { acknowledge(*load(ref), e.message.sender_id, digest); }, reopen);
     return true;
 }
+
+//-----------------------------------------------------------------------------
+// Mailbox and poll()
 
 // Downloads what is new in the mailbox. Chunks are stored as they arrive, failures back off.
 bool EscrowController::fetch(const std::function<bool()>& interrupted) {
@@ -962,6 +981,9 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     deadline = 0;
     return ok;
 }
+
+//-----------------------------------------------------------------------------
+// Errors and the list for the window
 
 void EscrowController::set_error(const std::string& ref, const std::string& error) {
     const auto name = split(ref);

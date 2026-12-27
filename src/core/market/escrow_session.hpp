@@ -132,10 +132,13 @@ public:
 
 private:
     enum class Step { NeedConfirm, NeedExport, WaitPeer, NeedCreate, NeedSubmit, WaitDone, Done, Void };
-    struct Slot { uint32_t round = 0; std::string payload; };
+    struct Slot { uint32_t round = 0; std::string payload; }; // the latest message of one kind
+    // One try to pay out. round counts the tries of a path, a higher one replaces a lower one
     struct Attempt {
         EscrowPath path = EscrowPath::Release;
-        uint32_t round = 0, seen = 0, reopens = 0;
+        uint32_t round = 0;
+        uint32_t seen = 0;               // buyer and seller: round of the other side's open that the opener knew of, 0 = none
+        uint32_t reopens = 0;            // new rounds after the other wallet could not sign, at most 3
         EscrowRole winner = EscrowRole::Seller;
         uint64_t total = 0;
         Step step = Step::Void;
@@ -175,7 +178,8 @@ private:
     Clock clock;
     std::string hash;
     State state;
-    bool dirty = false, broken = false;
+    bool dirty = false;  // state changed since the last persist
+    bool broken = false; // storing failed half way, only restore() helps
     bool balance_current = false; // a saved balance has to be checked again after a restart
     uint64_t locked = 0; // deposits without 10 confirmations, as of the last refresh_balance()
     bool not_accepted = false; // a node we can reach refused our signed payout

@@ -45,6 +45,8 @@ public:
 	    PaymentCoin payment_coin, DeliveryOption delivery_option, const std::string& notes,
 	    const std::vector<OrderItem>& items);
 	~Order();
+	// listings: the records that get_payment_choice() checked. Empty (escrow switched off) downloads
+	// them now and asks for no minimum total
 	void create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option = PaymentOption::Escrow, const OrderListings& listings = {});
 	void set_signer(order_seal::Signer signer); // required by create_order
 	void set_verifier(order_seal::Verifier verifier); // without it, no signed key of a seller is recognized

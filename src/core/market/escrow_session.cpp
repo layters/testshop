@@ -1,3 +1,7 @@
+// EscrowSession: the state machine of one escrow order. In this file: parsing of the message
+// payloads, terms and fees, storage and crash recovery, setup, payouts, incoming messages,
+// user decisions, status(). advance() is the loop that moves the order forward.
+
 #include "escrow_session.hpp"
 
 #include "../crypto/sha256.hpp"
