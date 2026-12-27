@@ -148,6 +148,9 @@ void ValueLoader::run(bool is_first) {
         lock.lock();
         if (in_background) --background_requests;
         if (stopped) break;
+        // Only the first worker can retry a failed connection. It cannot
+        // check the queue until we release the lock after requeuing the key.
+        if (!sent && !is_first) cv.notify_all();
 
         if (item.ticket) {
             if (sent) {
