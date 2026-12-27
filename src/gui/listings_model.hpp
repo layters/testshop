@@ -3,6 +3,8 @@
 #ifndef LISTINGS_MODEL_HPP_NEROSHOP
 #define LISTINGS_MODEL_HPP_NEROSHOP
 
+#include <map>
+
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QHash>
@@ -76,6 +78,8 @@ private:
         QVariantMap listing;
         qint64 date = 0; // For sorting
         int position = 0; // Position of the key in the search result
+        double amount = 0;
+        QString unconvertedCurrency; // Empty for comparable prices
         QStringList ratingKeys;
         QVariantMap ratings; // By key
         bool ratingsRequested = false;
@@ -83,6 +87,8 @@ private:
 
     void reload(); // Forgets the old results
     void cancelAll();
+    bool sortsByPrice() const;
+    void updatePrice(Row& row);
     void sort();
     bool isBefore(const Row& a, const Row& b) const;
     QStringList findKeys() const;
@@ -104,6 +110,7 @@ private:
     int sorting = static_cast<int>(EnumWrapper::Sorting::SortNone);
 
     bool complete = false;
+    std::map<QString, double> priceRates; // Shared by sorted rows and later arrivals
     QVector<Row> rows; // Sorted. May contain more than the limit
     int visibleCount = 0;
     QHash<QString, int> positions; // The keys of all listings in the search result
