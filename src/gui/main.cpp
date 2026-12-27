@@ -176,6 +176,7 @@ int main(int argc, char *argv[])
     // TableModel
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
+    qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);

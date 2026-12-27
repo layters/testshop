@@ -10,6 +10,7 @@
 #include <QByteArray>
 #include <QHash>
 #include <QQmlParserStatus>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -45,6 +46,31 @@ private:
     explicit ListingsLoader(QObject * parent);
 
     ValueLoader loader;
+};
+
+// The detail page may outlive the delegate that opened it.
+class ProductRatings : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString listingUuid MEMBER listingUuid NOTIFY listingUuidChanged)
+    Q_PROPERTY(QVariantList ratings READ ratings NOTIFY ratingsChanged)
+public:
+    explicit ProductRatings(QObject * parent = nullptr);
+    ~ProductRatings() override;
+    QVariantList ratings() const { return entries.values(); }
+
+signals:
+    void listingUuidChanged();
+    void ratingsChanged();
+
+private:
+    void cancel();
+    void reload();
+    bool update(const QString& key, const QByteArray& value);
+    void onLoaded(const QString& key, const QByteArray& value, bool lost);
+
+    QString listingUuid;
+    QSet<QString> keys;
+    QVariantMap entries;
 };
 
 // A list of listings that fills up while they are being loaded. The delegates get each listing as "modelData"
@@ -102,7 +128,6 @@ private:
     void sort();
     bool isBefore(const Row& a, const Row& b) const;
     QStringList findKeys() const;
-    static QStringList findRatingKeys(const QString& listingUuid);
     void onLoaded(const QString& key, const QByteArray& value, bool lost);
     void setListing(const QString& key, const QByteArray& value);
     void setRating(const QString& key, const QByteArray& value);
