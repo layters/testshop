@@ -1,16 +1,14 @@
 #include "wallet_node_provider.hpp"
 
 #include "../core/wallet/wallet.hpp" // WalletNetworkType, WalletNetworkPortMap
-#include "../core/tools/string.hpp"  // string_tools::contains
+#include <algorithm>
 #include "../core/tools/script.hpp"  // neroshop::Script::get_table_string
 #include "../core/settings.hpp"      // lua_state
-#include "settings_manager.hpp"      // SettingsManager
 
 #include <QCoreApplication> // QCoreApplication::aboutToQuit
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QMutexLocker>
 #include <QUrl>
 
@@ -28,13 +26,6 @@ WalletNodeProvider::WalletNodeProvider(QObject* parent) : QObject(parent) {
             m_updateTimer.stop();
             disconnect(&m_updateTimer, nullptr, this, nullptr);
         }
-    });
-    
-    // Load last selected node from QSettings
-    QString lastSelectedNode = SettingsManager::instance().getString("monero/daemon/last_selected_node");
-    // Use QTimer::singleShot(0, ...) to defer signal emission until object fully constructed and event loop running
-    QTimer::singleShot(0, this, [this, lastSelectedNode]() {
-        setLastSelectedNode(lastSelectedNode); // signal emitted here
     });
 }
 
@@ -59,7 +50,7 @@ void WalletNodeProvider::startUpdates(int updateIntervalMs) {
     connect(&m_updateTimer, &QTimer::timeout, this, &WalletNodeProvider::fetchNodes, Qt::QueuedConnection);
     m_updateTimer.start();
 
-    fetchNodes(); // initial fetch
+    if (networkType != WalletNetworkType::Mainnet) fetchNodes();
 }
 
 //-----------------------------------------------------------------------------
@@ -67,9 +58,9 @@ void WalletNodeProvider::startUpdates(int updateIntervalMs) {
 void WalletNodeProvider::handleNetworkReply(QNetworkReply* reply) {
     if (!reply) return;
     const QUrl url = reply->request().url();
-    if (url.host().contains("monero-ban-list")) {
+    if (url.host() == "raw.githubusercontent.com") {
         onBannedNodesReply(reply);
-    } else if (url.host().contains("monero.fail")) {
+    } else if (url.host() == "monero.fail") {
         onNodesReply(reply);
     } else {
         reply->deleteLater();
@@ -101,15 +92,6 @@ void WalletNodeProvider::setLoadingNodes(bool loading) {
 }
 
 //-----------------------------------------------------------------------------
-
-void WalletNodeProvider::setLastSelectedNode(const QString &node) {
-    if (m_lastSelectedNode != node) {
-        m_lastSelectedNode = node;
-        emit lastSelectedNodeChanged();
-    }
-}
-
-//-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
 QVariantList WalletNodeProvider::getNodes() const {
@@ -132,12 +114,6 @@ QString WalletNodeProvider::getCoinName() const {
 }
 
 //-----------------------------------------------------------------------------
-
-QString WalletNodeProvider::getLastSelectedNode() const {
-    return m_lastSelectedNode;
-}
-
-//-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
 void WalletNodeProvider::onBannedNodesReply(QNetworkReply* reply) {
@@ -145,10 +121,11 @@ void WalletNodeProvider::onBannedNodesReply(QNetworkReply* reply) {
         reply->deleteLater();
         processBannedNodesData(data);
         emit bannedNodesUpdated();
+        fetchNodes();
 }
 
 void WalletNodeProvider::onNodesReply(QNetworkReply* reply) {
-        QByteArray data = reply->readAll();
+        QByteArray data = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
         reply->deleteLater();
         processNodesData(data);
         setLoadingNodes(false); // loading done
@@ -183,7 +160,7 @@ void WalletNodeProvider::processBannedNodesData(const QByteArray& data) {
         if (commentIndex != -1)
             addr = addr.left(commentIndex).trimmed();
             
-        bannedNodes.insert(addr);//std::cout << addr.toStdString() << std::endl;
+        bannedNodes.insert(addr.toLower());
     }
     
     QMutexLocker locker(&m_mutex);
@@ -191,36 +168,25 @@ void WalletNodeProvider::processBannedNodesData(const QByteArray& data) {
 }
 
 void WalletNodeProvider::processNodesData(const QByteArray& data) {
-    QJsonParseError error;
-    QJsonDocument jsonDoc = QJsonDocument::fromJson(data, &error);
-    // Use fallback nodes if we fail to get the nodes from the url
-    auto defaultNodes = [this]() -> QVariantList {
-        QVariantList nodeList;
-        std::string networkTypeStr = Wallet::get_network_type_as_string();
-        std::vector<std::string> nodeTable = neroshop::Script::get_table_string(neroshop::lua_state, m_coinName.toStdString() + ".nodes." + networkTypeStr); // Get monero nodes from settings.lua////std::cout << "lua_query: " << coin.toStdString() + ".nodes." + network_type << std::endl;
-        for(auto strings : nodeTable) {
-            nodeList << QString::fromStdString(strings);
-        }
-        return nodeList;
-    };
-    if (error.error != QJsonParseError::NoError) {
-        QVariantList nodes = defaultNodes();
-        {
-            QMutexLocker locker(&m_mutex);
-            m_nodes = std::move(nodes);
-        } // <--- unlock mutex here
-        return;
-    }
-    
-    // Get wallet network ports
-    WalletNetworkType networkType = Wallet::get_network_type();
-    auto networkPorts = WalletNetworkPortMap[networkType];
+    // Invalid JSON yields a null document and the same empty object as a missing directory.
+    const auto jsonDoc = QJsonDocument::fromJson(data);
+    const auto& networkPorts = WalletNetworkPortMap.at(Wallet::get_network_type());
     // Get banned wallet nodes
     QSet<QString> bannedNodes;
     {
         QMutexLocker locker(&m_mutex);
         bannedNodes = m_bannedNodes;
     } // <--- unlock mutex here
+    auto allowed = [&](const QString& address) {
+        const QUrl url(address.contains("://") ? address : "http://" + address);
+        const auto port = std::to_string(url.port());
+        return url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty() &&
+               (url.scheme() == "http" || url.scheme() == "https") &&
+               (url.path().isEmpty() || url.path() == "/") && !url.hasQuery() && !url.hasFragment() &&
+               std::find(networkPorts.begin(), networkPorts.end(), port) != networkPorts.end() &&
+               !bannedNodes.contains(url.host());
+    };
+
     // Get wallet nodes from the JSON
     QJsonObject rootObj = jsonDoc.object(); // {}
     QJsonObject coinObj = rootObj.value(m_coinName).toObject(); // "monero": {}, "wownero": {}
@@ -230,16 +196,7 @@ void WalletNodeProvider::processNodesData(const QByteArray& data) {
     foreach(const QString& key, clearnetObj.keys()) {//for (const auto monero_nodes : clearnetObj) {
         QJsonObject nodeJsonObj = clearnetObj.value(key).toObject();//QJsonObject nodeJsonObj = monero_nodes.toObject();
         QVariantMap nodeObj; // Create an object for each row
-        if(string_tools::contains_substring(key.toStdString(), networkPorts)) {
-            QUrl url(key); // e.g. "http://123.45.67.89:18081" or "https://[2001:db8::1]:18081"
-            if (url.isValid()) {
-                QString ipAddress = url.host();  // Extracts the IP without scheme or port            
-                if (bannedNodes.contains(ipAddress)) {
-                    std::cout << "Banned: " << ipAddress.toStdString() << std::endl;
-                    continue; // skip banned IPs
-                }
-            }
-        
+        if (allowed(key)) {
             nodeObj.insert("address", key);
             nodeObj.insert("available", nodeJsonObj.value("available").toBool());//std::cout << "available: " << nodeJsonObj.value("available").toBool() << "\n";
             nodeObj.insert("datetime_checked", nodeJsonObj.value("datetime_checked").toString());//std::cout << "datetime_checked: " << nodeJsonObj.value("datetime_checked").toString().toStdString() << "\n";
@@ -262,6 +219,19 @@ void WalletNodeProvider::processNodesData(const QByteArray& data) {
     QVariantList nodes;
     for (const QVariantMap &node : nodeList) {
         nodes.append(node);
+    }
+    if (nodes.isEmpty()) {
+        const auto table = m_coinName.toStdString() + ".nodes." + Wallet::get_network_type_as_string();
+        for (const auto& address : Script::get_table_string(lua_state, table)) {
+            const auto text = QString::fromStdString(address);
+            if (!allowed(text)) continue;
+            QVariantMap node;
+            node.insert("address", text);
+            node.insert("available", false);
+            node.insert("last_height", 0);
+            node.insert("fallback", true);
+            nodes.append(node);
+        }
     }
     
     {

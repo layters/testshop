@@ -74,6 +74,11 @@ Popup {
         return nodeAddress(address, "").toLowerCase().replace(/^http:\/\//, "")
     }
 
+    function clearCustomNode() {
+        moneroNodeIPField.text = ""
+        moneroNodePortField.text = ""
+    }
+
     function connectRemoteNode(automatic) {
         if (!Wallet.opened || (automatic && manualConnection)) return
         const custom = !automatic && moneroNodeIPField.text.length > 0
@@ -134,7 +139,7 @@ Popup {
                     auto_sync: settingsDialog.moneroDaemonAutoSync,
                     node_type: settingsDialog.moneroNodeType,
                     executable: settingsDialog.monerodPath,
-                    last_selected_node: nodeAddress(moneroRemoteNodeList.selectedNode, ""),
+                    last_selected_node: nodeAddress(lastSelectedNode || moneroRemoteNodeList.selectedNode, ""),
                 },
                 wallet: {
                     balance_display: balanceDisplayBox.currentText,//currentIndex,
@@ -195,7 +200,8 @@ Popup {
         Settings.setBool("monero/daemon/auto_sync", settingsDialog.moneroDaemonAutoSync);
         Settings.setInt("monero/daemon/node_type", settingsDialog.moneroNodeType);
         Settings.setString("monero/daemon/executable", settingsDialog.monerodPath);
-        Settings.setString("monero/daemon/last_selected_node", settings_obj.monero.daemon.last_selected_node)
+        lastSelectedNode = settings_obj.monero.daemon.last_selected_node
+        Settings.setString("monero/daemon/last_selected_node", lastSelectedNode)
 
         // Monero wallet group
         Settings.setString("monero/wallet/balance_display", balanceDisplayBox.currentText);
@@ -1107,8 +1113,6 @@ Item {
                 NeroshopComponents.NodeList {
                     id: moneroRemoteNodeList
                     anchors.fill: parent
-                    property int lastSelectedIndex: model.findIndex(function(item){ return item.address === settingsDialog.lastSelectedNode })
-                    currentIndex: (lastSelectedIndex != -1) ? lastSelectedIndex : 0
                 }
             }
                 RowLayout {
@@ -1173,39 +1177,13 @@ Item {
                                 messageBox.open()
                                 return
                             }
-                            let remoteNodeArray = moneroRemoteNodeList.model
-                            if (!Array.isArray(remoteNodeArray)) return;
-                            
-                            
-                            let isDuplicate = remoteNodeArray.some(item => {
-                                if (typeof item === "string") {
-                                    return item === address;
-                                } else {
-                                    return item.address === address;
-                                }
-                            });
-                            
-                            if(isDuplicate) {
-                                console.log(address + " has already been added to node list")
-                                return
-                            }
-                            
-                            if(typeof remoteNodeArray[0] === "string") {
-                                remoteNodeArray.push(address)
-                            } else {
-                                remoteNodeArray.push({
-                                    available: false,
-                                    address: address,
-                                    last_height: "- -"
-                                })
-                            }
-                            moneroRemoteNodeList.model = remoteNodeArray
-                            moneroRemoteNodeList.currentIndex = moneroRemoteNodeList.count - 1
-                            moneroRemoteNodeList.list.positionViewAtIndex(moneroRemoteNodeList.currentIndex, ListView.Contain)
+                            const list = moneroRemoteNodeList
+                            settingsDialog.lastSelectedNode = address
+                            if (list.customNodes.indexOf(address) < 0)
+                                list.customNodes = list.customNodes.concat([address])
+                            list.restoreSelection()
                             settingsDialog.save()
-                            
-                            moneroNodeIPField.text = ""
-                            moneroNodePortField.text = ""
+                            settingsDialog.clearCustomNode()
                         }
                         MouseArea {
                             anchors.fill: parent
