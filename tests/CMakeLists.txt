@@ -602,6 +602,15 @@ if(Qt5_FOUND)
     target_link_libraries(${test_search_query} Qt5::Core)
     target_compile_definitions(haveno_price_test PRIVATE NEROSHOP_USE_QT)
     target_link_libraries(haveno_price_test Qt5::Network)
+
+    add_executable(price_source_test price_source_test.cpp
+        ${NEROSHOP_CORE_SRC_DIR}/price_api/currency_converter.cpp
+        ${NEROSHOP_GUI_SRC_DIR}/settings_manager.cpp
+        ${NEROSHOP_GUI_SRC_DIR}/currency_rate_provider.cpp)
+    target_compile_definitions(price_source_test PRIVATE NEROSHOP_USE_QT)
+    target_link_libraries(price_source_test Qt5::Qml Qt5::Concurrent ${fmt_src})
+    add_test(NAME price_source_test COMMAND price_source_test)
+    set_tests_properties(price_source_test PROPERTIES TIMEOUT 10)
 endif()
 endif()
 # refer to https://doc.qt.io/qt-5/cmake-get-started.html

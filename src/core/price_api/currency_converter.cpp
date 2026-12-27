@@ -10,6 +10,7 @@
 #include "haveno/haveno.hpp"
 #include "kraken/kraken.hpp"
 
+#include <atomic>
 #include <cmath>
 
 #include "../tools/logger.hpp"
@@ -17,6 +18,9 @@
 #include "currency_map.hpp" // neroshop::CurrencyMap
 
 namespace neroshop {
+namespace {
+std::atomic<bool> prefer_haveno{false};
+}
 //-------------------------------------------------------
 //-------------------------------------------------------
 std::string Converter::json_string ("");
@@ -60,8 +64,12 @@ std::unique_ptr<neroshop::PriceApi> Converter::make_price_source(PriceSource sou
     return nullptr;
 }
 //-------------------------------------------------------
+void Converter::set_preferred_source(const std::string& name) {
+    prefer_haveno = (name == "Haveno");
+}
+//-------------------------------------------------------
 double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
-    const std::vector<neroshop::PriceSource> sources{
+    std::vector<neroshop::PriceSource> sources{
         neroshop::PriceSource::CoinMarketCap,
         neroshop::PriceSource::CoinGecko,
         neroshop::PriceSource::CryptoWatch,
@@ -71,8 +79,8 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
         neroshop::PriceSource::Fawazahmed0,
         // Exchanges
         neroshop::PriceSource::Kraken,
-        neroshop::PriceSource::Haveno,
     };
+    sources.insert(prefer_haveno ? sources.begin() : sources.end(), PriceSource::Haveno);
 
     for (const auto source : sources) {
         const auto price = make_price_source(source)->price(from, to);
