@@ -14,23 +14,29 @@ app = QGuiApplication(sys.argv[:1])
 SIZE = (540, 640)
 
 
-def status_messages():
-    """Include the worker's literals and fragments as well as assembled scenario text."""
-    texts = {e["state"] for case in SCENARIOS.values() for e in case["escrows"] if e["state"]}
+def status_messages(display):
+    """Check assembled examples against the actual status strings, including appended warnings."""
     market = ROOT / "src/core/market"
+    parts = {"buyer", "seller", "arbiter", "the ", " and the ", "release", "refund", "ruling"}
     for name in ("escrow_session.cpp", "escrow_session_adapter.cpp", "escrow_controller.cpp"):
         source = (market / name).read_text(encoding="utf-8")
-        assignments = re.findall(r"\.(?:text|state)\s*\+?=([^;]+);", source)
-        parts = {part for expr in assignments for part in re.findall(r'"([^"]+)"', expr) if " " in part}
-        assert parts, name
-        texts.update(parts)
-    return texts
+        assignments = re.findall(r'\.(?:text|state)\s*\+?=((?:"[^"]*"|[^";])+);', source)
+        literals = {part for expr in assignments for part in re.findall(r'"([^"]*)"', expr) if part}
+        assert literals, name
+        parts.update(literals)
+    parts.update(re.findall(r'constexpr char \w+\[\] = "([^"]+)"', display))
+    texts = {e["state"] for case in SCENARIOS.values() for e in case["escrows"] if e["state"]}
+    pattern = re.compile("(?:" + "|".join(map(re.escape, sorted(parts, key=len, reverse=True))) + ")+")
+    for text in texts:
+        assert pattern.fullmatch(text), text
+    return sorted(texts | {part for part in parts if any(c.isalpha() for c in part)})
 
 
 # A different sentence must never grant permission to ship, hide a warning or change a ruling.
 page = Page(ORDERS, SIZE)
 orders, = [item for item in page.items() if hasattr(item, "headline")]
-for text in status_messages():
+display = (ROOT / "src/core/market/escrow_text.hpp").read_text(encoding="utf-8")
+for text in status_messages(display):
     buyer = escrow("buyer", state=text, phase="funded", hint="release")
     seller = escrow("seller", state=text, phase="funded", hint="ship")
     assert orders.headline({"escrow": buyer}) == "Release payment only after your order arrives.", text
@@ -43,6 +49,13 @@ for text in status_messages():
         done = dict(row, phase="settled", finished=True)
         assert orders.thirdStep(dict(done, hint="ruling")) == "Dispute", text
         assert orders.thirdStep(dict(done, hint="")) == "Receive", text
+
+# Code explanations and retry descriptions keep their own lines on the card.
+reasons = re.findall(r'\{\s*"[^"]+",\s*"([^"]+)"\s*\}', display)
+assert reasons
+for reason in reasons:
+    row = escrow(error=reason, notice=reason + "; " + reason)
+    assert orders.warning({"escrow": row}) == "\n".join([reason] * 3), reason
 page.close()
 
 
