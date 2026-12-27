@@ -365,7 +365,7 @@ Page {
                             id: quantityBox
                             activeFocusOnTab: true
                             onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
-                            Accessible.name: qsTr("Quantity: %1").arg(value)
+                            Accessible.name: qsTr("Quantity") // the value is read from the value itself
                             anchors.horizontalCenter: parent.horizontalCenter//Layout.alignment: Qt.AlignHCenter//anchors.horizontalCenter: parent.horizontalCenter
                             from: 1; to: Math.max(1, stockStatusText.quantityPerOrder)
                             // one Tab stop: without this Tab moves on to the inner number, which says nothing
