@@ -314,6 +314,15 @@ int main() {
             CHECK(order_seal::agreed_public_key({ changed.dump(), old.dump() }, "seller", verify) == users["other"].public_key); // the older valid one
             CHECK(order_seal::agreed_public_key({ changed.dump(), again.dump() }, "seller", verify) == users["seller"].public_key);
         }
+        // Registration: the signature of the record, which the nodes check, has to cover the public_key_signature
+        nlohmann::json registered = nlohmann::json::parse(record("seller", users["seller"].public_key));
+        registered["created_at"] = "2026-12-26T00:00:00Z";
+        registered["signature"] = signer_of("seller")(get_signed_text(registered.dump())); // as Serializer::sign leaves it
+        CHECK(order_seal::sign_user_record(registered, signer_of("seller")));
+        CHECK(verify(get_signed_text(registered.dump()), "seller", registered["signature"].get<std::string>()));
+        CHECK(order_seal::agreed_public_key({ registered.dump() }, "seller", verify) == users["seller"].public_key);
+        registered.erase("public_key_signature");
+        CHECK(!verify(get_signed_text(registered.dump()), "seller", registered["signature"].get<std::string>()));
         auto unsigned_user = again;
         CHECK(!order_seal::sign_public_key(unsigned_user, nullptr));
     }

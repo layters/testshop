@@ -62,6 +62,10 @@ std::string agreed_public_key(const std::vector<std::string>& records, const std
 // Adds the public_key_signature, made with the user's spend key. False if it could not be made
 bool sign_public_key(nlohmann::json& user, const Signer& signer);
 
+// The same, and then signs the whole record again: that signature has to cover the public_key_signature
+// too, or the nodes reject the account
+bool sign_user_record(nlohmann::json& user, const Signer& signer);
+
 // Whether the texts that a list of orders shows look like what neroshop writes. Anybody can send an order, and a
 // date or a payment option that reads "paid, please ship" would be shown as if neroshop said so
 bool has_usual_labels(const nlohmann::json& order);

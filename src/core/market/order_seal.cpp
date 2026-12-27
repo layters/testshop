@@ -1,4 +1,5 @@
 #include "order_seal.hpp"
+#include "../protocol/p2p/signed_text.hpp"
 
 #include "../../neroshop_config.hpp" // NEROSHOP_RSA_DEFAULT_BITS
 #include "../crypto/rsa.hpp"
@@ -149,6 +150,13 @@ static std::string public_key_text(const nlohmann::json& user) {
 bool sign_public_key(nlohmann::json& user, const Signer& signer) {
     const std::string signature = signer ? signer(public_key_text(user)) : "";
     if(!signature.empty()) user["public_key_signature"] = signature;
+    return !signature.empty();
+}
+
+bool sign_user_record(nlohmann::json& user, const Signer& signer) {
+    if(!sign_public_key(user, signer)) return false;
+    const std::string signature = signer(get_signed_text(user.dump()));
+    if(!signature.empty()) user["signature"] = signature;
     return !signature.empty();
 }
 
