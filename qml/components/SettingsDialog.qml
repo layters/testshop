@@ -65,6 +65,7 @@ Popup {
         const settings_obj = {
             // general
             preferred_currency: currencyBox.currentText,
+            price_source: Settings.getString("price_source"),
             dark_theme: NeroshopComponents.Style.darkTheme,//(themeBox.currentText != "DefaultLight"),
             theme: themeBox.currentText,
             language: languageBox.currentText,//currentIndex,
@@ -474,6 +475,33 @@ Popup {
                             indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
                             color: "#f2f2f2"//(NeroshopComponents.Style.darkTheme) ? "#101010" : "#f0f0f0"
                             //textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                        }
+                    }
+                    // Price source
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: childrenRect.height
+                        Text {
+                            anchors.verticalCenter: priceSourceBox.verticalCenter
+                            text: qsTr("Price source:")
+                            color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+                        }
+
+                        NeroshopComponents.ComboBox {
+                            id: priceSourceBox
+                            anchors.right: parent.right
+                            width: settingsStack.comboBoxWidth
+                            model: [qsTr("Automatic"), "Haveno"]
+                            currentIndex: Settings.getString("price_source") === "Haveno" ? 1 : 0
+                            displayText: currentText
+                            onActivated: {
+                                // save() can run before the combo box has finished loading.
+                                Settings.setString("price_source", index === 1 ? "Haveno" : "Automatic")
+                                settingsDialog.save()
+                            }
+                            indicatorWidth: settingsStack.comboBoxButtonWidth
+                            indicatorDoNotPassBorder: settingsStack.comboBoxNestedButton
+                            color: "#f2f2f2"
                         }
                     }
                     // Hide homepage button

@@ -43,6 +43,9 @@ public:
     Q_INVOKABLE int getInt(const QString &key, int defaultValue = 0) const;
     Q_INVOKABLE bool getBool(const QString &key, bool defaultValue = false) const;
     
+signals:
+    void priceSourceChanged();
+
 private:
     explicit SettingsManager(QObject *parent = nullptr);
     QJsonObject m_jsonObject;
