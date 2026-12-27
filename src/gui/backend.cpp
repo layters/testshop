@@ -296,11 +296,17 @@ int neroshop::Backend::getSubCategoryIdByName(const QString& subcategory_name) c
 int neroshop::Backend::getCategoryProductCount(int category_id) const {
     db::Sqlite3 * database = neroshop::get_database();
 
-    std::string query = "SELECT COUNT(*) FROM (SELECT DISTINCT search_term, key FROM mappings WHERE search_term = ?)";
-    std::string category = get_category_name_by_id(category_id);
+    const std::string category = get_category_name_by_id(category_id);
+    // Predefined names have words to search for. An unknown ID maps to the empty string.
+    if(category.empty() || category.find('"') != std::string::npos) {
+        return database->get_integer_params(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT search_term, key FROM mappings WHERE search_term = ?)", { category });
+    }
 
-    int category_product_count = database->get_integer_params(query, { category });
-    return category_product_count;
+    // MATCH narrows the scan. Keep equality since the index folds case and stems words.
+    return database->get_integer_params(
+        "SELECT COUNT(*) FROM (SELECT DISTINCT search_term, key FROM mappings "
+        "WHERE search_term MATCH ?2 AND search_term = ?1)", { category, '"' + category + '"' });
 }
 //----------------------------------------------------------------
 bool neroshop::Backend::hasSubCategory(int category_id) const {
@@ -822,20 +828,26 @@ QVariantList neroshop::Backend::getSellerRatings(const QString& user_id) {
 QString neroshop::Backend::getDisplayNameByUserId(const QString& user_id) {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is NULL");
-    std::string key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1;", { user_id.toStdString() });
-    if(key.empty()) return user_id; // Key will never be empty as long as it exists in DHT + database
+    // Addresses and account keys are single tokens. Keep the exact checks because
+    // the index folds case, and take the first matching row as before.
+    const auto isToken = [](const std::string& value) {
+        return !value.empty() && value.size() <= 128 &&
+            value.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos;
+    };
 
-    std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { key });
-    if(!display_name.empty()) {
-        return QString::fromStdString(display_name);
-    }
-    // If the display name happens to be empty then it means the user's account (DHT) key is lost or missing
-    // or more often than not it is because the user did not set a display name, so deleting the key from the database for this reason is stupid, dangerous, and will have unintended consequences
-    // so its best to just return the user_id
-    if(display_name.empty()) {
-        // do nothing
-    }
-    return user_id;
+    const std::string id = user_id.toStdString();
+    const std::string key = isToken(id)
+        ? database->get_text_params("SELECT key FROM mappings WHERE search_term MATCH ?2 "
+            "AND search_term = ?1 AND content = 'user' ORDER BY rowid LIMIT 1", { id, '"' + id + '"' })
+        : database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1", { id });
+    if(key.empty()) return user_id;
+
+    const std::string display_name = isToken(key)
+        ? database->get_text_params("SELECT search_term FROM mappings WHERE key MATCH ?2 AND key = ?1 "
+            "AND LENGTH(search_term) <= 30 AND content = 'user' ORDER BY rowid LIMIT 1", { key, '"' + key + '"' })
+        : database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 "
+            "AND LENGTH(search_term) <= 30 AND content = 'user'", { key });
+    return display_name.empty() ? user_id : QString::fromStdString(display_name);
 }
 
 QString neroshop::Backend::getKeyByUserId(const QString& user_id) { // not currently in use

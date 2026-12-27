@@ -96,6 +96,8 @@ Page {
                     id: categoryRepeater
                     model: Backend.getCategoryList()
                     delegate: Rectangle {
+                        id: categoryTile
+                        readonly property int listingCount: Backend.getCategoryProductCount(modelData.id)
                         implicitWidth: 150//200
                         implicitHeight: 90//implicitWidth / 2
                         color: NeroshopComponents.Style.getColorsFromTheme()[1]
@@ -137,7 +139,7 @@ Page {
                             radius: 5
                             border.color: "#ffffff"
                             Text {
-                                text: Backend.getCategoryProductCount(modelData.id) // Number of products that fall under this particular category
+                                text: categoryTile.listingCount
                                 color: "#ffffff"
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 anchors.verticalCenter: parent.verticalCenter
@@ -145,7 +147,7 @@ Page {
                         }
                         MouseArea { 
                             Accessible.role: Accessible.Button
-                            Accessible.name: qsTr("%1, %2 listings").arg(qsTr(modelData.name)).arg(Backend.getCategoryProductCount(modelData.id))
+                            Accessible.name: qsTr("%1, %2 listings").arg(qsTr(modelData.name)).arg(categoryTile.listingCount)
                             Accessible.onPressAction: clicked(null)
                             activeFocusOnTab: true
                             onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
