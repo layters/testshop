@@ -3,6 +3,7 @@
 // Real code under test: controller, envelope (AES-GCM + RSA-OAEP, chunking), sqlite storage.
 
 #include "core/market/escrow_worker.hpp"
+#include "core/market/escrow_text.hpp"
 #include "core/market/order_store.hpp"
 #include "core/protocol/transport/put_result.hpp"
 #include "core/crypto/rsa.hpp"
@@ -378,6 +379,14 @@ int main() {
     CHECK(buyer.escrow->find("o2")->terms.arbiter_fee == 10000); // 0.5%
     round();
     CHECK(arbiter.stage("o2") == "none"); // nothing for the arbiter before the seller agrees
+    // A saved refusal must disappear once the seller has corrected the settings.
+    CHECK(sqlite3_exec(seller.db, "UPDATE escrow_session SET error = "
+        "'the arbiter or fee address in this offer is not the one configured here' WHERE order_id = 'o2';",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_changes(seller.db) == 1);
+    CHECK(seller.escrow->find("o2")->error.empty());
+    CHECK(escrow_text::explain("the arbiter or fee address in this offer is not the one configured here")
+        .find("This offer names a different arbiter") == 0);
     CHECK(seller.escrow->accept("o2").empty());
     round();
     CHECK(arbiter.stage("o2") == "offered");

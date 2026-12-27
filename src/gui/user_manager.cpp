@@ -8,6 +8,7 @@
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
 #include "../core/market/escrow_session_adapter.hpp"
+#include "../core/market/escrow_text.hpp"
 #include "../core/database/database.hpp"
 #include "../core/market/order_seal.hpp"
 #include "../core/wallet/monero/signature.hpp"
@@ -432,9 +433,9 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("stage", QString::fromStdString(record.stage));
         object.insert("state", QString::fromStdString(record.status.state));
         object.insert("address", QString::fromStdString(record.status.address));
-        object.insert("alarm", QString::fromStdString(record.status.alarm));
-        object.insert("error", QString::fromStdString(error != snapshot.errors.end() ? error->second : record.error));
-        object.insert("notice", QString::fromStdString(record.status.notice));
+        object.insert("alarm", QString::fromStdString(escrow_text::explain(record.status.alarm)));
+        object.insert("error", QString::fromStdString(escrow_text::explain(error != snapshot.errors.end() ? error->second : record.error)));
+        object.insert("notice", QString::fromStdString(escrow_text::explain_notice(record.status.notice)));
         object.insert("needs_confirmation", record.status.needs_confirmation);
         object.insert("phase", QString::fromStdString(record.status.phase));
         QVariantList actions;
@@ -455,16 +456,16 @@ QString neroshop::UserManager::escrowError(const QString& order_id) const {
     if (!escrow_worker) return "";
     const EscrowSnapshot snapshot = escrow_worker->snapshot();
     const auto it = snapshot.errors.find(order_id.toStdString());
-    return it != snapshot.errors.end() ? QString::fromStdString(it->second) : QString();
+    return it != snapshot.errors.end() ? QString::fromStdString(escrow_text::explain(it->second)) : QString();
 }
 //----------------------------------------------------------------
 QString neroshop::UserManager::submitEscrow(const QString& order_id, EscrowWorker::Action action) {
-    if (!escrow_worker) return "escrow is switched off";
-    return escrow_worker->submit(order_id.toStdString(), std::move(action)) ? "" : "still processing the last action";
+    if (!escrow_worker) return "Escrow is turned off, so nothing was sent.";
+    return escrow_worker->submit(order_id.toStdString(), std::move(action)) ? "" : "Still working on your last action. Wait a moment.";
 }
 //----------------------------------------------------------------
 QString neroshop::UserManager::escrowOpen(const QString& order_id) {
-    if (!_user) return "not logged in";
+    if (!_user) return "You are not logged in. Log in and try again.";
     // Purchases are stored locally, so this does not touch the network
     nlohmann::json order;
     sqlite3_stmt * stmt = nullptr;
@@ -479,13 +480,13 @@ QString neroshop::UserManager::escrowOpen(const QString& order_id) {
         }
     }
     sqlite3_finalize(stmt);
-    if (order.is_null()) return "order not found";
+    if (order.is_null()) return "This order was not found on this computer, so escrow was not opened.";
     try {
         const std::string option = order.at("payment_option").get<std::string>();
-        if (option != "Escrow" && option != "Multisig") return "this order does not use escrow";
-        if (!order.contains("signature")) return "this order was placed before orders were signed, escrow needs a new order";
+        if (option != "Escrow" && option != "Multisig") return "This order does not use escrow.";
+        if (!order.contains("signature")) return "This order is too old for escrow. Do not pay through it, place a new order.";
         const uint64_t amount = order.at("total_piconero").get<uint64_t>();
-        if (amount == 0) return "the order has no total";
+        if (amount == 0) return "This order has no total, so escrow was not opened. Place a new order.";
         const std::string seller_id = order.at("items").at(0).at("seller_id").get<std::string>();
         const EscrowMode mode = option == "Escrow" ? EscrowMode::TwoOfThree : EscrowMode::TwoOfTwo;
         const EscrowArbiter arbiter = configured_escrow_arbiter();
@@ -495,7 +496,7 @@ QString neroshop::UserManager::escrowOpen(const QString& order_id) {
             return c.offer(id, amount, mode, seller_id, arbiter, created_at);
         });
     } catch (const std::exception&) {
-        return "the stored order is damaged";
+        return "The saved order is damaged, so escrow was not opened. Place a new order.";
     }
 }
 //----------------------------------------------------------------
@@ -570,7 +571,7 @@ Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_a
     if (experimental_escrow_enabled()) { // again, the page may be old
         choice = paymentChoice();
         if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
-        if (!choice.allows(option)) return "a seller in your cart does not accept this payment option";
+        if (!choice.allows(option)) return "A seller in your cart does not accept this payment option. Choose another one.";
     }
     _user->create_order(shipping_address.toStdString(), option, choice.listings);
     emit cartQuantityChanged();

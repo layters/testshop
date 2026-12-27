@@ -274,7 +274,9 @@ Open the order in **Orders** and follow the next step on its card. Expand **Deta
 ### Fees and extra payments
 - The network fee comes out of the payout or refund. On a fully paid order with an arbiter, the arbiter also gets 0.5% of the **order price**, even on a refund or when there's no dispute. Check **Details** on older orders. Some charge this fee only after a ruling.
 - If the buyer paid too little, the only possible payout is a refund. There's no arbiter fee. The deposit still needs to cover the network fee.
-- If the unlocked balance exceeds the order price by **0.001 XMR or more** when the payout is prepared, the extra goes back to the buyer with the payout. Smaller amounts stay locked. Funds that arrive late or are still locked can also be lost. Check any warning before confirming a payout.
+- If the unlocked balance exceeds the order price by **0.001 XMR or more** when the payout is prepared, the extra goes back to the buyer with the payout. Smaller amounts stay in escrow for good.
+- The payout excludes funds that are still locked when it's prepared or arrive later. Once the order is settled, those funds can't be recovered.
+- While **0.001 XMR or more** is still arriving, the buyer can't release the funds. If a refund or a ruling for the buyer would leave that much behind, neroshop asks the buyer to confirm. A ruling for the seller goes ahead without waiting for those funds or asking the buyer.
 
 ### Changes that apply even when escrow is off
 - Orders are signed by the buyer, and nodes reject an order whose signature does not verify. Orders in the old format are still shown, marked as unsigned.
