@@ -225,6 +225,16 @@ GridView {
             }
                                 
             Column {
+                id: prices
+                readonly property bool inXmr: String(modelData.currency).toUpperCase() === "XMR"
+                readonly property real amount: Number(modelData.price)
+                readonly property string fiatCode: inXmr ? "USD" : modelData.currency
+                readonly property var converted: {
+                    if (amount === 0) return 0
+                    const rate = CurrencyExchangeRates.getXmrPrice(fiatCode)
+                    if (rate <= 0 || !isFinite(rate)) return null
+                    return inXmr ? amount * rate : amount / rate
+                }
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter////Layout.fillWidth: true
                 spacing: 5//10
                 Row {
@@ -242,14 +252,10 @@ GridView {
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
                         Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
-                        text: {
-                            if(modelData.currency == "XMR") {
-                                return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
-                            }
-                            return CurrencyExchangeRates.convertToXmr(Number(modelData.price), modelData.currency).toFixed(Backend.getCurrencyDecimals("XMR")) // TODO: allow users to specificy their preferred number of digits
-                        }
+                        readonly property var value: prices.inXmr ? prices.amount : prices.converted
+                        text: value === null ? "" : value.toFixed(Backend.getCurrencyDecimals("XMR"))
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                        visible: (settingsDialog.catalogPriceBox.currentIndex == 1) ? false : true//!settingsDialog.hideProductDetails
+                        visible: prices.converted === null ? prices.inXmr : settingsDialog.catalogPriceBox.currentIndex !== 1
                         anchors.verticalCenter: moneroSymbol.verticalCenter
                         font.bold: true
                         font.pointSize: 16
@@ -282,22 +288,13 @@ GridView {
                         }                        
                     ]
                     state: (!settingsDialog.gridDetailsAlignCenter) ? "left" : "centered"
-                    text: {
-                        if(modelData.currency == "XMR") {
-                            let fiatCode = "USD"
-                            let xmrAmount = modelData.price // how much XMR this listing is worth
-                            let rate = CurrencyExchangeRates.getXmrPrice(fiatCode) // 1 XMR = ? target fiat currency
-                            let fiatPrice = xmrAmount * rate;
-                            return qsTr("%1%2 %3").arg(Backend.getCurrencySign(fiatCode))
-                                .arg(fiatPrice.toFixed(Backend.getCurrencyDecimals(fiatCode)))
-                                .arg(fiatCode)
-                        }
-                        return qsTr("%1%2 %3").arg(Backend.getCurrencySign(modelData.currency)).arg(Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))).arg(modelData.currency)
-                    }
+                    readonly property var value: prices.inXmr ? prices.converted : prices.amount
+                    text: value === null ? "" : qsTr("%1%2 %3").arg(Backend.getCurrencySign(prices.fiatCode))
+                        .arg(value.toFixed(Backend.getCurrencyDecimals(prices.fiatCode))).arg(prices.fiatCode)
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                     font.bold: !priceMonero.visible ? true : false
                     font.pointSize: !priceMonero.visible ? 16 : Qt.application.font.pointSize
-                    visible: (settingsDialog.catalogPriceBox.currentIndex == 2) ? false : true//!settingsDialog.hideProductDetails
+                    visible: prices.converted === null ? !prices.inXmr : settingsDialog.catalogPriceBox.currentIndex !== 2
                     readOnly: true
                     selectByMouse: true
                     background: Rectangle {
