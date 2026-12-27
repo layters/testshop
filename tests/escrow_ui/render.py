@@ -34,9 +34,9 @@ from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, PAY_AMOUNT, SCENARIOS, SE
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ROOT / "qml/pages/subpages/OrdersPage.qml"
 CHECKOUT = ROOT / "qml/pages/OrderCheckoutPage.qml"
-ESCROW = "Escrow, 2-of-3 with an arbiter (experimental)"
-MULTISIG = "Multisig, 2-of-2, no arbiter (experimental)"
-DIRECT = "Finalize, pay the seller directly"
+ESCROW = "Escrow with an arbiter"
+MULTISIG = "Escrow without an arbiter"
+DIRECT = "Pay the seller directly"
 HOST = """
 import QtQuick 2.12
 import QtQuick.Controls 2.12
@@ -225,6 +225,9 @@ def main():
             page.click("I saved it")
         record("orders_" + scenario + "_light_narrow", page)
         page.close()
+    page = Page(CHECKOUT, (540, 640), dark=False)
+    record("checkout_light_narrow", page)
+    page.close()
 
     # What a click on each dangerous action does (first click only)
     clicks = {
@@ -275,7 +278,7 @@ def main():
         report["checkout_2of3" + suffix].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
         page.click(MULTISIG)
         record("checkout_2of2" + suffix, page)
-        page.click("Place order")
+        assert not page.button("Place order")
         record("checkout_2of2_after_click" + suffix, page)
         report["checkout_2of2_after_click" + suffix]["calls_after_one_click"] = list(page.user.calls)
         page.click("I accept that the money can be locked forever")
@@ -308,23 +311,29 @@ def main():
             page = Page(CHECKOUT, size, refused=refused, problem=problem)
             name = "checkout_options_" + name + suffix
             record(name, page)
-            page.click("Place order")
+            # The success screen replaces the choices. Check every reason while choosing.
             texts = [t for t in [problem, *refused.values()] if t]
             report[name].update(options=[on for text, on in report[name]["buttons"] if text in (ESCROW, MULTISIG, DIRECT)], expected_options=options,
-                                calls=list(page.user.calls), expected_calls=calls, should_show=texts, missing=[t for t in texts if not page.shows(t)])
+                                should_show=texts, missing=[t for t in texts if not page.shows(t)])
+            if calls:
+                page.click("Place order")
+                assert page.shows("Order placed.") and not page.button("Place order")
+            else:
+                assert not page.button("Place order"), name
+            report[name].update(calls=list(page.user.calls), expected_calls=calls)
             page.close()
 
         page = Page(CHECKOUT, size)
         page.click(DIRECT)
         record("checkout_direct" + suffix, page)
-        page.click("Place order") # nothing yet
+        assert not page.button("Place order")  # nothing yet
         page.click("I trust this seller and accept the risk")
         page.click(ESCROW) # changing the option takes the consent back
         page.click(DIRECT)
-        page.click("Place order") # still nothing
+        assert not page.button("Place order")  # still nothing
         page.click("I trust this seller and accept the risk")
         page.click("Place order")
-        page.click("Place order") # already placed
+        assert not page.button("Place order")  # already placed
         record("checkout_direct_placed" + suffix, page)
         texts = ["Order placed."]
         report["checkout_direct_placed" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]], should_show=texts,
