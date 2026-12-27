@@ -528,6 +528,14 @@ if(NEROSHOP_BUILD_GUI)
     endif()
 endif()
 
+# Search query test (Qt)
+if(NEROSHOP_BUILD_GUI)
+    set(test_search_query "search_query_test")
+    add_executable(${test_search_query} search_query_test.cpp)
+    target_include_directories(${test_search_query} PUBLIC ${sqlite_include_dir})
+    target_link_libraries(${test_search_query} ${sqlite_src})
+endif()
+
 # Escrow test
 set(test_escrow "escrow_test")
 add_executable(${test_escrow} escrow.cpp)
@@ -563,6 +571,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${test_sign_verify}
         ${test_gui_qt}
         ${test_escrow}
+        ${test_search_query}
 
         ${test_sign_verify_yuriio147}
         ${test_routing_table}
@@ -584,6 +593,7 @@ qt5_add_resources(neroshop_res ${NEROSHOP_ROOT}/qml.qrc)
 if(Qt5_FOUND)
     message(STATUS "Using Qt5 Qt5::Widgets")
     target_link_libraries(${test_gui_qt} Qt5::Widgets Qt5::Qml Qt5::Quick Qt5::Gui Qt5::Concurrent)
+    target_link_libraries(${test_search_query} Qt5::Core)
 endif()
 endif()
 # refer to https://doc.qt.io/qt-5/cmake-get-started.html
