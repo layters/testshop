@@ -15,7 +15,9 @@ import "." as NeroshopComponents
 
 Popup {
     id: settingsDialog
+    width: Overlay.overlay ? Math.min(700, Overlay.overlay.width - 16) : 700
     visible: false
+    focus: true
     modal: true//clip: true
     closePolicy: Popup.CloseOnEscape
     property alias currentIndex: settingsStack.currentIndex
@@ -61,9 +63,11 @@ Popup {
         scrollView.ScrollBar.vertical.position = 0.0
     }
     
-    function save() { 
-        // Keys that have no control here (experimental_escrow, escrow_arbiter) stay as they are in the file
-        const settings_obj = Object.assign(Settings.getJsonRootObject(), {
+    function save() {
+        // SettingsManager returns the startup snapshot. Keep later edits across unrelated saves.
+        const initial = Settings.getJsonRootObject()
+        const monero = initial.monero || {}
+        const settings_obj = Object.assign({}, initial, {
             // general
             preferred_currency: currencyBox.currentText,
             dark_theme: NeroshopComponents.Style.darkTheme,//(themeBox.currentText != "DefaultLight"),
@@ -78,16 +82,16 @@ Popup {
             window_height: Settings.getInt()("window_height"),
             window_mode: Settings.getInt()("window_mode"),*/
             // catalog
-            catalog: {
+            catalog: Object.assign({}, initial.catalog, {
                 price_display: priceDisplayBox.currentText,//currentIndex,
                 hide_product_details: hideProductDetailsSwitch.checked,
                 catalog_view: viewBox.currentText,//currentIndex,
                 grid_details_align_center: gridDetailsAlignCenterSwitch.checked,
                 hide_illegal_products: hideIllicitProductsSwitch.checked,
-            },
+            }),
             // nodes / network
-            monero: {
-                daemon: {
+            monero: Object.assign({}, monero, {
+                daemon: Object.assign({}, monero.daemon, {
                     //network_type: Wallet.getNetworkTypeString(),
                     confirm_external_bind: confirmExternalBindSwitch.checked,
                     restricted_rpc: restrictedRpcSwitch.checked,
@@ -96,29 +100,29 @@ Popup {
                     node_type: settingsDialog.moneroNodeType,
                     executable: settingsDialog.monerodPath,
                     last_selected_node: moneroRemoteNodeList.selectedNode,
-                },
-                wallet: {
+                }),
+                wallet: Object.assign({}, monero.wallet, {
                     balance_display: balanceDisplayBox.currentText,//currentIndex,
                     balance_amount_precision: Number(balancePrecisionBox.currentText),
                     show_currency_sign: showCurrencySignSwitch.checked,
                     block_explorer: blockExplorerBox.currentText,//currentIndex,
                     ////require_password_on_withdrawal: requirePasswordOnWithdrawalSwitch.checked,
                     seed_language: seedLanguageBox.currentText,
-                },
-            },
+                }),
+            }),
             // proxy / privacy
             // dht / privacy
-            data_expiration: {
+            data_expiration: Object.assign({}, initial.data_expiration, {
                 ////user: userExpBox.currentText,
                 listing: listingExpBox.currentText,
                 product_rating: productRatingExpBox.currentText,
                 ////seller_rating: sellerRatingExpBox.currentText,
                 order: orderExpBox.currentText,
                 message: messageExpBox.currentText,
-            },
+            }),
             // paths
             wallet_directory: (Settings.getString("wallet_directory").length > 0) ? Settings.getString("wallet_directory") : neroshopDefaultWalletDirPath,
-        });
+        }, escrowPanel.changes)
         
         const settings_json = JSON.stringify(settings_obj);
         //console.log("Settings changed: ")
@@ -215,6 +219,7 @@ Popup {
             
             Button {
                 id: closeButton
+                Accessible.name: qsTr("Close settings")
                 width: 25//20
                 height: this.width
 
@@ -254,6 +259,7 @@ Popup {
             TabButton { 
                 id: generalSettingsButton
                 text: qsTr("General")
+                Accessible.name: text
                 width: implicitWidth + 20
                 onClicked: {
                     settingsStack.currentIndex = 0
@@ -284,6 +290,7 @@ Popup {
             
             TabButton { 
                 text: qsTr("Network")
+                Accessible.name: text
                 width: implicitWidth + 20
                 onClicked: {
                     settingsStack.currentIndex = 1
@@ -313,6 +320,7 @@ Popup {
             
             TabButton { 
                 text: qsTr("Privacy")
+                Accessible.name: text
                 width: implicitWidth + 20
                 onClicked: {
                     settingsStack.currentIndex = 2
@@ -338,7 +346,30 @@ Popup {
                     onPressed: mouse.accepted = false
                     cursorShape: !parent.checked ? Qt.PointingHandCursor : Qt.ArrowCursor
                 }
-            }                     
+            }
+            TabButton {
+                text: qsTr("Escrow")
+                Accessible.name: text
+                width: implicitWidth + 20
+                checked: settingsStack.currentIndex === 3
+                onClicked: {
+                    settingsStack.currentIndex = 3
+                    resetScrollBar()
+                }
+                background: Rectangle {
+                    color: parent.checked ? settingsBar.buttonOnColor : settingsBar.buttonOffColor
+                    radius: settingsBar.buttonRadius
+                    border.width: parent.visualFocus ? 2 : 0
+                    border.color: parent.checked ? "white" : settingsStack.contentBoxBorderColor
+                }
+                contentItem: Text {
+                    text: parent.text
+                    color: parent.checked ? "white" : settingsStack.contentBoxBorderColor
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    font.bold: true
+                }
+            }
         }
         /*Rectangle {
             id : decorator
@@ -359,8 +390,8 @@ Popup {
         anchors.top: settingsBar.bottom
         anchors.topMargin: 10
         anchors.leftMargin: 10; anchors.rightMargin: anchors.leftMargin
-        //contentWidth: configSettings.width; 
-        //contentHeight: configSettings.height
+        contentWidth: availableWidth
+        contentHeight: settingsStack.currentIndex === 3 ? escrowPanel.implicitHeight : settingsStack.implicitHeight
         clip: true
         ScrollBar.vertical.policy: ScrollBar.AsNeeded//ScrollBar.AlwaysOn
         background: Rectangle { color: "transparent"; /*border.color: "blue"*/ } // todo: remove border from ScrollView
@@ -369,10 +400,10 @@ Popup {
             id: settingsStack
             anchors.fill: parent//anchors.top: parent.top//settingsBar.bottom
             
-            property real contentBoxWidth: 600
+            property real contentBoxWidth: Math.min(600, scrollView.availableWidth - 16)
             property string contentBoxColor: "transparent"
             property string contentBoxBorderColor: (NeroshopComponents.Style.darkTheme) ? "#f0f0f0" : "#4d4d4d"//"#030380"
-            property real comboBoxWidth: 300
+            property real comboBoxWidth: Math.min(300, contentBoxWidth / 2)
             property real comboBoxButtonWidth: 50
             property bool comboBoxNestedButton: true
             
@@ -1924,6 +1955,150 @@ Item {
                     }
                 }
             }    
+            Item {
+                implicitHeight: escrowPanel.implicitHeight
+                Column {
+                    id: escrowPanel
+                    objectName: "escrowPanel"
+                    width: settingsStack.contentBoxWidth
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 8
+
+                    readonly property var initial: Settings.getJsonRootObject()
+                    property var changes: ({})
+                    readonly property var arbiter: changes.escrow_arbiter || initial.escrow_arbiter || {}
+                    readonly property string userId: arbiterId.text.trim()
+                    readonly property string fee: arbiterFeeAddress.text.trim()
+                    readonly property string error: checkArbiter(userId, fee)
+                    readonly property bool dirty: userId !== (arbiter.id || "") || fee !== (arbiter.fee_address || "")
+                    readonly property bool dark: NeroshopComponents.Style.darkTheme
+                    readonly property color ink: dark ? "#ffffff" : "#202020"
+
+                    function checkArbiter(id, fee) {
+                        if (!id && !fee) return ""
+                        // A user ID must be a primary address on mainnet, testnet or stagenet.
+                        if (id.length !== 95 || !/^[49A5]/.test(id) || !Wallet.isValidAddress(id))
+                            return qsTr("Use the arbiter’s primary Monero address on your network.")
+                        if (fee.length !== 95 || !Wallet.isValidAddress(fee))
+                            return qsTr("Use a standard Monero address or subaddress on your network.")
+                        return ""
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        Label {
+                            id: escrowLabel
+                            text: qsTr("Escrow (experimental)")
+                            color: escrowPanel.ink
+                            font.bold: true
+                            font.pixelSize: 18
+                            Layout.fillWidth: true
+                        }
+                        NeroshopComponents.Switch {
+                            id: escrowSwitch
+                            objectName: "escrowSwitch"
+                            Accessible.name: escrowLabel.text
+                            padding: 0
+                            checked: escrowPanel.initial.experimental_escrow === true
+                            backgroundCheckedColor: NeroshopComponents.Style.neroshopPurpleColor
+                            background: Rectangle {
+                                color: "transparent"
+                                radius: 14
+                                border.width: parent.visualFocus ? 2 : 0
+                                border.color: escrowPanel.ink
+                                z: 1
+                            }
+                            onToggled: {
+                                escrowPanel.changes.experimental_escrow = checked
+                                settingsDialog.save()
+                            }
+                        }
+                    }
+                    Label {
+                        width: parent.width
+                        text: qsTr("Sign out and sign in again to apply changes.")
+                        color: escrowPanel.ink
+                        wrapMode: Text.Wrap
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: escrowPanel.ink
+                        opacity: 0.25
+                    }
+                    Label {
+                        width: parent.width
+                        text: qsTr("If you use an arbiter, everyone must enter the same two addresses.")
+                        color: escrowPanel.ink
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        id: idLabel
+                        text: qsTr("Arbiter ID")
+                        color: escrowPanel.ink
+                        font.bold: true
+                    }
+                    component ArbiterField: TextArea {
+                        readonly property bool dark: NeroshopComponents.Style.darkTheme
+                        width: parent.width
+                        height: Math.max(52, Math.min(72, contentHeight + topPadding + bottomPadding))
+                        clip: true
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.WrapAnywhere
+                        font.family: NeroshopComponents.Style.fontFiraCodeRegular.name || (Qt.platform.os === "osx" ? "Menlo" : "monospace")
+                        font.pixelSize: 14
+                        selectByMouse: true
+                        Keys.onTabPressed: nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                        Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                        placeholderTextColor: dark ? "#bfbfc6" : "#666666"
+                        color: dark ? "#ffffff" : "#202020"
+                        background: Rectangle {
+                            color: parent.dark ? NeroshopComponents.Style.getColorsFromTheme()[1] : "#ffffff"
+                            radius: 5
+                            border.color: parent.color
+                            border.width: parent.activeFocus ? 2 : 0
+                        }
+                    }
+                    ArbiterField {
+                        id: arbiterId
+                        objectName: "arbiterId"
+                        Accessible.name: idLabel.text
+                        text: escrowPanel.arbiter.id || ""
+                        placeholderText: qsTr("Primary Monero address")
+                    }
+                    Label {
+                        id: feeLabel
+                        text: qsTr("Fee address")
+                        color: escrowPanel.ink
+                        font.bold: true
+                    }
+                    ArbiterField {
+                        id: arbiterFeeAddress
+                        objectName: "arbiterFeeAddress"
+                        Accessible.name: feeLabel.text
+                        text: escrowPanel.arbiter.fee_address || ""
+                        placeholderText: qsTr("Standard Monero address or subaddress")
+                    }
+                    Label {
+                        width: parent.width
+                        visible: text.length > 0
+                        text: escrowPanel.error
+                        color: escrowPanel.dark ? "#ffdfb0" : "#942b15"
+                        wrapMode: Text.Wrap
+                    }
+                    NeroshopComponents.EscrowButton {
+                        text: escrowPanel.userId ? qsTr("Save arbiter") : qsTr("Remove arbiter")
+                        highlighted: true
+                        visible: escrowPanel.dirty && !escrowPanel.error
+                        onClicked: {
+                            const pair = Object.assign({}, escrowPanel.arbiter,
+                                                       {id: escrowPanel.userId, fee_address: escrowPanel.fee})
+                            escrowPanel.changes = Object.assign({}, escrowPanel.changes, {escrow_arbiter: pair})
+                            settingsDialog.save()
+                        }
+                    }
+                }
+            }
         } // StackLayout (settings)
     } // ScrollView 
 }
