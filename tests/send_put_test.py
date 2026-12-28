@@ -149,7 +149,7 @@ int main() {
 
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'send_put_test'
-    subprocess.run([os.getenv('CXX', 'c++'), '-std=c++17', '-pthread', 
+    subprocess.run([os.getenv('CXX', 'c++'), '-std=c++17', '-pthread',
                     '-x', 'c++', '-', '-o', str(exe)],
                    input=source, text=True, check=True, timeout=90)
     raise SystemExit(subprocess.run([exe], timeout=10).returncode)
