@@ -153,9 +153,11 @@ void MoneroMultisigWallet::set_daemon(const std::shared_ptr<monero::monero_rpc_c
     guarded("set_daemon", [&] {
         const auto same = [](const monero::monero_rpc_connection& a, const monero::monero_rpc_connection& b) {
             return a.m_uri == b.m_uri && a.m_username == b.m_username && a.m_password == b.m_password && a.m_proxy_uri == b.m_proxy_uri; };
-        if(connection && config.daemon && same(*connection, *config.daemon)) return; // keep the open connection
+        if(!reconnect && connection && config.daemon && same(*connection, *config.daemon)) return;
+        reconnect = true; // a failed switch may also have closed the previous connection
         wallet->set_daemon_connection(connection);
         config.daemon = connection;
+        reconnect = false;
     });
 }
 //-----------------------------------------------------------------------------
@@ -165,11 +167,17 @@ void MoneroMultisigWallet::set_daemon(const std::shared_ptr<monero::monero_rpc_c
 // seconds each, but not for the same 30 seconds, and compares an old height with a
 // newer target. By then both are fresh, so the next try gets it right.
 void MoneroMultisigWallet::sync() {
+    // On any failure (including a throw from monero-cpp), reapply the main wallet's
+    // current node at the next poll. Never spin on a disconnected daemon here.
+    reconnect = true;
     if(!wallet->is_connected_to_daemon()) throw MultisigError("no_daemon");
     for(int attempt = 0; attempt < 3; ++attempt) {
         if(!wallet->is_daemon_synced()) continue;
         wallet->sync();
-        if(wallet->get_height() >= wallet->get_daemon_height()) return;
+        if(wallet->get_height() >= wallet->get_daemon_height()) {
+            reconnect = false;
+            return;
+        }
     }
     throw MultisigError("daemon_not_synced");
 }

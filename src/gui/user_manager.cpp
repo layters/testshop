@@ -413,6 +413,10 @@ bool neroshop::UserManager::isEscrowActive() const {
     return static_cast<bool>(escrow_worker);
 }
 //----------------------------------------------------------------
+void neroshop::UserManager::refreshEscrows() {
+    if (escrow_worker) escrow_worker->refresh();
+}
+//----------------------------------------------------------------
 QVariantList neroshop::UserManager::getEscrows() const {
     QVariantList list;
     if (!escrow_worker) return list;

@@ -112,6 +112,7 @@ private:
     MultisigWalletConfig config;
     std::unique_ptr<MultisigFile> file;
     std::unique_ptr<monero::monero_wallet_full> wallet;
+    bool reconnect = false; // a failed RPC invalidates the same-node shortcut
     std::string reviewed; // the last transaction describe() accepted
     std::chrono::steady_clock::time_point loaded_at = std::chrono::steady_clock::now();
     mutable std::recursive_mutex mutex;

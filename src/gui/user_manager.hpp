@@ -74,6 +74,7 @@ public:
     Q_INVOKABLE bool isEscrowActive() const;  // enabled, or escrows from before have to be finished
     // These never wait for the network: they read the worker's snapshot or queue a job
     Q_INVOKABLE QVariantList getEscrows() const;
+    Q_INVOKABLE void refreshEscrows();
     Q_INVOKABLE bool isEscrowPending(const QString& order_id) const;
     Q_INVOKABLE QString escrowError(const QString& order_id) const; // why the last action failed
     Q_INVOKABLE bool confirmOrder(const QString& order_id); // the buyer says the seller has it

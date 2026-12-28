@@ -61,7 +61,8 @@ Page {
         return result
     }
 
-    function refresh() {
+    function refresh(retryEscrow) {
+        if (retryEscrow && escrowEnabled) User.refreshEscrows()
         orders = User.getOrders()
         run("")
     }
@@ -515,7 +516,7 @@ Page {
             }
             NeroshopComponents.EscrowButton {
                 text: qsTr("Refresh")
-                onClicked: ordersPage.refresh()
+                onClicked: ordersPage.refresh(true)
             }
         }
 

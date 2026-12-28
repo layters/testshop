@@ -7,11 +7,13 @@
 #undef main
 
 #include "core/market/escrow_worker.hpp"
+#include "core/market/escrow_text.hpp"
 #include "core/market/order_seal.hpp"
 #include "core/wallet/monero/signature.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <future>
 
 static const uint64_t FEE = AMOUNT / 200;
 
@@ -112,6 +114,9 @@ static void deposit_in_progress() {
         world.chain.balance_unavailable = true;
         rounds(world, 1);
         check(!contains(shown(seller).state, "You can ship"), "no shipping instruction while offline");
+        check(contains(shown(seller).state, "escrow wallet to sync. Do not pay or ship yet.")
+            && shown(seller).hint.empty() && shown(seller).actions.empty(), "offline seller waits for the escrow wallet");
+        check(shown(buyer).hint.empty() && shown(buyer).actions.empty() && shown(buyer).address.empty(), "no payment or release while offline");
         world.chain.balance_unavailable = false;
         rounds(world, 1);
         check(contains(shown(seller).state, "You can ship"), "fresh balance after reconnect");
@@ -945,10 +950,56 @@ static void lost_payout() {
     slow_blocks = false;
 }
 
+// A click during a slow refresh must survive even when that refresh throws.
+static void manual_refresh(bool during_poll) {
+    using namespace std::chrono_literals;
+    context = during_poll ? "refresh during a poll" : "refresh during backoff";
+    World world;
+    funded(world, EscrowMode::TwoOfTwo);
+    std::promise<void> entered, unblock, recovered;
+    auto gate = unblock.get_future();
+    std::atomic<int> calls{0};
+    world.on_refresh = [&] {
+        if(++calls == 1) {
+            entered.set_value();
+            gate.wait();
+            throw EscrowError("no_daemon");
+        }
+        if(calls == 2) recovered.set_value();
+    };
+    std::shared_ptr<EscrowController> seller(std::move(world.seller().escrow));
+    EscrowWorker worker([&] { return seller; }, [] {}, {30s, 30s, 30s, 30s, 30s});
+    check(entered.get_future().wait_for(3s) == std::future_status::ready, "poll started");
+    if(!during_poll) {
+        unblock.set_value();
+        for(int i = 0; i < 200 && worker.snapshot().records.at(0).error.empty(); ++i) std::this_thread::sleep_for(10ms);
+        const auto failed = worker.snapshot().records.at(0);
+        check(failed.error == "no_daemon" && failed.status.hint.empty(), "failed refresh hides shipping");
+    }
+    for(int i = 0; i < 100; ++i) worker.refresh();
+    check(worker.snapshot().pending.empty(), "refresh is not an order action");
+    if(during_poll) {
+        check(calls == 1, "no parallel poll");
+        unblock.set_value();
+    }
+    check(recovered.get_future().wait_for(2s) == std::future_status::ready, "click bypasses 30s retry");
+    for(int i = 0; i < 100; ++i) worker.refresh();
+    std::this_thread::sleep_for(100ms);
+    worker.stop();
+    check(calls == 2, "one extra poll for a burst of clicks");
+    const auto record = worker.snapshot().records.at(0);
+    check(record.status.hint == "ship" && record.error.empty(), "only a fresh balance restores shipping");
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-adversarial-"; // flow_test may run at the same time
     deposit_in_progress();
+    manual_refresh(true);
+    manual_refresh(false);
+    context = "escrow wallet messages";
+    for(const auto code : {"no_daemon", "daemon_not_synced", "wallet_not_available"})
+        check(contains(escrow_text::explain(code), "escrow wallet"), std::string("name the escrow wallet for ") + code);
     second_accept();
     bad_terms();
     same_order_id();

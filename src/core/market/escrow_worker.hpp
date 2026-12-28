@@ -50,6 +50,7 @@ public:
     void stop(); // finishes the call in progress and the clicks that wait, without sending anything more, then joins
 
     bool submit(const std::string& order_id, Action action); // returns at once; false: already busy
+    void refresh(); // wake the poller without queuing an order action
     EscrowSnapshot snapshot() const;
 private:
     void run();
@@ -61,6 +62,8 @@ private:
     mutable std::mutex mutex;
     std::condition_variable wake;
     std::deque<std::pair<std::string, Action>> actions;
+    bool refresh_requested = false;
+    std::chrono::steady_clock::time_point refresh_after{};
     EscrowSnapshot current;
     std::string fingerprint;
     std::atomic<bool> stopping{false};

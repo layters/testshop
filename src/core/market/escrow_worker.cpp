@@ -29,6 +29,15 @@ bool EscrowWorker::submit(const std::string& order_id, Action action) {
     return true;
 }
 
+void EscrowWorker::refresh() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if(stopping || refresh_requested || std::chrono::steady_clock::now() < refresh_after) return;
+        refresh_requested = true;
+    }
+    wake.notify_one();
+}
+
 EscrowSnapshot EscrowWorker::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex);
     return current;
@@ -87,11 +96,17 @@ void EscrowWorker::run() {
         std::pair<std::string, Action> action;
         {
             std::unique_lock<std::mutex> lock(mutex);
-            wake.wait_until(lock, next_poll, [this] { return stopping || !actions.empty(); });
+            wake.wait_until(lock, next_poll, [this] { return stopping || !actions.empty() || refresh_requested; });
             if(!actions.empty()) { // also when stopping: the user was told that these are being processed
                 action = std::move(actions.front());
                 actions.pop_front();
             } else if(stopping) break;
+            else if(refresh_requested) {
+                // Consume only when starting a poll. A click during a slow call survives
+                // its result, and repeated clicks cannot interrupt or starve that call.
+                refresh_requested = false;
+                refresh_after = std::chrono::steady_clock::now() + schedule.soon;
+            }
         }
         bool ok = false;
         std::string error;

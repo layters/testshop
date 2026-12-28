@@ -846,7 +846,7 @@ static void test_money_edge_cases() {
         w.fund();
         w.release();
         w.pump();
-        CHECK(w[S].status().text.find("sync") != std::string::npos && w.chain.relayed.empty());
+        CHECK(w[S].status().text.find("escrow wallet to sync") != std::string::npos && w.chain.relayed.empty());
         w.at(S).wallet->lagging = false;
         w.poll();
         w.pump();

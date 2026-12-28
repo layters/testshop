@@ -82,7 +82,7 @@ SCENARIOS = {
     "17_setup_stopped": one(escrow(state=STOPPED, alarm=STOPPED, finished=True,
                                    notice="The seller sees a different escrow address. Do not pay. Start a new order.")),
     "18_errors": {"orders": [order()],
-                  "failure": "Your wallet cannot check the escrow right now, so nothing was sent. Check your connection and try again.",
+                  "failure": "The escrow wallet could not verify the funds, so nothing was sent. Check your connection and try again.",
                   "escrows": [funded("buyer", PAID, hint="release",
                                      error="Cannot open the escrow wallet. Do not pay or ship. Restart neroshop and try again.",
                                      notice="Could not read the escrow balance" + RETRY)]},

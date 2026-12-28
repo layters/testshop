@@ -110,8 +110,12 @@ page.close()
 page = Page(ORDERS, SIZE, **SCENARIOS["09_paid_seller"])
 update(page, hint="ship", state="Updated wording")
 assert page.shows("You can ship the order.") and page.shows("Shipping address")
-update(page, hint="", state="Waiting for the wallet to sync. Do not pay or ship yet.")
-assert page.shows("Waiting for the wallet") and not page.shows("Shipping address")
+update(page, hint="", state="Waiting for the escrow wallet to sync. Do not pay or ship yet.")
+assert page.shows("Waiting for the escrow wallet") and not page.shows("Shipping address")
+reads = page.user.order_reads
+page.click("Refresh")
+assert page.user.refreshes == 1 and page.user.order_reads == reads + 1
+assert not page.shows("Shipping address") and not page.user.calls
 page.close()
 
 # The last digit would be lost if the page used a floating-point amount.

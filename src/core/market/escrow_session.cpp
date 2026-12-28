@@ -1386,7 +1386,7 @@ EscrowStatus EscrowSession::status() const {
         if(a.step == Step::WaitPeer || a.step == Step::WaitDone) {
             s.waiting_on = { is_opener() ? a.winner : opener_of(a.path) };
             s.text += ", waiting for " + names();
-        } else if(a.step == Step::NeedExport && a.total > state.balance) s.text += ", waiting for this wallet to sync";
+        } else if(a.step == Step::NeedExport && a.total > state.balance) s.text += ", waiting for the escrow wallet to sync";
     } else if(ruled_against_us) {
         s.phase = EscrowPhase::Ruling;
         s.text = "The arbiter ruled for the other side, so this payout goes to them";
@@ -1422,7 +1422,7 @@ EscrowStatus EscrowSession::status() const {
     }
     if((!balance_current || locked) && (s.phase == EscrowPhase::AwaitingDeposit || s.phase == EscrowPhase::PartlyFunded || s.phase == EscrowPhase::Funded)) {
         s.text = balance_current ? "A payment is awaiting confirmation. Do not pay again or ship yet."
-            : "Waiting for the wallet to sync. Do not pay or ship yet.";
+            : "Waiting for the escrow wallet to sync. Do not pay or ship yet.";
         s.waiting_on.clear();
         can_stall = false;
     }
