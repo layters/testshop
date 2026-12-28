@@ -14,8 +14,9 @@ app = QGuiApplication(sys.argv[:1])
 
 def click_row(page, label):
     row = page.button(label)
-    point = row.mapToScene(QPointF(0, row.height() / 2)).toPoint()
-    point.setX(page.window.width() - 70)  # Far enough right to miss the title.
+    row.forceActiveFocus()
+    wait()
+    point = row.mapToScene(QPointF(row.width() - 24, row.height() / 2)).toPoint()
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
 
@@ -29,7 +30,7 @@ for dark in (True, False):
             assert [o for o in options if page.button(o).property("checked")] == [option]
             consent, = [b for b in page.buttons() if "CheckBox" in b.metaObject().className()]
             assert not consent.property("checked"), "consent carried over from another payment method"
-            assert not page.button("Place order")
+            assert not page.button("Place order").isEnabled()
             page.click(consent.property("text"))
             assert page.button("Place order").isEnabled()
         click_row(page, ESCROW)
@@ -55,20 +56,21 @@ finally:
 for option, risk, code in ((MULTISIG, "I accept that the money can be locked forever", 1),
                            (DIRECT, "I trust this seller and accept the risk", 2)):
     page = Page(CHECKOUT, (540, 640))
+    page.fill_address()
     page.click(option)
     page.click(risk)
     button = page.button("Place order")
     point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
     page.click(risk)
-    assert not button.isVisible() and not button.isEnabled()
+    assert button.isVisible() and not button.isEnabled()
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
     assert not page.user.calls
     page.click(risk)
     page.click("Place order")
-    assert not button.isVisible() and not button.isEnabled()
+    assert not page.button("Place order")
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
-    assert page.user.calls == [["createOrder", code]]
+    assert page.user.calls == [["checkout", code]]
     page.close()
 print("checkout_test: ok")

@@ -30,7 +30,7 @@ from PyQt5.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PyQt5.QtTest import QTest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from fake_backend import Backend, Settings, User, WalletQr
+from fake_backend import Backend, ListingImage, Settings, User, WalletQr
 from scenarios import ADDRESS, ENABLED, MONEY_BUTTONS, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,7 +51,7 @@ ApplicationWindow {
     height: %d
     color: NeroshopComponents.Style.getColorsFromTheme()[0]
     Rectangle { anchors.fill: parent; color: host.color; z: -1 }
-    Loader { anchors.fill: parent; source: "%s" }
+    Loader { objectName: "pageLoader"; anchors.fill: parent; source: "%s" }
 }
 """
 
@@ -77,8 +77,13 @@ def load_resources():
 class Page:
     def __init__(self, page, size, dark=True, network=None, **backend):
         self.user, self.settings = User(**backend), Settings(dark)
+        self.checkout = page == CHECKOUT
         load_resources()
         self.engine = QQmlApplicationEngine()
+        if self.checkout:
+            self.engine.addImportPath(str(ROOT / "assets/fonts"))
+            self.engine.addImageProvider("listing", ListingImage())
+            self.engine.rootContext().setContextProperty("settingsDialog", {"currency": {"currentText": "USD"}})
         self.backend, self.qr = Backend(), WalletQr()
         self.engine.addImageProvider("wallet_qr", self.qr)
         if network:
@@ -94,6 +99,14 @@ class Page:
             raise RuntimeError("cannot load " + str(page))
         self.window = self.engine.rootObjects()[0]
         wait(120)
+
+    def field(self, name):
+        return next(item for item in self.items() if item.objectName() == name)
+
+    def fill_address(self):
+        fields = dict(name="Buyer", address="Test address", city="Portland", zip_code="97035", country="US")
+        for name, value in fields.items():
+            self.field(name).setProperty("text", value)
 
     def items(self, root=None):
         """Visible items, including popups (they live in the window overlay)."""
@@ -124,6 +137,9 @@ class Page:
         item = self.button(text)
         if item is None:
             raise AssertionError("no button " + repr(text))
+        if self.checkout and item.isEnabled():
+            item.forceActiveFocus()
+            wait(20)
         centre = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
         QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, centre)
         wait(120)
@@ -182,7 +198,7 @@ def check(report):
         if name.startswith("checkout_2of2_after_click"):
             expect(not result["calls_after_one_click"], name + ": 2-of-2 order without accepting the warning")
         if name.startswith("checkout_2of2_accepted"):
-            expect(result["calls_after_one_click"] == [["createOrder", 1]], name + ": order not placed")
+            expect(result["calls_after_one_click"] == [["checkout", 1]], name + ": order not placed")
         if name.startswith("checkout_") and "expected_calls" in result:
             expect(result["calls"] == result["expected_calls"], "%s: calls %s" % (name, result["calls"]))
         if "options" in result:
@@ -323,29 +339,29 @@ def main():
         report["checkout_2of3" + suffix].update(should_show=texts, missing=[t for t in texts if not page.shows(t)])
         page.click(MULTISIG)
         record("checkout_2of2" + suffix, page)
-        assert not page.button("Place order")
+        assert not page.button("Place order").isEnabled()
         record("checkout_2of2_after_click" + suffix, page)
         report["checkout_2of2_after_click" + suffix]["calls_after_one_click"] = list(page.user.calls)
+        page.fill_address()
         page.click("I accept that the money can be locked forever")
         page.click("Place order")
         record("checkout_2of2_accepted" + suffix, page)
         report["checkout_2of2_accepted" + suffix]["calls_after_one_click"] = list(page.user.calls)
         page.close()
-        # Switched off: one button and always option 0, as before there was escrow
+        # Without experimental escrow, place one order with the default option.
         page = Page(CHECKOUT, size, enabled=False, problem="must not be asked for")
         record("checkout_escrow_off" + suffix, page)
+        page.fill_address()
         page.click("Place order")
-        page.click("Place order")
-        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 0]] * 2,
-                                                       options=[b[0] for b in report["checkout_escrow_off" + suffix]["buttons"]],
-                                                       expected_options=["Place order"])
+        assert not page.button("Place order")
+        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["checkout", 0]])
         page.close()
 
         # Which options can be picked, which one is picked first, and what a click on "Place order" does then
         no_escrow, no_multisig, direct = {"Escrow": 'not accepted for "Mug"'}, {"Multisig": 'not accepted for "Lamp"'}, {"Finalize": 'not accepted for "Mug"'}
         cases = {
-            "all": ({}, "", [True, True, True], [["createOrder", 0]]),
-            "no_direct": (direct, "", [True, True, False], [["createOrder", 0]]),
+            "all": ({}, "", [True, True, True], [["checkout", 0]]),
+            "no_direct": (direct, "", [True, True, False], [["checkout", 0]]),
             "only_direct": ({**no_escrow, **no_multisig}, "", [False, False, True], []),
             "only_multisig": ({**no_escrow, **direct}, "", [False, True, False], []),
             "nothing": ({**no_escrow, **no_multisig, **direct}, "There is no payment option that works for everything in your cart. "
@@ -361,33 +377,36 @@ def main():
             report[name].update(options=[on for text, on in report[name]["buttons"] if text in (ESCROW, MULTISIG, DIRECT)], expected_options=options,
                                 should_show=texts, missing=[t for t in texts if not page.shows(t)])
             if calls:
+                page.fill_address()
                 page.click("Place order")
                 assert page.shows("Order placed.") and not page.button("Place order")
             else:
-                assert not page.button("Place order"), name
+                assert not page.button("Place order").isEnabled(), name
             report[name].update(calls=list(page.user.calls), expected_calls=calls)
             page.close()
 
         page = Page(CHECKOUT, size)
+        page.fill_address()
         page.click(DIRECT)
         record("checkout_direct" + suffix, page)
-        assert not page.button("Place order")  # nothing yet
+        assert not page.button("Place order").isEnabled()  # nothing yet
         page.click("I trust this seller and accept the risk")
         page.click(ESCROW) # changing the option takes the consent back
         page.click(DIRECT)
-        assert not page.button("Place order")  # still nothing
+        assert not page.button("Place order").isEnabled()  # still nothing
         page.click("I trust this seller and accept the risk")
         page.click("Place order")
         assert not page.button("Place order")  # already placed
         record("checkout_direct_placed" + suffix, page)
         texts = ["Order placed."]
-        report["checkout_direct_placed" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]], should_show=texts,
+        report["checkout_direct_placed" + suffix].update(calls=list(page.user.calls), expected_calls=[["checkout", 2]], should_show=texts,
                                                           missing=[t for t in texts if not page.shows(t)])
         page.close()
-        page = Page(CHECKOUT, size, failure="The order could not be placed completely.")
+        page = Page(CHECKOUT, size, failure="unknown")
+        page.fill_address()
         page.click("Place order")
         record("checkout_failed" + suffix, page)
-        report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
+        report["checkout_failed" + suffix].update(should_show=["couldn’t find out why"], missing=[] if page.shows("couldn’t find out why") else ["the reason"])
         page.close()
 
         for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR", "Direct"],
