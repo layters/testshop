@@ -8,6 +8,8 @@
 #include <thread>
 #include <chrono>
 #include <fstream>
+#include <iterator>
+#include <system_error>
 #include <stdexcept>
 #include <regex>
 #include <cassert> // assert
@@ -43,6 +45,20 @@ static bool is_file_empty(const std::string& file_path) {
 
 //-----------------------------------------------------------------------------
 
+// Path of a file or folder inside the tor folder, as written to torrc
+#ifdef _WIN32
+// tor.exe cannot read a non-ASCII path from torrc, so it runs inside the tor folder and gets relative paths
+static std::string torrc_dir_path(const std::filesystem::path& path) {
+    return path.lexically_relative(neroshop::get_default_tor_path()).generic_string();
+}
+#else
+// Preserve path streaming (including std::filesystem's quotes) on Unix.
+template <typename T>
+static const T& torrc_dir_path(const T& path) { return path; }
+#endif
+
+//-----------------------------------------------------------------------------
+
 void TorManager::create_torrc(const std::string& torrc_path, const std::string& hidden_service_dir, uint16_t hidden_service_port) {
     // If torrc already exists, exit function
     if (std::filesystem::exists(torrc_path)) {
@@ -61,22 +77,22 @@ void TorManager::create_torrc(const std::string& torrc_path, const std::string& 
     if (!file_empty) {
         torrc_file << "\n";
     } else {
-        torrc_file << "DataDirectory " << data_dir.string() << "\n"; // ~/.config/neroshop/tor/data
+        torrc_file << "DataDirectory " << torrc_dir_path(data_dir.string()) << "\n"; // ~/.config/neroshop/tor/data
         torrc_file << "SocksPort 127.0.0.1:" << socks_port << "\n"; // For outgoing connections
         torrc_file << "ControlPort 127.0.0.1:" << control_port << "\n"; // Optional: for control (GETINFO queries, etc.)
         torrc_file << "CookieAuthentication 1\n"; // ~/.config/neroshop/tor/control_auth_cookie ("locks" the control port)
         torrc_file << "Log notice stdout\n";
-        torrc_file << "Log notice file " << (data_dir / "tor.log").string() << "\n";
+        torrc_file << "Log notice file " << torrc_dir_path((data_dir / "tor.log").string()) << "\n";
         torrc_file << "\n"; // For readability and separating each local user's hidden service
     }
-    torrc_file << "HiddenServiceDir " << hidden_service_dir << "\n";
+    torrc_file << "HiddenServiceDir " << torrc_dir_path(hidden_service_dir) << "\n";
     torrc_file << "HiddenServicePort " << hidden_service_port 
         << " 127.0.0.1:" << hidden_service_port << "\n";
     // For second neroshopd instance
     auto hidden_service_dir1 = neroshop::get_hidden_service_dir_path(1);
     uint16_t hidden_service_port1  = (TOR_HIDDEN_SERVICE_PORT + 1);
     torrc_file << "\n";
-    torrc_file << "HiddenServiceDir " << hidden_service_dir1 << "\n";
+    torrc_file << "HiddenServiceDir " << torrc_dir_path(hidden_service_dir1) << "\n";
     torrc_file << "HiddenServicePort " << hidden_service_port1 
         << " 127.0.0.1:" << hidden_service_port1 << "\n";
 
@@ -112,8 +128,11 @@ void TorManager::start_tor() {
     std::string tor_path = base_dir + "/tor";
     std::string program;
     #ifdef _WIN32
-    // Windows: always use bundled Tor
-    program = tor_path + "/" + "tor.exe";
+    // Prefer the verified bundle next to neroshopd.exe, independently of the working directory.
+    wchar_t exe_path[32768];
+    DWORD length = GetModuleFileNameW(nullptr, exe_path, 32768);
+    if (length == 0 || length >= 32768) throw std::runtime_error("Cannot locate neroshopd.exe");
+    program = (std::filesystem::path(exe_path).parent_path() / "tor" / "tor.exe").string();
     #else
     // Linux/macOS: prefer system Tor
     if (std::filesystem::exists("/usr/bin/tor")) {
@@ -126,10 +145,9 @@ void TorManager::start_tor() {
     }
     #endif
     
-    // If tor binary is not found, try current_dir
     if (!std::filesystem::exists(program)) {
         #ifdef _WIN32
-        program = "tor/tor.exe";
+        program = tor_path + "/tor.exe";
         #else
         program = "tor/./tor";
         #endif
@@ -147,17 +165,52 @@ void TorManager::start_tor() {
     create_torrc(torrc_path, hs_dir.string(), TOR_HIDDEN_SERVICE_PORT);
     
     // Start Tor
+    #ifdef _WIN32
+    // Pass torrc on stdin because Tor cannot open a non-ASCII path given to -f.
+    std::ifstream torrc_input(torrc_path);
+    const std::string torrc((std::istreambuf_iterator<char>(torrc_input)), std::istreambuf_iterator<char>());
+    if (torrc.empty() || torrc_input.bad()) throw std::runtime_error("Cannot read torrc");
+    // Ask Tor to exit even when neroshopd is killed without running its destructor.
+    const std::string owner_pid = std::to_string(GetCurrentProcessId());
+    const char* command[] = {tor_binary.c_str(), "-f", "-", "__OwningControllerProcess", owner_pid.c_str(), nullptr};
+    // subprocess.h inherits the current directory. Launch before the daemon starts its worker threads.
+    const auto current_dir = std::filesystem::current_path();
+    std::filesystem::current_path(neroshop::get_default_tor_path());
+    const int create_result = subprocess_create(command,
+            subprocess_option_no_window | subprocess_option_inherit_environment |
+            subprocess_option_combined_stdout_stderr, &tor_proc);
+    std::error_code restore_error;
+    std::filesystem::current_path(current_dir, restore_error);
+    if (restore_error) {
+        if (create_result == 0) {
+            is_running = true;
+            stop_tor();
+        }
+        throw std::system_error(restore_error, "Cannot restore working directory");
+    }
+    #else
     const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
-    //struct subprocess_s tor_proc;
-
-    if (subprocess_create(command,
+    const int create_result = subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
-            subprocess_option_combined_stdout_stderr, &tor_proc) != 0) {
+            subprocess_option_combined_stdout_stderr, &tor_proc);
+    #endif
+    if (create_result != 0) {
         throw std::runtime_error("Failed to start Tor process");
     }
     
     is_running = true;
     
+    #ifdef _WIN32
+    FILE* input = subprocess_stdin(&tor_proc);
+    bool written = input && fwrite(torrc.data(), 1, torrc.size(), input) == torrc.size();
+    if (input && fclose(input) != 0) written = false;
+    tor_proc.stdin_file = nullptr; // subprocess_join() must not close it again
+    if (!written) {
+        stop_tor();
+        throw std::runtime_error("Cannot send torrc to Tor");
+    }
+    #endif
+
     // Track the bootstrap progress so we can store it
     // Read stdout in background thread
     std::thread progress_thread([this]() {
@@ -177,7 +230,11 @@ void TorManager::start_tor() {
             }
         }
     });
+    #ifdef _WIN32
+    tor_reader = std::move(progress_thread);
+    #else
     progress_thread.detach();
+    #endif
     
     // Now we need to check if the hidden service folder is created and retrieve the onion address from the 'hostname' file
     read_hostname(); // Still blocks for onion
@@ -195,6 +252,9 @@ void TorManager::stop_tor() {
     int exit_code;
     subprocess_join(&tor_proc, &exit_code);
     
+    #ifdef _WIN32
+    if (tor_reader.joinable()) tor_reader.join(); // Finish reading before closing stdout.
+    #endif
     subprocess_destroy(&tor_proc);
     is_running = false;
     onion_address.clear();
@@ -216,15 +276,15 @@ void TorManager::add_hidden_service(const std::string& hidden_service_dir, uint1
     if (!file_empty) {
         torrc_file << "\n";
     } else {
-        torrc_file << "DataDirectory " << data_dir.string() << "\n"; // ~/.config/neroshop/tor/data
+        torrc_file << "DataDirectory " << torrc_dir_path(data_dir.string()) << "\n"; // ~/.config/neroshop/tor/data
         torrc_file << "SocksPort 127.0.0.1:" << socks_port << "\n"; // For outgoing connections
         torrc_file << "ControlPort 127.0.0.1:" << control_port << "\n"; // Optional: for control (GETINFO queries, etc.)
         torrc_file << "CookieAuthentication 1\n"; // ~/.config/neroshop/tor/control_auth_cookie ("locks" the control port)
         torrc_file << "Log notice stdout\n";
-        torrc_file << "Log notice file " << (data_dir / "tor.log").string() << "\n";
+        torrc_file << "Log notice file " << torrc_dir_path((data_dir / "tor.log").string()) << "\n";
         torrc_file << "\n"; // For readability and separating each local peer's hidden service
     }
-    torrc_file << "HiddenServiceDir " << hidden_service_dir << "\n";
+    torrc_file << "HiddenServiceDir " << torrc_dir_path(hidden_service_dir) << "\n";
     torrc_file << "HiddenServicePort " << hidden_service_port 
         << " 127.0.0.1:" << hidden_service_port << "\n";
         
