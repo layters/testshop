@@ -60,6 +60,10 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
 
 ## Building neroshop
 
+On Linux (glibc 2.35 or newer), look for `neroshop-x86_64.AppImage` or `neroshop-aarch64.AppImage` on the [releases page](https://github.com/layters/testshop/releases).
+Run `chmod +x neroshop-$(uname -m).AppImage` and then `./neroshop-$(uname -m).AppImage`.
+Without FUSE, use `./neroshop-$(uname -m).AppImage --appimage-extract-and-run`.
+
 ### Dependencies
 :heavy_check_mark: = Currently in use | :o: = Optional | :x: = Marked for deprecation | :grey_question: = Not in use, but may be considered 
 
