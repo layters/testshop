@@ -15,6 +15,7 @@
 #include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
+#include "openalias_resolver.hpp"
 #include "wallet_manager.hpp"
 #include "settings_manager.hpp"
 #include "user_manager.hpp"
@@ -146,6 +147,7 @@ int main(int argc, char *argv[])
     auto walletType = static_cast<neroshop::WalletType>(wallet->getWalletType());
     engine.rootContext()->setContextProperty("Wallet", wallet);//qmlRegisterUncreatableType<WalletProxy>("neroshop.WalletManager", 1, 0, "Wallet", "Wallet cannot be instantiated directly.");//qmlRegisterType<WalletManager>("neroshop.Wallet", 1, 0, "Wallet"); // Usage: import neroshop.Wallet  ...  Wallet { id: wallet }
     qRegisterMetaType<WalletManager*>(); // Wallet can now be used as an argument in function parameters
+    qmlRegisterType<OpenAliasResolver>("neroshop.OpenAlias", 1, 0, "OpenAliasResolver");
     // Register WalletNodeProvider
     WalletNodeProvider* walletNodeProvider = WalletNodeProvider::instance();//QQmlEngine::setObjectOwnership(walletNodeProvider, QQmlEngine::CppOwnership);
     QString coinName;
