@@ -62,7 +62,7 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
-    // Returns why the order was not placed. With escrow switched off the option is always 0, as before
+    // Returns why the order was not placed. With escrow off, only Finalize is allowed.
     Q_INVOKABLE QString createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
     // { "refused": { option name: reason }, "problem": why nothing can be ordered }. Downloads the listings in the cart
     Q_INVOKABLE QVariantMap getPaymentChoice() const;

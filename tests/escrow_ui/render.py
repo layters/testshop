@@ -331,14 +331,24 @@ def main():
         record("checkout_2of2_accepted" + suffix, page)
         report["checkout_2of2_accepted" + suffix]["calls_after_one_click"] = list(page.user.calls)
         page.close()
-        # Switched off: one button and always option 0, as before there was escrow
-        page = Page(CHECKOUT, size, enabled=False, problem="must not be asked for")
+        page = Page(CHECKOUT, size, enabled=False)
         record("checkout_escrow_off" + suffix, page)
+        assert page.shows("Direct payments have no escrow protection.")
+        assert not page.button("Place order").isEnabled()
         page.click("Place order")
+        assert not page.user.calls
+        page.click("I trust this seller and accept the risk")
         page.click("Place order")
-        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 0]] * 2,
-                                                       options=[b[0] for b in report["checkout_escrow_off" + suffix]["buttons"]],
-                                                       expected_options=["Place order"])
+        assert page.shows("Order placed.") and not page.button("Place order")
+        report["checkout_escrow_off" + suffix].update(calls=list(page.user.calls), expected_calls=[["createOrder", 2]])
+        page.close()
+
+        page = Page(CHECKOUT, size, enabled=False, refused={"Finalize": 'not accepted for "Mug"'})
+        record("checkout_escrow_required" + suffix, page)
+        assert page.shows("Enable escrow in Settings, then sign in again.")
+        assert not page.button("Place order").isEnabled()
+        page.click("Place order")
+        assert not page.user.calls
         page.close()
 
         # Which options can be picked, which one is picked first, and what a click on "Place order" does then

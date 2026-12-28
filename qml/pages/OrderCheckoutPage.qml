@@ -29,11 +29,13 @@ Page {
     property bool placed: false
     function load() {
         choice = User.getPaymentChoice()
-        option = choice.problem ? -1 : options.findIndex(function(o) { return !choice.refused[o.name] })
+        option = choice.problem ? -1 : options.findIndex(function(o) {
+            return (escrowEnabled || o.name === "Finalize") && !choice.refused[o.name]
+        })
     }
     onOptionChanged: riskAccepted.checked = false
     // Reads the listings from the network, so let the page appear first
-    Timer { interval: 50; running: checkoutPage.escrowEnabled; onTriggered: checkoutPage.load() }
+    Timer { interval: 50; running: true; onTriggered: checkoutPage.load() }
 
     Flickable {
         id: scroll
@@ -125,11 +127,11 @@ Page {
                 }
             }
             Label {
-                visible: !checkoutPage.escrowEnabled
+                visible: !checkoutPage.escrowEnabled && !!(checkoutPage.choice && checkoutPage.choice.refused.Finalize)
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: checkoutPage.textColor
-                text: qsTr("To choose a payment method, turn on experimental escrow in Settings and sign in again.")
+                text: qsTr("Enable escrow in Settings, then sign in again.")
             }
             Label {
                 visible: !checkoutPage.placed && checkoutPage.option >= 0
@@ -221,8 +223,10 @@ Page {
                 Layout.minimumWidth: 140
                 highlighted: true
                 text: qsTr("Place order")
-                visible: !checkoutPage.escrowEnabled || (checkoutPage.option >= 0 && !checkoutPage.placed && (!riskAccepted.visible || riskAccepted.checked))
-                enabled: visible
+                readonly property bool ready: checkoutPage.option >= 0 && (!riskAccepted.visible || riskAccepted.checked)
+                visible: !checkoutPage.placed && (!checkoutPage.escrowEnabled || ready)
+                enabled: visible && ready
+                opacity: enabled ? 1 : 0.5
                 onActiveFocusChanged: if (activeFocus) scroll.reveal(this)
                 onClicked: {
                     const shipping_obj = {
@@ -234,9 +238,9 @@ Page {
                         zip_code: "02115"
                     }
                     const json = JSON.stringify(shipping_obj)
-                    const reason = User.createOrder(json, checkoutPage.escrowEnabled ? checkoutPage.option : 0)
+                    const reason = User.createOrder(json, checkoutPage.option)
                     checkoutPage.result = reason
-                    checkoutPage.placed = checkoutPage.escrowEnabled && !reason
+                    checkoutPage.placed = !reason
                     if (reason) Qt.callLater(scroll.reveal, feedback)
                     else scroll.contentY = 0
                 }
