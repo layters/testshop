@@ -54,10 +54,11 @@ for change, acts in (({"notice": "changed meanwhile"}, True), ({"phase": "halted
     assert acts or page.shows("changed while you were deciding")
     page.close()
 
-for failure in ("", "not sent"):
+for failure in ("", "unknown"):
     page = Page(CHECKOUT, (1024, 600), failure=failure)
+    page.fill_address()
     page.click("Place order")
     assert page.user.calls, "no order was placed"
-    assert page.shows("not sent") == bool(failure), "a failed order is not reported"
+    assert page.shows("Order not confirmed") == bool(failure), "a failed order is not reported"
     page.close()
 print("clicks_test: ok")

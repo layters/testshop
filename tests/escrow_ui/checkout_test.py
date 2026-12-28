@@ -64,7 +64,7 @@ try:
     assert page.button("Pay the sellers directly").property("checked")
     page.fill_address()
     page.click("I trust these sellers and accept the risk")
-    assert page.shows("Order Summaries") and page.shows("Combined total")
+    assert page.shows("Order Summary") and page.shows("Combined total")
     page.click("Place orders")
     assert page.shows("2 orders placed.")
     assert page.shows("Go to Orders for each seller’s address and the exact amount to pay.")
