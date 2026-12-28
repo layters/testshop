@@ -60,14 +60,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     }
     if (resp_msg.has_error()) {
         log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return nlohmann::json(); // Key is lost or missing from DHT, return empty object
+        return nlohmann::json(); // The seller may just be offline, so keep the key
     } else if(resp_msg.has_response()) {
         log_trace("Received response (get): {}", resp_msg.response().DebugString());
     }

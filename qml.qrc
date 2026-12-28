@@ -2,8 +2,11 @@
     <qresource prefix="/">
         <file>qml/main.qml</file>
         <!-- qml sources: components -->
+        <file>qml/components/ActionButton.qml</file>
         <file>qml/components/Banner.qml</file>
         <file>qml/components/BannerItem.qml</file>
+        <file>qml/components/CartItemRow.qml</file>
+        <file>qml/components/CartSummary.qml</file>
         <file>qml/components/CartTable.qml</file>
         <file>qml/components/CatalogGrid.qml</file>
         <file>qml/components/CatalogList.qml</file>
@@ -15,17 +18,25 @@
         <file>qml/components/FilterBox.qml</file>
         <file>qml/components/Hint.qml</file>
         <file>qml/components/InventoryTable.qml</file>
+        <file>qml/components/ListingThumbnail.qml</file>
         <file>qml/components/MessageBox.qml</file>
         <file>qml/components/NavigationalBar.qml</file>
         <file>qml/components/NodeList.qml</file>
+        <file>qml/components/NoticeBanner.qml</file>
         <file>qml/components/PaginationBar.qml</file>
         <file>qml/components/PeerList.qml</file>
+        <file>qml/components/PriceDisplay.qml</file>
+        <file>qml/components/PriceFormat.js</file>
         <file>qml/components/ProductDialog.qml</file>
+        <file>qml/components/ProductGallery.qml</file>
         <file>qml/components/ProgressBar.qml</file>
         <file>qml/components/qmldir</file>
+        <file>qml/components/QuantityStepper.qml</file>
         <file>qml/components/RadioButton.qml</file>
         <file>qml/components/SearchBar.qml</file>
+        <file>qml/components/SectionCard.qml</file>
         <file>qml/components/SettingsDialog.qml</file>
+        <file>qml/components/StarRating.qml</file>
         <file>qml/components/Style.qml</file>
         <file>qml/components/Switch.qml</file>
         <file>qml/components/TabBar.qml</file>

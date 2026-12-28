@@ -17,41 +17,11 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
-    function resetScrollBar() {
-        catalogScrollView.ScrollBar.vertical.position = 0.0//console.log("Scrollbar reset")
+    function scrollToTop() {
+        gridView.positionViewAtBeginning()
+        listView.positionViewAtBeginning()
     }
-    function goToNextPage() {
-        catalogStack.currentPageIndex = catalogStack.currentPageIndex + 1
-        if(catalogStack.currentPageIndex >= (catalogStack.pages.count - 1)) catalogStack.currentPageIndex = (catalogStack.pages.count - 1)
-        resetScrollBar()
-    }
-    function goToPrevPage() {
-        catalogStack.currentPageIndex = catalogStack.currentPageIndex - 1
-        if(catalogStack.currentPageIndex <= 0) catalogStack.currentPageIndex = 0
-        resetScrollBar()
-    }
-    function setCurrentPageIndex(numberInput) {
-         // if numberInput is greater than (count - 1) then equal it to (count - 1)
-         if(Number(numberInput) >= (catalogStack.pages.count - 1)) {
-             numberInput = (catalogStack.pages.count - 1)
-         }
-         // if numberInput is less than 0 then equal it to 0
-         if(Number(numberInput) <= 0) {
-             numberInput = 0
-         }
-         catalogStack.currentPageIndex = numberInput
-         ////resetScrollBar()
-    }
-    function getPageCount() { // Returns total number of grid pages belonging to the catalog StackLayout
-        return catalogStack.pages.count;
-    }
-    function getCurrentPageIndex() {
-        return catalogStack.pages.currentIndex;
-    }
-    function getItemsCount() {
-        return catalogPage.model.count;// ... boxesPerGrid * pageCount
-    }    
-    //property alias catalogIndex: catalogStack.currentIndex
+
     property string searchTerm: "" // Shows all listings if neither this nor the category is set
     property int categoryId: -1
     property var model: ListingsModel {
@@ -59,6 +29,16 @@ Page {
         categoryId: catalogPage.categoryId
         hideNsfw: settingsDialog.hideNsfwProducts
         hideIllicit: settingsDialog.hideIllicitProducts
+        onQueryChanged: pageModel.currentPage = 1
+        onSortingChanged: {
+            pageModel.currentPage = 1
+            Qt.callLater(catalogPage.scrollToTop) // The rows change in place now
+        }
+    }
+    CatalogPageModel {
+        id: pageModel
+        sourceModel: catalogPage.model
+        onCurrentPageChanged: Qt.callLater(catalogPage.scrollToTop)
     }
 
         Rectangle {
@@ -71,7 +51,9 @@ Page {
             // Text that displays current page results information
             Text {
                 id: pageResultsDisplay
-                text: qsTr("Page %1 of %2 (Results: %3)").arg(catalogStack.pages.currentIndex + 1).arg(catalogStack.pages.count).arg(catalogPage.model.count)
+                text: qsTr("Page %1 of %2 (Results: %3)").arg(pageModel.currentPage).arg(pageModel.pageCount).arg(pageModel.total)
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
                 font.bold: true
                 anchors.left: parent.left
                 anchors.verticalCenter: viewToggle.verticalCenter//anchors.top: viewToggle.top
@@ -137,85 +119,52 @@ Page {
                     //anchors.verticalCenter: parent.verticalCenter
                     width: 200; height: 30//viewToggle.height
                     model: ["Default", "Most Recent", "Name - A to Z", "Price - Low to High", "Price - High to Low"]//, "Average Ratings"]
+                    readonly property var sortModes: [
+                        Enum.Sorting.SortByOldest, Enum.Sorting.SortByMostRecent,
+                        Enum.Sorting.SortByAlphabeticalOrder, Enum.Sorting.SortByPriceLowest,
+                        Enum.Sorting.SortByPriceHighest
+                    ]
                     Component.onCompleted: {
-                        currentIndex = find("Default")
+                        const saved = sortModes.indexOf(settingsDialog.lastUsedListingSorting)
+                        currentIndex = saved < 0 ? 0 : saved
+                        // Leave a first search in result order until the user picks a sort.
+                        if (saved >= 0) catalogPage.model.sorting = sortModes[saved]
                         font.pointSize = 10
                         indicator.children[2].text = qsTr(FontAwesome.sort)
                     }
                     displayText: currentText
                     indicatorDoNotPassBorder: true
                     onActivated: {
-                        if(currentIndex == find("Default")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone)
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByOldest//Enum.Sorting.SortNone
-                        }
-                        if(currentIndex == find("Most Recent")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByMostRecent
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByMostRecent
-                        }
-                        if(currentIndex == find("Name - A to Z")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByAlphabeticalOrder
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByAlphabeticalOrder
-                        }
-                        if(currentIndex == find("Price - Low to High")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByPriceLowest
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceLowest
-                        }
-                        if(currentIndex == find("Price - High to Low")) {
-                            catalogPage.model.sorting = Enum.Sorting.SortByPriceHighest
-                            settingsDialog.lastUsedListingSorting = Enum.Sorting.SortByPriceHighest
-                        }
+                        catalogPage.model.sorting = sortModes[currentIndex]
+                        settingsDialog.lastUsedListingSorting = sortModes[currentIndex]
                     }
                 }
             } // Row
         } // Rectangle            
         StackLayout {
             id: catalogStack
-            ////anchors.fill: parent
-            width: childrenRect.width; height: parent.height//width: currentItem.childrenRect.width; height: currentItem.contentHeight//currentItem.childrenRect.height + 400
-            anchors.horizontalCenter: parent.horizontalCenter// only works when width = childrenRect.width ////viewToggle.horizontalCenter
+            width: listView.boxWidth
+            anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: topPanel.bottom; anchors.topMargin: 15
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 10
+            anchors.bottom: pagination.top; anchors.bottomMargin: 10
             currentIndex: viewToggle.currentIndex
-            property int pagesCount: 1//10////pages.count// Number of page results from search
-            property var currentItem: this.itemAt(this.currentIndex)
-            property var pages: currentItem.children[0]
-            property int currentPageIndex: 0
-            property var pageItem: pages.children[0] // can be either a CatalogGrid or CatalogList
-            clip: true // because this is clipped, I cannot see all the grid/list items
+            clip: true
 
             NeroshopComponents.CatalogGrid {
-                model: catalogPage.model
-                footer: Item {
-                    visible: false // <- hide this for now
-                    width: parent.width
-                    height: pagination.height
-
-                    NeroshopComponents.PaginationBar {
-                        id: pagination
-                        anchors.horizontalCenter: parent.horizontalCenter
-                    }
-                }
-            }    
-            
-            NeroshopComponents.CatalogList {
-                model: catalogPage.model
+                id: gridView
+                model: pageModel
             }
-        }        
-        // Custom pagination bar
-        /*NeroshopComponents.PaginationBar {
+            NeroshopComponents.CatalogList {
+                id: listView
+                model: pageModel
+            }
+        }
+        NeroshopComponents.PaginationBar {
             id: pagination
-            firstButton.onClicked: { if(!firstButton.disabled) goToPrevPage() }
-            secondButton.onClicked: { if(!secondButton.disabled) goToNextPage() }
-            numberField.onEditingFinished: { setCurrentPageIndex(numberField.text - 1) }
-            currentIndex: catalogStack.pages.currentIndex//catalogStack.currentIndex
-            count: catalogStack.pages.count//catalogStack.count
-            // For Row ONLY, NOT RowLayout (use Layout.alignment for RowLayout instead)
-            anchors.horizontalCenter: parent.horizontalCenter//anchors.horizontalCenter: catalogStack.horizontalCenter
-            anchors.top: catalogStack.bottom; anchors.topMargin: 20//anchors.bottom: parent.bottom; anchors.bottomMargin: 20
-            ////Layout.alignment: Qt.AlignHCenter | Qt.AlignBottom
-            ////Layout.bottomMargin: 20
-        }*/                        
-        //}
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 10
+            currentIndex: pageModel.currentPage - 1
+            count: pageModel.pageCount
+            onPageRequested: pageModel.currentPage = page
+        }
 } // Page
