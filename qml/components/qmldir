@@ -4,6 +4,8 @@ EscrowPayment 1.0 EscrowPayment.qml
 ActionButton 1.0 ActionButton.qml
 CartItemRow 1.0 CartItemRow.qml
 CartSummary 1.0 CartSummary.qml
+singleton CheckoutSession 1.0 CheckoutSession.qml
+CheckoutSummary 1.0 CheckoutSummary.qml
 ListingThumbnail 1.0 ListingThumbnail.qml
 NoticeBanner 1.0 NoticeBanner.qml
 PriceDisplay 1.0 PriceDisplay.qml

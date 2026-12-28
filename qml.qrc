@@ -7,6 +7,8 @@
         <file>qml/components/BannerItem.qml</file>
         <file>qml/components/CartItemRow.qml</file>
         <file>qml/components/CartSummary.qml</file>
+        <file>qml/components/CheckoutSession.qml</file>
+        <file>qml/components/CheckoutSummary.qml</file>
         <file>qml/components/CartTable.qml</file>
         <file>qml/components/CatalogGrid.qml</file>
         <file>qml/components/CatalogList.qml</file>
