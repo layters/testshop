@@ -113,9 +113,9 @@ Page {
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Check with the seller before you pay.")
                 : qsTr("Before shipping, check your wallet for %1 XMR.").arg(amount(o.pay_amount))
-            if (c.role === "seller") return qsTr("Wait for the buyer to open escrow.")
-            return escrowEnabled && User.isEscrowEnabled() ? qsTr("Open escrow to get started.")
-                : qsTr("Enable escrow in Settings, then sign in again.")
+            // Without it the seller never sees the offer, so don't tell them to wait for one.
+            if (!escrowEnabled || !User.isEscrowEnabled()) return qsTr("Enable escrow in Settings, then sign in again.")
+            return c.role === "seller" ? qsTr("Wait for the buyer to open escrow.") : qsTr("Open escrow to get started.")
         }
         if (e.stage === "offered") {
             if (e.role === "buyer") return qsTr("Wait for the seller to accept. Do not pay yet.")
