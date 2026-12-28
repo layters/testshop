@@ -197,27 +197,19 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             if (!ipc_mode) {
                 if (!node.store(key, value)) code = DhtResultCode::StoreFailed;
             } else {
-                // ipc_mode true put/send_put scenario
-                int put_messages_sent = node.send_put(key, value);
-                if (put_messages_sent <= 0) {
+                // Save here first. A peer must not get a record that this node failed to keep.
+                if (!node.store(key, value) || !node.cache(key, value)) {
                     code = DhtResultCode::StoreFailed;
                 } else {
-                    code = DhtResultCode::Success;
-                }
-
-                if ((put_messages_sent < NEROSHOP_DHT_REPLICATION_FACTOR) && (put_messages_sent > 0)) {
-                    code = DhtResultCode::StorePartial;
-                }
-
-                if (node.store(key, value)) {
-                    if (node.cache(key, value)) {
-                        if (put_messages_sent == 0) {
-                            code = DhtResultCode::StoreToSelf;
-                        }
-                        if (!Node::is_value_publishable(value)) {
-                            code = DhtResultCode::Success;
-                        }
-                        node.map(key, value);
+                    node.map(key, value);
+                    int peers_sent = node.send_put(key, value);
+                    if (peers_sent <= 0) {
+                        code = DhtResultCode::StoreToSelf;
+                    } else if (peers_sent < NEROSHOP_DHT_REPLICATION_FACTOR) {
+                        code = DhtResultCode::StorePartial;
+                    }
+                    if (!Node::is_value_publishable(value)) {
+                        code = DhtResultCode::Success;
                     }
                 }
             }
