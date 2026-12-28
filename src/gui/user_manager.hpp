@@ -64,6 +64,8 @@ public:
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
     // Returns why the order was not placed. With escrow switched off the option is always 0, as before
     Q_INVOKABLE QString createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
+    // Compare reviewed rows against fresh listings. Return a code and either changes or per-seller results.
+    Q_INVOKABLE QVariantMap checkout(const QString& shipping_address, int payment_option, const QVariantList& reviewed);
     // { "refused": { option name: reason }, "problem": why nothing can be ordered }. Downloads the listings in the cart
     Q_INVOKABLE QVariantMap getPaymentChoice() const;
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
@@ -138,7 +140,8 @@ signals:
 private:
     std::unique_ptr<neroshop::User> _user;
     mutable OrderInbox order_inbox; // of getOrders()
-    PaymentChoice paymentChoice() const;
+    bool placing_order = false;
+    PaymentChoice paymentChoice(bool check_options = true) const;
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
     void startEscrow(); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);

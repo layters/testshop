@@ -331,6 +331,8 @@ std::pair<std::string, std::string/*std::vector<uint8_t>*/> Serializer::serializ
     std::string key = neroshop::crypto::sha3_256(value);//std::string key = neroshop::crypto::sha3_256(value_bytes);
     //-------------------------------------------------------------
     #ifdef NEROSHOP_DEBUG0
+    // The order still contains the unencrypted shipping note at this point.
+    if(std::holds_alternative<Order>(obj)) return std::make_pair(key, value);
     std::cout << json_object.dump(4) << "\n";
     
     std::cout << "\nkey (hash of value): " << key << "\n";

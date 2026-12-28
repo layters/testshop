@@ -16,6 +16,7 @@ convert = converter[converter.index("double Converter::convert_to_xmr"):converte
 # Stub the network, signing, exchange rates and storage so no Qt or wallet is needed.
 program = r'''
 #include "core/market/order.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <map>
@@ -27,7 +28,10 @@ public:
     std::string owner_id = "buyer";
     bool is_empty() const { return contents.empty(); }
     void empty() { contents.clear(); }
-    void remove(const std::string&) {}
+    void remove(const std::string& key) {
+        contents.erase(std::remove_if(contents.begin(), contents.end(),
+            [&](const OrderItem& item) { return item.key == key; }), contents.end());
+    }
 };
 enum class Currency { XMR, USD, EUR, GBP };
 const std::map<std::string, std::tuple<Currency>> CurrencyMap {
@@ -53,12 +57,15 @@ void log_info(const std::string&) {}
 void log_error(const std::string& s) { std::cerr << s << '\n'; }
 std::string load_json() { return "{}"; }
 nlohmann::json get_listing_object(const std::string&) { return nullptr; }
-std::pair<std::string, std::string> seal_order(const Order&, const order_seal::Signer&, const order_seal::Verifier&, bool) { return {"key","value"}; }
+std::pair<std::string, std::string> seal_order(const Order&, const order_seal::Signer&, const order_seal::Verifier&, bool, Checkout*) { return {"key","value"}; }
 std::map<std::string, double> totals; // by seller
+std::string unconfirmed;
+bool throw_on_second = false;
 bool send_order(const Order& order, const std::string&, const std::string&) {
     if(order.get_subtotal() != order.get_total()) std::cerr << "subtotal and total differ\n";
     totals[order.get_items().front().seller_id] = order.get_total();
-    return true;
+    if(throw_on_second && totals.size() == 2) throw std::runtime_error("no reply");
+    return order.get_items().front().seller_id != unconfirmed;
 }
 ''' + convert + constructors + getters + checkout + r'''
 }
@@ -97,6 +104,43 @@ int main() {
         for(const auto& [seller, total] : totals) std::cerr << "  " << seller << "=" << total;
         std::cerr << '\n';
         failures += !ok;
+    }
+    // Use the reviewed rate (not the converter's 200) and only remove confirmed orders.
+    Cart cart;
+    cart.contents = {{"usd",1,"a"}, {"xmr",1,"b"}, {"eur",1,"a"}};
+    totals.clear();
+    unconfirmed = "b";
+    Checkout attempt(false);
+    attempt.rates = {{"USD",100}, {"EUR",160}, {"XMR",1}};
+    attempt.sellers = {{"a","unknown"}, {"b","unknown"}};
+    Order().create_order(cart, "shipping", PaymentOption::Escrow, listings, &attempt);
+    if(attempt.result() != "partial" || attempt.sellers.at("a") != "ok" || attempt.sellers.at("b") != "unknown"
+        || cart.contents.size() != 1 || cart.contents.front().key != "xmr"
+        || totals.size() != 2 || totals.at("a") != 1.25 || totals.at("b") != 0.5) {
+        std::cerr << "FAIL reviewed rates or partial checkout\n";
+        ++failures;
+    }
+    unconfirmed.clear();
+    Checkout retry(false);
+    retry.rates = {{"XMR",1}};
+    retry.sellers = {{"b","unknown"}};
+    totals.clear();
+    Order().create_order(cart, "shipping", PaymentOption::Escrow, listings, &retry);
+    if(retry.result() != "ok" || !cart.is_empty() || totals.size() != 1 || !totals.count("b")) {
+        std::cerr << "FAIL retried an already confirmed seller\n";
+        ++failures;
+    }
+    cart.contents = {{"usd",1,"a"}, {"xmr",1,"b"}};
+    totals.clear();
+    throw_on_second = true;
+    Checkout interrupted(false);
+    interrupted.rates = {{"USD",100}, {"XMR",1}};
+    interrupted.sellers = {{"a","unknown"}, {"b","unknown"}};
+    Order().create_order(cart, "shipping", PaymentOption::Escrow, listings, &interrupted);
+    if(interrupted.result() != "partial" || cart.contents.size() != 1
+        || interrupted.sellers.at(cart.contents.front().seller_id) != "unknown") {
+        std::cerr << "FAIL exception lost a confirmed order\n";
+        ++failures;
     }
     return failures != 0;
 }
