@@ -19,7 +19,7 @@ Control {
     contentItem: ColumnLayout {
         spacing: root.compact ? 5 : 12
         Text {
-            text: qsTr("Order Summary")
+            text: root.groups && root.groups.length > 1 ? qsTr("Order Summaries") : qsTr("Order Summary")
             textFormat: Text.PlainText
             font.bold: true
             font.pointSize: 13

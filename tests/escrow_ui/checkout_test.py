@@ -52,6 +52,25 @@ try:
 finally:
     page.close()
 
+# Two mugs from Oak still mean one seller. Adding Pine creates two orders.
+page = Page(CHECKOUT, (1280, 900))
+try:
+    page.click(DIRECT)
+    assert page.field("riskAccepted").property("text") == "I trust this seller and accept the risk"
+    page.user.items.append(dict(key="Pine", seller_id="Pine", quantity=1, name="Mug"))
+    page.user.cartQuantityChanged.emit()
+    wait(120)
+    assert page.field("riskAccepted").property("text") == "I trust these sellers and accept the risk"
+    assert page.button("Pay the sellers directly").property("checked")
+    page.fill_address()
+    page.click("I trust these sellers and accept the risk")
+    assert page.shows("Order Summaries") and page.shows("Combined total")
+    page.click("Place orders")
+    assert page.shows("2 orders placed.")
+    assert page.shows("Go to Orders for each seller’s address and the exact amount to pay.")
+finally:
+    page.close()
+
 # Without escrow, readiness errors arrive on submission, before any order is sent.
 for code, message in (("node", "Connect your wallet to a node first."),
                       ("sync", "Wait for your wallet to finish syncing, then try again.")):

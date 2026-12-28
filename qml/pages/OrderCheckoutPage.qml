@@ -14,14 +14,19 @@ Page {
     readonly property bool stacked: width <= 1024
     readonly property string fiat: PriceFormat.preferredFiat(Settings.getString("preferred_currency"), "", Backend)
     property bool escrowEnabled: false
+    readonly property bool multipleSellers: summary.groups.length > 1
     // Named and numbered like PaymentOption
     readonly property var options: [
         { name: "Escrow", text: qsTr("Escrow with an arbiter"),
-          summary: qsTr("An arbiter can help you and the seller settle a dispute.") },
+          summary: page.multipleSellers ? qsTr("An arbiter can help you settle disputes with each seller.")
+              : qsTr("An arbiter can help you and the seller settle a dispute.") },
         { name: "Multisig", text: qsTr("Escrow without an arbiter"),
-          summary: qsTr("You and the seller must both sign for a payout or refund.") },
-        { name: "Finalize", text: qsTr("Pay the seller directly"),
-          summary: qsTr("The seller gets your payment before shipping.") }
+          summary: page.multipleSellers ? qsTr("For each order, you and that seller must both sign for a payout or refund.")
+              : qsTr("You and the seller must both sign for a payout or refund.") },
+        { name: "Finalize", text: page.multipleSellers ? qsTr("Pay the sellers directly")
+              : qsTr("Pay the seller directly"),
+          summary: page.multipleSellers ? qsTr("Each seller gets your payment before shipping.")
+              : qsTr("The seller gets your payment before shipping.") }
     ]
     property var choice: null
     property int option: -1
@@ -137,13 +142,17 @@ Page {
         case "node": return qsTr("Connect your wallet to a node first.")
         case "sync": return qsTr("Wait for your wallet to finish syncing, then try again.")
         case "network": return qsTr("The connection to neroshop was lost. Reconnect and try again.")
-        case "seller": return qsTr("We couldn’t verify the seller’s encryption key. Try again later.")
+        case "seller": return multipleSellers ? qsTr("We couldn’t verify a seller’s encryption key. Try again later.")
+            : qsTr("We couldn’t verify the seller’s encryption key. Try again later.")
         case "payment": return escrowEnabled ? qsTr("The payment options changed. Review your selection.")
             : qsTr("A listing couldn’t be verified. Check your cart.")
-        case "changed": return qsTr("Your order changed. Check the highlighted items, then click Place order again.")
+        case "changed": return multipleSellers ? qsTr("Your orders changed. Check the highlighted items, then click Place orders again.")
+            : qsTr("Your order changed. Check the highlighted items, then click Place order again.")
         case "address": return qsTr("Check your shipping address and shorten it if needed.")
         case "loading": return qsTr("Checking prices and stock…")
-        default: return qsTr("Order not confirmed. We couldn’t find out why. Check Orders before trying again.")
+        default: return result !== "partial" && multipleSellers
+            ? qsTr("Orders not confirmed. We couldn’t find out why. Check Orders before trying again.")
+            : qsTr("Order not confirmed. We couldn’t find out why. Check Orders before trying again.")
         }
     }
 
@@ -346,11 +355,18 @@ Page {
                     wrapMode: Text.Wrap
                     color: C.Style.mutedTextColor
                     font.pointSize: 10
-                    text: !User.logged ? qsTr("Open your wallet to load your cart.")
-                        : !page.placed ? qsTr("Add items to your cart before checking out.")
-                        : !page.escrowEnabled ? qsTr("Go to Orders to see your purchase.")
-                        : page.option === 2 ? qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
-                        : qsTr("Open escrow in Orders. Wait for the payment address before you pay.")
+                    text: {
+                        if (!User.logged) return qsTr("Open your wallet to load your cart.")
+                        if (!page.placed) return qsTr("Add items to your cart before checking out.")
+                        const multiple = page.outcomes.length > 1
+                        if (!page.escrowEnabled) return multiple ? qsTr("Go to Orders to see your purchases.")
+                            : qsTr("Go to Orders to see your purchase.")
+                        if (page.option === 2) return multiple
+                            ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.")
+                            : qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
+                        return multiple ? qsTr("Open escrow for each order in Orders. Wait for its payment address before you pay.")
+                            : qsTr("Open escrow in Orders. Wait for the payment address before you pay.")
+                    }
                 }
                 C.ActionButton {
                     visible: User.logged
@@ -459,7 +475,7 @@ Page {
                         Text {
                             id: shippingHint
                             Layout.fillWidth: true
-                            text: page.addressTooLong ? qsTr("Shorten your address so it fits in the encrypted order.")
+                            text: page.addressTooLong ? qsTr("Shorten your address so it fits in each encrypted order.")
                                 : qsTr("Your address is encrypted for each seller.")
                             wrapMode: Text.Wrap
                             color: page.addressTooLong ? C.Style.errorTextColor : C.Style.mutedTextColor
@@ -554,9 +570,15 @@ Page {
                             wrapMode: Text.Wrap
                             color: C.Style.textColor
                             font.pointSize: 10
-                            text: page.option === 2 ? qsTr("You can’t reverse the payment. Only pay a seller you trust.")
-                                : page.option === 1 ? qsTr("If either of you disappears or refuses to sign, the money can stay locked forever.")
-                                : qsTr("Any two of the three participants can move the funds. Choose an arbiter you trust.")
+                            text: {
+                                if (page.option === 2) return page.multipleSellers
+                                    ? qsTr("You can’t reverse these payments. Only pay sellers you trust.")
+                                    : qsTr("You can’t reverse the payment. Only pay a seller you trust.")
+                                if (page.option === 1) return page.multipleSellers
+                                    ? qsTr("For each order, the money can stay locked forever if either party disappears or refuses to sign.")
+                                    : qsTr("If either of you disappears or refuses to sign, the money can stay locked forever.")
+                                return qsTr("Any two of the three participants can move the funds. Choose an arbiter you trust.")
+                            }
                         }
                         Label {
                             visible: page.escrowEnabled && (page.option === 0 || page.option === 1)
@@ -573,7 +595,9 @@ Page {
                             objectName: "riskAccepted"
                             Layout.fillWidth: true
                             visible: page.escrowEnabled && (page.option === 1 || page.option === 2)
-                            text: page.option === 1 ? qsTr("I accept that the money can be locked forever") : qsTr("I trust this seller and accept the risk")
+                            text: page.option === 1 ? qsTr("I accept that the money can be locked forever")
+                                : page.multipleSellers ? qsTr("I trust these sellers and accept the risk")
+                                : qsTr("I trust this seller and accept the risk")
                             Accessible.name: text
                             spacing: 10
                             leftPadding: 0
@@ -693,7 +717,8 @@ Page {
                         spacing: 3
                         Text {
                             Layout.fillWidth: true
-                            text: page.summary.issue ? qsTr("Total unavailable") : qsTr("Order total")
+                            text: page.summary.issue ? qsTr("Total unavailable")
+                                : page.multipleSellers ? qsTr("Combined total") : qsTr("Order total")
                             font.pointSize: 10
                             font.bold: true
                             color: C.Style.mutedTextColor
@@ -713,7 +738,9 @@ Page {
                         implicitHeight: 44
                         variant: "primary"
                         enabled: page.canSubmit
-                        text: page.busy ? qsTr("Placing order…") : qsTr("Place order")
+                        text: page.multipleSellers
+                            ? (page.busy ? qsTr("Placing orders…") : qsTr("Place orders"))
+                            : (page.busy ? qsTr("Placing order…") : qsTr("Place order"))
                         Accessible.name: text
                         onClicked: page.submit()
                     }
