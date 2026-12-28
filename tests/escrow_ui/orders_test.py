@@ -170,6 +170,15 @@ assert page.shows("1.25 XMR") and not page.shows(raw)
 check_payment(page, SELLER, raw)
 page.close()
 
+# A seller with escrow turned off never gets the offer, so the card must not tell them to wait for it.
+TURN_ON = "Enable escrow in Settings, then sign in again."
+for role, waiting in (("seller", "Wait for the buyer to open escrow."), ("buyer", "Open escrow to get started.")):
+    for enabled in (True, False):
+        page = Page(ORDERS, SIZE, orders=[order(role)], enabled=enabled)
+        assert page.shows(waiting if enabled else TURN_ON), (role, enabled)
+        assert not page.shows(TURN_ON if enabled else waiting), (role, enabled)
+        page.close()
+
 for name in ("07_deposit_too_small", "27_deposit_gone"):
     page = Page(ORDERS, SIZE, **SCENARIOS[name])
     page.click("Back up to see the address")
