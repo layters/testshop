@@ -94,7 +94,11 @@ static bool publish_order(const Order& order, const std::string& key, const std:
         Client::get_main_client()->put(key, value, response, 15000);
         return put_result(response);
     });
-    if(result == PutResult::Sent || result == PutResult::OnlyHere) return true;
+    if(result == PutResult::Sent) {
+        confirm_order(neroshop::get_client_database(), order.get_id(), order.get_customer_id());
+        return true;
+    }
+    if(result == PutResult::OnlyHere) return true; // no other node has it yet, so it stays unconfirmed
     if(result == PutResult::Unknown) { // the seller may have it, so the buyer must not lose it
         neroshop::log_error("Order {} may have been sent. Check it before you order again", order.get_id());
         return false;

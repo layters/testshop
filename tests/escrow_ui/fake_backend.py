@@ -92,6 +92,13 @@ class User(QObject):
         QTimer.singleShot(0, lambda: self.escrowBackupReady.emit(order_id, seed))
         return ""
 
+    @pyqtSlot(str, result=bool)
+    def confirmOrder(self, order_id):
+        self._call("confirmOrder", order_id)
+        self.orders = [dict({k: v for k, v in o.items() if k != "unconfirmed"}, pay_amount=o["total"], pay_address=o["seller_id"])
+                       if o["id"] == order_id else o for o in self.orders]
+        return True
+
     def _call(self, *call):
         self.calls.append(list(call))
         return self.failure

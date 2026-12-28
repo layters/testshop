@@ -110,6 +110,7 @@ Page {
         if (busy(c)) return qsTr("Processing your request…")
         if (!e) {
             if (!o.signed) return qsTr("This older order is unsigned.")
+            if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Check with the seller before you pay.")
                 : qsTr("Before shipping, check your wallet for %1 XMR.").arg(amount(o.pay_amount))
@@ -146,6 +147,7 @@ Page {
         const e = c.escrow
         const o = c.order
         if (!e) {
+            if (o.unconfirmed) return qsTr("Ask the seller if they have this order. Do not order it again yet.")
             if (o.pay_amount) return c.role === "buyer"
                 ? qsTr("Send exactly %1 XMR once. Direct payments are unprotected and aren’t tracked.").arg(amount(o.pay_amount))
                 : qsTr("The buyer pays your main address directly. Payments aren’t tracked.")
@@ -199,6 +201,7 @@ Page {
             if (escrowEnabled && User.isEscrowEnabled() && c.role === "buyer" && c.order.signed
                     && ["Escrow", "Multisig"].indexOf(c.order.payment_option) >= 0)
                 add("open", qsTr("Open escrow (experimental)"), true)
+            if (c.order.unconfirmed) add("has_order", qsTr("Seller has the order"))
             return list
         }
         if (e.finished || e.alarm) return list
@@ -259,6 +262,9 @@ Page {
         const ref = pendingOrder
         confirmDialog.close()
         switch (verb) {
+        case "has_order":
+            if (!User.confirmOrder(ref)) return run(qsTr("Couldn’t save that. Try again."))
+            return refresh()
         case "open": return run(User.escrowOpen(ref))
         case "accept": return run(User.escrowAccept(ref))
         case "decline": return run(User.escrowDecline(ref))
@@ -383,6 +389,8 @@ Page {
     // getEscrows() gives payout estimates for an exact deposit, before the network fee.
     function question(e, verb) {
         switch (verb) {
+        case "has_order":
+            return qsTr("Did the seller tell you they have this order? Pay only if they did.")
         case "open":
         case "accept":
             const prompt = verb === "open" ? qsTr("Open escrow for %1 XMR?") : qsTr("Accept escrow for %1 XMR?")
