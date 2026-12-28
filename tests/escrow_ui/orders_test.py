@@ -155,10 +155,11 @@ page = Page(ORDERS, (1024, 1600), orders=[purchase, sale, offer], escrows=[
 cards = ["\n".join(item.property("text") for item in page.items(card) if isinstance(item.property("text"), str))
          for card in named(page, "orderCard")]
 assert len(cards) == 3
-paid, = [texts for texts in cards if "Request refund" in texts]
+paid, = [texts for texts in cards if "Refund buyer" in texts]
 assert "17 Oak Street" in paid and "19 Pine Street" not in paid
 assert page.button("Approve release") and page.button("Accept")
-page.click("Request refund")
+page.click("Refund buyer")
+assert page.shows("Refund the buyer?") and not page.user.calls
 page.click("Yes, do it")
 assert page.user.calls == [["escrowRequestRefund", ORDER_ID + "@" + BUYER]]
 page.close()

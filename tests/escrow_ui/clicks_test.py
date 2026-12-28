@@ -24,7 +24,7 @@ page.close()
 
 for scenario, actions, unavailable in (
         ("13_dispute_arbiter", ["rule_buyer"], "Rule for seller"),
-        ("14_ruling_needs_confirm", ["cancel"], "Request refund"),
+        ("14_ruling_needs_confirm", ["cancel"], "Refund buyer"),
         ("15_broadcasting", [], "Cancel pending payout"),
         ("27_deposit_gone", [], "Open dispute")):
     record = dict(SCENARIOS[scenario]["escrows"][0], actions=actions)

@@ -279,7 +279,7 @@ def main():
         "open": ("01_no_escrow_yet", "Open escrow (experimental)"),
         "accept": ("03_seller_has_offer", "Accept"),
         "release": ("08_paid_buyer_can_release", "Approve release"),
-        "refund": ("09_paid_seller", "Request refund"),
+        "refund": ("09_paid_seller", "Refund buyer"),
         "dispute": ("08_paid_buyer_can_release", "Open dispute"),
         "rule_buyer": ("13_dispute_arbiter", "Rule for buyer"),
         "confirm_ruling": ("14_ruling_needs_confirm", "Confirm"),

@@ -143,17 +143,17 @@ for _name, _scenario in SCENARIOS.items():
 SCENARIOS["23_no_phase_yet"] = one(escrow(phase=""))
 
 # Money buttons that must be clickable; every other button of these names is disabled or hidden
-MONEY_BUTTONS = ("Approve release", "Request refund", "Open dispute", "Rule for buyer", "Rule for seller",
+MONEY_BUTTONS = ("Approve release", "Refund buyer", "Open dispute", "Rule for buyer", "Rule for seller",
                  "Cancel pending payout", "Confirm")
 ENABLED = {
     "05": [], "06": [], "07": ["Open dispute"],
-    "08": ["Approve release", "Open dispute"], "09": ["Request refund", "Open dispute"],
-    "10": ["Request refund", "Open dispute", "Cancel pending payout"],
+    "08": ["Approve release", "Open dispute"], "09": ["Refund buyer", "Open dispute"],
+    "10": ["Refund buyer", "Open dispute", "Cancel pending payout"],
     "11": ["Approve release", "Open dispute", "Cancel pending payout"],
     "12": ["Approve release"], "13": ["Rule for buyer", "Rule for seller"],
     "14": ["Cancel pending payout", "Confirm"], "15": ["Open dispute", "Cancel pending payout"], "16": [], "17": [],
     "19": [], "20": ["Cancel pending payout"], "23": [],
-    "24": ["Approve release", "Open dispute"], "25": ["Request refund", "Open dispute"],
-    "26": ["Request refund", "Open dispute", "Cancel pending payout", "Confirm"],
+    "24": ["Approve release", "Open dispute"], "25": ["Refund buyer", "Open dispute"],
+    "26": ["Refund buyer", "Open dispute", "Cancel pending payout", "Confirm"],
     "27": ["Open dispute"], "28": ["Open dispute", "Cancel pending payout"], "29": [], "30": [], "31": [], "32": [], "33": [], "34": [],
 }

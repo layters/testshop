@@ -216,7 +216,7 @@ Page {
         if (e.needs_confirmation) add("confirm", qsTr("Confirm"), true)
         if (e.role === "buyer" && allowed.indexOf("release") >= 0)
             add("release", qsTr("Approve release"), !e.needs_confirmation)
-        if (e.role === "seller" && allowed.indexOf("refund") >= 0) add("refund", qsTr("Request refund"))
+        if (e.role === "seller" && allowed.indexOf("refund") >= 0) add("refund", qsTr("Refund buyer"))
         if (e.mode === "2-of-3" && e.role !== "arbiter" && allowed.indexOf("dispute") >= 0)
             add("dispute", qsTr("Open dispute"))
         if (e.role === "arbiter") {
