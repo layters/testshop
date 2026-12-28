@@ -52,6 +52,18 @@ try:
 finally:
     page.close()
 
+# Without escrow, readiness errors arrive on submission, before any order is sent.
+for code, message in (("node", "Connect your wallet to a node first."),
+                      ("sync", "Wait for your wallet to finish syncing, then try again.")):
+    page = Page(CHECKOUT, (1024, 600), enabled=False)
+    try:
+        page.user.reply = lambda shipping, reviewed: dict(code=code)
+        page.fill_address()
+        page.click("Place order")
+        assert page.field("checkoutFeedback").property("text") == message, code
+    finally:
+        page.close()
+
 # A second click at the same position must not place a duplicate order.
 for option, risk, code in ((MULTISIG, "I accept that the money can be locked forever", 1),
                            (DIRECT, "I trust this seller and accept the risk", 2)):

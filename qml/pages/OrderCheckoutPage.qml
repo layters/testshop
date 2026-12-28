@@ -134,6 +134,7 @@ Page {
         case "unavailable": return qsTr("A listing is no longer available. Remove it from your cart.")
         case "rate": return qsTr("An exchange rate is missing. Wait for rates to update and try again.")
         case "wallet": return qsTr("Open your wallet before placing an order.")
+        case "node": return qsTr("Connect your wallet to a node first.")
         case "sync": return qsTr("Wait for your wallet to finish syncing, then try again.")
         case "network": return qsTr("The connection to neroshop was lost. Reconnect and try again.")
         case "seller": return qsTr("We couldn’t verify the seller’s encryption key. Try again later.")

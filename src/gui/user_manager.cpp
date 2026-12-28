@@ -578,6 +578,8 @@ QVariantMap checkoutProblem(const QString& code, const QString& problem) {
 QVariantMap checkoutReadiness(const neroshop::User* user) {
     if(!user || !user->get_wallet() || !user->get_wallet()->is_opened())
         return checkoutProblem("wallet", "Open your wallet to place an order.");
+    if(!user->get_wallet()->is_connected_to_daemon())
+        return checkoutProblem("node", "Connect your wallet to a node first.");
     if(!user->get_wallet()->is_synced())
         return checkoutProblem("sync", "Wait for your wallet to finish syncing.");
     if(!user->is_online())
