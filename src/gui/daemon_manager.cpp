@@ -1,5 +1,6 @@
 #include "daemon_manager.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 
 #include <iostream>
@@ -7,6 +8,9 @@
 #include <thread>
 
 #include "../neroshop_config.hpp"
+#ifdef Q_OS_WIN
+#include "../core/tools/device.hpp"
+#endif
 #include "../core/protocol/transport/client.hpp"
 
 neroshop::DaemonManager::DaemonManager(QObject *parent)
@@ -31,7 +35,7 @@ void neroshop::DaemonManager::startDaemonProcess()
         return;
 
     #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
+    QString program = QCoreApplication::applicationDirPath() + "/neroshopd.exe";
     #else
     QString program;
     if (QFile::exists("neroshopd.AppImage")) {
@@ -64,7 +68,7 @@ void neroshop::DaemonManager::startDaemonProcessDetached() {
         return;
 
     #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
+    QString program = QCoreApplication::applicationDirPath() + "/neroshopd.exe";
     #else
     QString program;
     if (QFile::exists("neroshopd.AppImage")) {
@@ -95,7 +99,20 @@ void neroshop::DaemonManager::startDaemonProcessDetached() {
     }
 
     // Note: If the calling process exits, the detached process will continue to run unaffected.
+    #ifdef Q_OS_WIN
+    // Without this flag the daemon gets a console window of its own, and closing that window kills it
+    QProcess process;
+    process.setProgram(program);
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags &= ~CREATE_NEW_CONSOLE;
+        args->flags |= CREATE_NO_WINDOW;
+    });
+    bool success = process.startDetached(&pid);
+    #else
     bool success = QProcess::startDetached(program, {}, QString(), &pid);
+    #endif
     if(!success) {
         throw std::runtime_error("neroshop daemon process could not be started");
     }
@@ -214,16 +231,15 @@ bool neroshop::DaemonManager::isDaemonRunning() const
 bool neroshop::DaemonManager::isDaemonRunningAlready()
 {
     #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
+    return device::is_process_running(L"neroshopd.exe");
     #else
     QString program = "neroshopd"; // will work with AppImage as well
-    #endif
-    
     QProcess process;
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
     process.waitForFinished();
 
     return process.exitCode() == 0;
+    #endif
 }
 
 bool neroshop::DaemonManager::isDaemonServerBound() {
@@ -235,7 +251,11 @@ bool neroshop::DaemonManager::isDaemonServerBound() {
 
     struct sockaddr_in serverAddress{};
     serverAddress.sin_family = AF_INET;
+    #ifdef Q_OS_WIN
+    serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    #else
     serverAddress.sin_addr.s_addr = INADDR_ANY;
+    #endif
     serverAddress.sin_port = htons(NEROSHOP_IPC_DEFAULT_PORT);
 
     int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
