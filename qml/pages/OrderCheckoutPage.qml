@@ -621,7 +621,7 @@ Page {
                 ScrollBar.vertical: ScrollBar {}
                 C.CheckoutSummary {
                     id: summaryCard
-                    width: summaryView.width
+                    implicitWidth: summaryView.width
                     preferredFiat: page.fiat
                     groups: page.summary.groups
                     compact: page.stacked
@@ -636,7 +636,7 @@ Page {
             }
             C.SectionCard {
                 id: footer
-                width: area.rightWidth
+                implicitWidth: area.rightWidth
                 x: area.width - width
                 y: page.stacked ? area.height - height : summaryView.height + 12
                 cardPadding: page.stacked ? 10 : 14

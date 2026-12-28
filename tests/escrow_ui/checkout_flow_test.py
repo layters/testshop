@@ -15,7 +15,7 @@ app = QGuiApplication(sys.argv[:1])
 qmlRegisterType(QObject, "neroshop.Enums", 1, 0, "Enum")  # Imported by CartPage.
 messages = []
 qInstallMessageHandler(lambda _, context, text: messages.append(text))
-page = Page(CHECKOUT, (1024, 600))
+page = Page(CHECKOUT, (1280, 900))
 user = page.user
 field = page.field
 loader = field("pageLoader")
@@ -45,6 +45,14 @@ def visit(path):
     loader.setProperty("source", QUrl.fromLocalFile(str(path)))
     wait(120)
 
+
+# Resize the same live delegates across the stacked layout breakpoint.
+for width in (1025, 1024, 800, 1024, 1025, 1280, 1024):
+    page.window.resize(width, 900 if width == 1280 else 600)
+    wait()
+    assert checkout().property("stacked") == (width <= 1024)
+loops = [text for text in messages if "Binding loop" in text]
+assert not loops, loops
 
 page.fill_address()
 field("name").setProperty("text", "  ")
