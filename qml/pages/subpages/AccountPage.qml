@@ -18,7 +18,7 @@ Page {
     property var ratingsModel: User.logged ? Backend.getSellerRatings(userId) : []
     property int ratingsCount: Backend.getSellerRatingsCount(ratingsModel)
     property date createdAt: new Date(userModel.hasOwnProperty("created_at") ? userModel.created_at : NaN)
-    property int accountAge: isNaN(createdAt.getTime()) ? -1 : Math.max(0, Math.floor((Date.now() - createdAt.getTime()) / 86400000)) // in days
+    property int accountAge: isNaN(createdAt.getTime()) ? -1 : Math.max(0, Backend.getAccountAge(userModel)) // in days
 
     property string textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
     property string secondaryTextColor: (NeroshopComponents.Style.darkTheme) ? "#d0d0d0" : "#464646"

@@ -775,18 +775,14 @@ int User::get_account_age(const std::string& user_id) {
     }
     //------------------------------------------------------
     auto account_creation_time = std::chrono::system_clock::from_time_t(std::mktime(&t));
-    auto now = std::chrono::system_clock::now();
+    // The timestamp is in UTC but mktime() reads it as local time, so read the current UTC time the same way
+    const std::time_t current_time = std::time(nullptr);
+    auto now = std::chrono::system_clock::from_time_t(std::mktime(std::gmtime(&current_time)));
 
     auto duration = now - account_creation_time;
 
     using std_chrono_days = std::chrono::duration<int, std::ratio<86400>>;
-    auto days = std::chrono::duration_cast<std_chrono_days>(duration).count();
-    auto years = days / 365;
-    days %= 365;
-    auto months = days / 30;
-    days %= 30;
-
-    return days;
+    return std::chrono::duration_cast<std_chrono_days>(duration).count();
 }
 ////////////////////
 int User::get_account_age() const {
