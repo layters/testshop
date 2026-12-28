@@ -17,6 +17,8 @@ import "../components" as NeroshopComponents
 Page {
     id: mainPage
     title: qsTr("Main Page")
+    // Do not keep a typed seed once the restore form is left. Assigning text also drops undo history.
+    onVisibleChanged: if (!visible) seedInput.text = ""
     Rectangle {
         color: "transparent"
     }
@@ -206,6 +208,7 @@ Page {
     ///////////////////////////
     StackLayout { // Perfect for a stack of items where only one item is visible at a time//ColumnLayout { // From top to bottom
         id: mainPageStack // auth_menu inside home menu
+        onCurrentIndexChanged: if (currentIndex !== 0) seedInput.text = ""
         anchors.fill: parent // will fill entire Window area
         currentIndex: 0//buttonsBar.currentIndex//currentIndex: 1
 
@@ -399,6 +402,7 @@ Page {
             // walletRestoreStack
             StackLayout {
                 id: walletRestoreStack
+                    onCurrentIndexChanged: if (currentIndex !== 1) seedInput.text = ""
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     currentIndex: 0
                 // WalletFileStackContent    
@@ -669,8 +673,10 @@ Page {
                 	                messageBox.text = qsTr("Login error")
                 	                messageBox.open()
                 	            }
+                	            if(loginError == Enum.LoginError.UserNotFound) seedInput.text = ""
                 	            return;
                 	        }
+                	        seedInput.text = ""
                 	        syncDelayTimer.start();
                             // Switch to HomePage
                             pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)                	        
