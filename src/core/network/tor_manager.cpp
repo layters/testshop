@@ -1,17 +1,8 @@
 #include "tor_manager.hpp"
+#include "socket_compat.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
-#else
-#include <sys/types.h>
-#include <sys/socket.h>   // socket, connect, getsockopt, sockaddr, SOL_SOCKET, SO_ERROR
-#include <netinet/in.h>   // sockaddr_in, htons, AF_INET
-#include <arpa/inet.h>    // inet_addr
-#include <unistd.h>       // close
-#include <fcntl.h>        // fcntl, F_GETFL, F_SETFL, O_NONBLOCK
-#include <errno.h>        // errno
-#include <string.h>       // memset (if you use it)
-#include <signal.h>
 #endif
 
 #include <thread>
@@ -371,31 +362,38 @@ bool TorManager::is_socks_port_same_as_torrc(uint16_t socks_port) {
 //-----------------------------------------------------------------------------
 
 bool TorManager::is_external_tor_running() const {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle fd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
 
+    #ifdef _WIN32
+    if (sockets::set_nonblocking(fd, true) < 0) {
+        sockets::close(fd);
+        return false;
+    }
+    #else
     int flags = fcntl(fd, F_GETFL, 0);
     fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    #endif
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(socks_port);
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
 
-    connect(fd, (sockaddr*)&addr, sizeof(addr));
+    sockets::connect(fd, (sockaddr*)&addr, sizeof(addr));
 
     fd_set wfds;
     FD_ZERO(&wfds);
     FD_SET(fd, &wfds);
     timeval tv = {0, 500000};
 
-    bool writable = (select(fd+1, nullptr, &wfds, nullptr, &tv) > 0);
+    bool writable = (sockets::select(fd+1, nullptr, &wfds, nullptr, &tv) > 0);
     
     int so_error = 0;
     socklen_t len = sizeof(so_error);
-    getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
+    sockets::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len);
     
-    close(fd);
+    sockets::close(fd);
     
     // FIXED: Only return true for actual TCP success
     return writable && so_error == 0;

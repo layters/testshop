@@ -227,7 +227,7 @@ bool neroshop::DaemonManager::isDaemonRunningAlready()
 }
 
 bool neroshop::DaemonManager::isDaemonServerBound() {
-    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd == -1) {
         std::cerr << "Failed to create socket\n";
         return false;
@@ -238,8 +238,8 @@ bool neroshop::DaemonManager::isDaemonServerBound() {
     serverAddress.sin_addr.s_addr = INADDR_ANY;
     serverAddress.sin_port = htons(NEROSHOP_IPC_DEFAULT_PORT);
 
-    int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
+    sockets::close(sockfd);
 
     return (result == -1); // If bind fails, daemon is already bound to port
 }
@@ -249,7 +249,7 @@ bool neroshop::DaemonManager::isDaemonConnected() const {
 }
 
 bool neroshop::DaemonManager::isDaemonDHTServerBound() {
-    int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+    sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd == -1) {
         std::cerr << "Failed to create socket\n";
         return false;
@@ -260,8 +260,8 @@ bool neroshop::DaemonManager::isDaemonDHTServerBound() {
     serverAddress.sin_addr.s_addr = INADDR_ANY;
     serverAddress.sin_port = htons(NEROSHOP_P2P_DEFAULT_PORT);
 
-    int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
+    sockets::close(sockfd);
 
     return (result == -1);
 }
@@ -269,7 +269,7 @@ bool neroshop::DaemonManager::isDaemonDHTServerBound() {
 bool neroshop::DaemonManager::isSAMBridgePortBound() {
     constexpr int SAM_BRIDGE_PORT = 7656;  // Default SAM bridge port
 
-    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd == -1) {
         std::cerr << "Failed to create socket for SAM bridge port check\n";
         return false; // Assume not bound if socket can't be created
@@ -281,8 +281,8 @@ bool neroshop::DaemonManager::isSAMBridgePortBound() {
     serverAddress.sin_port = htons(SAM_BRIDGE_PORT);
 
     // Try to bind the port
-    int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
+    sockets::close(sockfd);
 
     // If bind fails (returns -1), port is already bound => SAM bridge likely running
     return (result == -1);
