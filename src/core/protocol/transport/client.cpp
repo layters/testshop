@@ -284,9 +284,9 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
         // Parse the response
         neroshop::DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
-        // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
-        // at a time, an error read here can only be the answer to this request
-        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != query.tid()) continue;
+        // Older daemons can omit the tid. There is only one request in flight.
+        const auto& tid = resp_msg.has_error() ? resp_msg.error().tid() : resp_msg.response().tid();
+        if (!tid.empty() && tid != query.tid()) continue;
         reply = response;
         return;
     }

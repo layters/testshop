@@ -6,6 +6,7 @@
 #include "../../network/tor_manager.hpp"
 #include "../../version.hpp"
 #include "routing_table.hpp"
+#include "dht_rescode.hpp"
 #include "key_mapper.hpp"
 #include "signed_text.hpp"
 #include "../../crypto/sha3.hpp"
@@ -606,7 +607,9 @@ void Node::rebuild_routing_table() {
 
     // Now safe to call public API methods like execute_params()
     for (const auto& [address, port] : addresses_and_ports) {
-        if (!ping(address, port)) {
+        auto result = ping_peer(address, port);
+        if (result == PingResult::Error) continue;
+        if (result == PingResult::NoReply) {
             log_error("rebuild_routing_table: failed to ping node {}:{}", address, port);
             database->execute_params("DELETE FROM routing_table WHERE address = ?1 AND port = ?2;", { address, std::to_string(port) });
             continue;
@@ -761,6 +764,10 @@ bool Node::send_tor_reply(const std::string& connection, const std::vector<uint8
 //-----------------------------------------------------------------------------
 
 bool Node::send_ping(const std::string& destination, uint16_t port) {
+    return ping_peer(destination, port) == PingResult::Pong;
+}
+
+Node::PingResult Node::ping_peer(const std::string& destination, uint16_t port) {
     // Generate transaction ID
     std::string transaction_id = generate_transaction_id();
 
@@ -896,7 +903,7 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
         log_error("send_query: {}", e.what());
         std::scoped_lock lock(pending_mutex);
         pending_requests.erase(transaction_id);
-        return false;
+        return PingResult::NoReply;
     }
 
     // Wait for a response
@@ -905,7 +912,7 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
         log_warn("send_ping: Timeout occurred. No response received for transaction ID: {}", transaction_id);
         std::scoped_lock lock(pending_mutex);
         pending_requests.erase(transaction_id);
-        return false;
+        return PingResult::NoReply;
     }
     auto end = std::chrono::steady_clock::now();
     auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
@@ -914,7 +921,13 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
     // Get the result
     std::vector<uint8_t> pong_message = future.get();
 
-    return true;
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    DhtMessage pong;
+    if (!pong.ParseFromArray(pong_message.data(), pong_message.size()) || !pong.has_response()) {
+        return PingResult::Error;
+    }
+    #endif
+    return PingResult::Pong;
 }
 
 //-----------------------------------------------------------------------------
@@ -1444,8 +1457,10 @@ std::string Node::send_get(const std::string& key) {
                 continue;
             }
             // Handle error or response
-            if(res_msg.has_error()) { // "Key not found"
-                remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+            if (res_msg.has_error()) {
+                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) {
+                    remove_provider(key, peer.address, peer.port);
+                }
                 continue;
             }
             else if (res_msg.has_response()) {
@@ -1525,8 +1540,10 @@ std::string Node::send_get(const std::string& key) {
                 continue;
             }
             // Handle error or response
-            if(res_msg.has_error()) { // "Key not found"
-                remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+            if (res_msg.has_error()) {
+                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) {
+                    remove_provider(key, peer.address, peer.port);
+                }
                 continue;
             }
             else if (res_msg.has_response()) {
@@ -1694,6 +1711,10 @@ void Node::send_map(const std::string& destination, uint16_t port) {
         std::vector<uint8_t> map_response_message;
         try {
             map_response_message = future.get();
+            #if defined(NEROSHOP_USE_PROTOBUF)
+            DhtMessage reply;
+            if (!reply.ParseFromArray(map_response_message.data(), map_response_message.size()) || !reply.has_response()) continue;
+            #endif
             map_sent = true;
         } catch (const std::exception& e) {
             std::cerr << "[ERROR] Failed to parse future result for node: " << destination << "\n";
@@ -1761,8 +1782,14 @@ void Node::announce() {
         for (auto& [node, key, tid, reply] : sent) {
             if (reply.wait_until(deadline) == std::future_status::ready) {
                 try {
-                    reply.get();
+                    auto bytes = reply.get();
                     node->announce_misses = 0;
+                    #if defined(NEROSHOP_USE_PROTOBUF)
+                    DhtMessage msg;
+                    if (!msg.ParseFromArray(bytes.data(), bytes.size()) || !msg.has_response()) {
+                        node->unconfirmed.push_back(key);
+                    }
+                    #endif
                     continue;
                 } catch (const std::future_error& e) {} // Another query took over the tid, so it is not ours to erase
             } else {
@@ -2330,9 +2357,10 @@ void Node::heartbeat() {
                 std::string node_dest = node->get_address();
                 uint16_t node_port = node->get_port();
 
-                bool pinged = ping(node_dest, node_port);
+                auto result = ping_peer(node_dest, node_port);
+                if (result == PingResult::Error) continue;
 
-                if (pinged) {
+                if (result == PingResult::Pong) {
                     node->check_counter.store(0);
                     node->announce_retry.store(true);
                     total_successes += 1; // Count this success
@@ -2576,6 +2604,29 @@ void Node::run_reticulum() {
 
 //-----------------------------------------------------------------------------
 
+#if defined(NEROSHOP_USE_PROTOBUF)
+void Node::handle_reply(const DhtMessage& msg, const std::vector<uint8_t>& message) {
+    if (msg.has_error()) {
+        std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+    }
+    #ifdef NEROSHOP_DEBUG
+    else {
+        std::cout << "\033[32m" << msg.response().DebugString() << "\033[0m\n";
+    }
+    #endif
+
+    const auto& tid = msg.has_error() ? msg.error().tid() : msg.response().tid();
+    if (tid.empty()) return;
+
+    std::scoped_lock lock(pending_mutex);
+    auto it = pending_requests.find(tid);
+    if (it != pending_requests.end()) {
+        it->second.set_value(message);
+        pending_requests.erase(it);
+    }
+}
+#endif
+
 void Node::handle_reticulum_message(const std::vector<uint8_t>& message) {
     // same ParseFromArray / msgpack_unpack_next dispatch as handle_tor_message,
     // then reticulum_client->send(sender_destination_hash, response) instead of send_query()
@@ -2603,20 +2654,8 @@ void Node::handle_reticulum_message(const std::vector<uint8_t>& message) {
         on_ping(message, sender_address);
         on_map(message, sender_address);
     }
-    else if (msg.has_response()) {
-        const auto& response = msg.response();
-        std::string tid = response.tid();
-        if (!tid.empty()) {
-            std::scoped_lock lock(pending_mutex);
-            auto it = pending_requests.find(tid);
-            if (it != pending_requests.end()) {
-                it->second.set_value(message);
-                pending_requests.erase(it);
-            }
-        }
-    }
-    else if (msg.has_error()) {
-        std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+    else if (msg.has_response() || msg.has_error()) {
+        handle_reply(msg, message);
     }
     else {
         log_warn("handle_reticulum_message: Unknown protobuf message type received");
@@ -2747,28 +2786,8 @@ void Node::run_i2p() {
                     on_ping(payload_bytes, dest_b64);
                     on_map(payload_bytes, dest_b64);
                 }
-                else if (msg.has_response()) {
-                    const neroshop::Response& response = msg.response();
-                    // Print/debug the response message
-                    #ifdef NEROSHOP_DEBUG
-                    std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
-                    #endif
-
-                    // Handle promise fulfillment by tid
-                    std::string tid = response.tid();
-                    if (!tid.empty()) {
-                        std::scoped_lock lock(pending_mutex);
-                        auto it = pending_requests.find(tid);
-                        if (it != pending_requests.end()) {
-                            // Pass raw protobuf bytes directly
-                            it->second.set_value(payload_bytes);
-                            pending_requests.erase(it);
-                        }
-                    }
-                }
-                else if (msg.has_error()) {
-                    // Print/debug the error message
-                    std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+                else if (msg.has_response() || msg.has_error()) {
+                    handle_reply(msg, payload_bytes);
                 }
                 else {
                     log_warn("run: Unknown Protobuf message type received");
@@ -3133,25 +3152,8 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         on_ping(message, sender_onion);
         on_map(message, sender_onion);
     }
-    else if (msg.has_response()) {
-        const auto& response = msg.response();
-        #ifdef NEROSHOP_DEBUG
-        std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
-        #endif
-
-        std::string tid = response.tid();
-        if (!tid.empty()) {
-            std::scoped_lock lock(pending_mutex);
-            auto it = pending_requests.find(tid);
-            if (it != pending_requests.end()) {
-                it->second.set_value(message);  // fulfill promise with raw response bytes
-                pending_requests.erase(it);
-                return;
-            }
-        }
-    }
-    else if (msg.has_error()) {
-        std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+    else if (msg.has_response() || msg.has_error()) {
+        handle_reply(msg, message);
     }
     else {
         log_warn("handle_tor_message: Unknown protobuf message type received");
