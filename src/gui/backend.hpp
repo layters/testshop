@@ -65,8 +65,10 @@ public:
     Q_INVOKABLE int loginWithMnemonic(WalletManager* wallet_manager, const QString& mnemonic, unsigned int restore_height, UserManager * user_manager);
     Q_INVOKABLE int loginWithKeys(WalletManager* wallet_manager, UserManager * user_manager);
     Q_INVOKABLE int loginWithHW(WalletManager* wallet_manager, UserManager * user_manager);
+    Q_INVOKABLE void logout(WalletManager* wallet_manager, UserManager * user_manager);
 
     Q_INVOKABLE bool saveAvatarImage(const QString& fileName, const QString& userAccountKey);
+    Q_INVOKABLE bool changeAvatar(UserManager * user_manager, const QString& fileName); // removes the picture if fileName is empty
         
     Q_INVOKABLE QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
     Q_INVOKABLE bool saveProductImage(const QString& fileName, const QString& listingKey);

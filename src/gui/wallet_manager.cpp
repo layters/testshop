@@ -63,6 +63,12 @@ void neroshop::WalletManager::close(bool save) {
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
     _wallet->close(save);
+    for(const auto& task : _wallet->sync_tasks) task.wait(); // closing the wallet ends them
+    _wallet->sync_tasks.clear();
+    {
+        std::lock_guard<std::mutex> lock(_wallet->wallet_data_mutex);
+        _wallet->percentage = 0.0;
+    }
     // set monero_wallet to nullptr so that we know it has been deleted
     _wallet->monero_wallet_obj.reset();
     emit walletChanged();

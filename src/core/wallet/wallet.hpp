@@ -18,6 +18,7 @@ constexpr double WOWOSHI  = 0.00000000001;   // https://codeberg.org/wownero/wow
 #include <wallet/monero_wallet_keys.h>
 #include <wallet/monero_wallet_model.h>
 
+#include <future>
 #include <iostream>
 #include <string>
 #include <variant>
@@ -205,6 +206,7 @@ protected:
     //std::unique_ptr<wownero::wownero_wallet_full> wownero_wallet_obj;
     ////std::unique_ptr<Process> process; // monerod process - every wallet will have its own process
     volatile double percentage; // sync progress
+    std::vector<std::future<void>> sync_tasks; // they use monero_wallet_obj until they end
     mutable std::mutex wallet_data_mutex;
     volatile unsigned int height, start_height, end_height;
     /*volatile */std::string message;

@@ -824,7 +824,7 @@ bool Wallet::daemon_connect_local(const std::string& username, const std::string
             }   
             });
             
-            std::future<void> job_value = sync_job.get_future();
+            sync_tasks.push_back(sync_job.get_future());
             std::thread worker(std::move(sync_job)); // move the task (function) to a separate thread
             worker.detach();//worker.join();
         }
@@ -855,7 +855,7 @@ void Wallet::daemon_connect_remote(const std::string& ip, const std::string& por
                 }   
             });
             
-            std::future<void> job_value = sync_job.get_future();
+            sync_tasks.push_back(sync_job.get_future());
             std::thread node_worker(std::move(sync_job)); // move the task (function) to a separate thread to prevent blocking of the main thread
             node_worker.detach();
     }  
