@@ -1189,7 +1189,8 @@ int Node::send_put(const std::string& key, const std::string& value) {
     std::shuffle(closest_nodes.begin(), closest_nodes.end(), rng);
     //-----------------------------------------------
     // Keep track of the number of nodes to which put messages have been sent
-    size_t nodes_sent_count = 0;
+    size_t nodes_sent_count = 0; // Nodes that answered
+    int nodes_stored_count = 0; // Nodes that accepted the record
     std::unordered_set<std::shared_ptr<Node>> sent_nodes;
     std::unordered_set<std::shared_ptr<Node>> failed_nodes;
     // Send put message to the closest nodes
@@ -1250,6 +1251,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
             // TODO: upload file to new provider's hardware then only add them as provider once they receive the file
             //send_upload();
             add_provider(key, { node->get_address(), node_port });
+            ++nodes_stored_count;
         }
 
         node->announce_retry.store(true); // It is online, so what it missed need not wait for the heartbeat
@@ -1258,7 +1260,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
     }
     //-----------------------------------------------
     // Handle the case when there are fewer closest nodes than NEROSHOP_DHT_REPLICATION_FACTOR - this most likely means that there are not enough nodes in the network
-    if (closest_nodes.size() < NEROSHOP_DHT_REPLICATION_FACTOR) return nodes_sent_count;
+    if (closest_nodes.size() < NEROSHOP_DHT_REPLICATION_FACTOR) return nodes_stored_count;
     //-----------------------------------------------
     // If the desired number of nodes is not reached due to non-responses, replace failed nodes with new nodes and continue sending put messages
     if (nodes_sent_count < NEROSHOP_DHT_REPLICATION_FACTOR) {
@@ -1339,6 +1341,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
                     // TODO: upload file to new provider's hardware then only add them as provider once they receive the file
                     //send_upload();
                     add_provider(key, { replacement_node->get_address(), node_port });
+                    ++nodes_stored_count;
                 }
 
                 nodes_sent_count++;
@@ -1346,7 +1349,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
         }
     }
     //-----------------------------------------------
-    return nodes_sent_count;
+    return nodes_stored_count;
 }
 
 //-----------------------------------------------------------------------------
@@ -2001,7 +2004,7 @@ void Node::republish_once() {
     int failed_puts = 0;
     int total_data = data.size();
     for (const auto& [key, value] : data) {
-        int put_responses = send_put(key, value); // returns number of nodes that responded to PUT
+        int put_responses = send_put(key, value); // returns number of nodes that stored it
 
         if(put_responses >= NEROSHOP_DHT_REPLICATION_FACTOR) {  // A successful PUT query is one that has been responded to by the right number of nodes
             successful_puts += 1;
