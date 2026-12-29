@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <iostream>
 #include <string>
 #include <unordered_map>
@@ -63,7 +64,10 @@ public:
     void persist_routing_table(const std::string& address, uint16_t port); // JIC bootstrap node faces outage and needs to recover
     void rebuild_routing_table(); // Re-builds routing table from data stored on disk
 
-    void send_query(const std::string& destination, uint16_t port, const std::vector<uint8_t>& payload);
+    // Identify the pooled stream without keeping a disconnected socket alive.
+    std::weak_ptr<Socks5Client> send_query(const std::string& destination, uint16_t port,
+        const std::vector<uint8_t>& payload, std::optional<std::chrono::steady_clock::time_point> image_deadline = {},
+        const std::function<bool()>& stopped = {});
     
     bool send_ping(const std::string& destination, uint16_t port);
     std::vector<std::unique_ptr<Node>> send_find_node(const std::string& target_id, const std::string& destination, uint16_t port);
@@ -74,7 +78,12 @@ public:
     void send_remove(const std::string& key);
     void send_map(const std::string& destination, uint16_t port); // Distributes indexing data to a single node
     std::future<std::vector<uint8_t>> send_map_v2(const std::string& destination, uint16_t port, const std::string& key, std::string& transaction_id);
-    std::deque<Peer> send_get_providers(const std::string& data_hash);
+    // Empty optional: no reply in time. An empty string: the peer answered without the photo.
+    std::optional<std::string> send_get_image(const Peer& peer, const std::string& key, std::size_t offset,
+        std::chrono::steady_clock::time_point deadline, const std::function<bool()>& stopped);
+    std::deque<Peer> send_get_providers(const std::string& data_hash,
+        std::chrono::steady_clock::time_point image_deadline = std::chrono::steady_clock::time_point::max(),
+        const std::function<bool()>& stopped = {});
 
     // DHT Query Types
     bool ping(const std::string& destination, uint16_t port); // A simple query to check if a node is online and responsive.
@@ -201,9 +210,9 @@ private:
     int announce_misses = 0; // Consecutive
     std::atomic<bool> announce_retry{false}; // Set by heartbeat() and send_put()
     // Connection pool
-    std::unordered_map<std::string, std::unique_ptr<Socks5Client>> tor_peers;
+    std::unordered_map<std::string, std::shared_ptr<Socks5Client>> tor_peers;
     std::unordered_map<std::string, std::vector<uint8_t>> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex
-    std::unordered_map<std::string, std::chrono::steady_clock::time_point> tor_unanswered; // When the first query was sent that the peer has not reacted to. Guarded by tor_peers_mutex
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> tor_unanswered; // When to reconnect if still silent. Guarded by tor_peers_mutex
     std::mutex tor_peers_mutex;
     uint64_t tor_connection_count = 0; // Makes tor_peers keys unique. Guarded by tor_peers_mutex
     void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port, const std::string& connection);

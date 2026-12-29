@@ -1,6 +1,7 @@
 #include "protobuf.hpp"
 
 #if defined(NEROSHOP_USE_PROTOBUF)
+#include "image_rpc.hpp"
 #include "../../version.hpp"
 #include "../p2p/dht_rescode.hpp"
 #include "../p2p/node.hpp"
@@ -22,7 +23,8 @@ namespace rpc {
 
 //-----------------------------------------------------------------------------
 
-std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode) {
+std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode,
+                                      const std::function<bool()>& cancelled) {
     neroshop::DhtMessage request_msg;
     neroshop::DhtMessage response_msg;
     std::vector<uint8_t> response;
@@ -72,6 +74,9 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
 
     std::string method = query.query();
     const auto& args_map = query.args();
+    const auto key_arg = args_map.find("key");
+    const bool image_request = method == "get_image" || (method == "get" && key_arg != args_map.end() &&
+        key_arg->second.compare(0, 6, "image:") == 0);
     std::string requester_node_id;
     if (!ipc_mode) {
         auto it = args_map.find("id");
@@ -99,8 +104,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
 
     // Display request message for debug purposes
     #ifdef NEROSHOP_DEBUG
-    std::string debug_str = request_msg.query().DebugString();
-    std::cout << "\033[33m" << debug_str << "\033[0m\n";
+    if (!image_request) std::cout << "\033[33m" << request_msg.query().DebugString() << "\033[0m\n";
     #endif
     //---------------------------------------------------------------
     // [START response]
@@ -154,6 +158,17 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 node_info->set_port(p.port);
             }
         }
+    }
+    else if (image_request) {
+        try {
+            const auto listings = std::filesystem::path(get_default_database_path()) / NEROSHOP_CATALOG_FOLDER_NAME;
+            auto image = images::dispatch(node, method, args_map, ipc_mode, listings, cancelled);
+            if (!image.empty()) (*data_map)["value"] = std::move(image);
+        } catch (const std::exception&) {
+            // An unavailable file or a closed database is also a miss.
+        }
+        // Peers need a response with a tid even for a miss. Error has no tid.
+        if (ipc_mode && !data_map->count("value")) code = static_cast<int>(DhtResultCode::RetrieveFailed);
     }
     else if (method == "get") {
         auto it = args_map.find("key");
