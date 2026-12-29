@@ -1724,7 +1724,7 @@ Item {
                                 x: parent.width + 10; y: ((parent.height - height) / 2)
                                 visible: parent.hovered
                                 width: 400 + 20; height: contentHeight + 20
-                                text: qsTr("Route network requests made to\n price aggregators, exchanges, and dicebear\n via clearnet, Tor, or i2p")
+                                text: qsTr("Route network requests made to\n price aggregators and exchanges\n via clearnet, Tor, or i2p")
                                 pointer.visible: false
                             }
                             MouseArea { 
