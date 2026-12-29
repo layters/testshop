@@ -95,6 +95,12 @@ public:
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
     std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { dht.on_request(); return dht.orders[id]; }
     std::string lookup_public_key(const std::string& id) override { dht.on_request(); return dht.public_keys[id]; }
+    std::function<void()> on_cancel;
+    void cancel() noexcept override { if(on_cancel) on_cancel(); }
+    std::function<std::optional<std::string>(const std::string&)> on_direct_key; // to answer in steps
+    std::optional<std::string> lookup_direct_key(const std::string& id, const std::function<bool()>&) override {
+        return on_direct_key ? on_direct_key(id) : lookup_public_key(id);
+    }
     std::string now() override { return "2026-12-26T00:00:00Z"; }
     std::string expiration() override { return "2027-01-26T00:00:00Z"; }
 };

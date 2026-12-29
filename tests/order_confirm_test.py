@@ -86,13 +86,14 @@ using neroshop::confirm_order;
 struct QString { static std::string fromStdString(const std::string& text) { return text; } };
 struct QVariant { std::string text; QVariant(const std::string& s) : text(s) {} QVariant(bool b) : text(b ? "yes" : "no") {} };
 struct Wallet { static bool is_valid_monero_address(const std::string&) { return true; } };
-namespace order_seal { enum class Status { Signed }; }
+namespace order_seal { std::string format_piconero(uint64_t n) { return std::to_string(n); } }
 struct Json { std::string id; const Json& at(const char *) const { return *this; } template<class T> T get() const { return id; } };
 static void show(const std::string& id, const std::string& role) {
     using namespace neroshop;
     auto * client_database = &db;
     const std::string user_id = "buyer", payment_option = "Finalize", seller_id = "seller", total = "1.5";
-    const auto signature = order_seal::Status::Signed;
+    struct View { std::string direct, address; uint64_t received=0, extra=0, locked=0; };
+    const View view{id == "old" ? "legacy" : "ready", "subaddress"};
     const Json order { id };
 ''' + (loaded.group() if loaded else "") + r'''
     struct Object { std::map<std::string, std::string> fields; void insert(const std::string& k, const QVariant& v) { fields[k] = v.text; } } object;
@@ -137,7 +138,8 @@ with tempfile.TemporaryDirectory() as temp:
     old.execute("CREATE TABLE my_order(order_id TEXT NOT NULL, user_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(order_id, user_id))")
     old.execute("INSERT INTO my_order VALUES('old', 'buyer', 'old value')")
     old.commit()
-    assert buyer("old") == hidden
+    legacy = "address=0 amount=0 unconfirmed=0"
+    assert buyer("old") == legacy
 
     run("send", "killed", "killed_while_sending", killed=True)
     assert buyer("killed") == hidden, "killed while sending"
@@ -149,14 +151,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert run("send", "good", "sent") == "ok=1"
     assert buyer("good") == shown, "still confirmed after a restart"
     # The seller never needs the mark: the order reached them
-    assert run("show", "silent", "seller") == "address=0 amount=1 unconfirmed=0"
+    assert run("show", "silent", "seller") == "address=0 amount=0 unconfirmed=0"
     # A second try does not make the first one look sent
     assert buyer("silent") == hidden
 
     run("confirm", "old")
     run("confirm", "killed")
     run("confirm", "nobody")
-    assert buyer("old") == shown and buyer("killed") == shown and buyer("nobody") == hidden
+    assert buyer("old") == legacy and buyer("killed") == shown and buyer("nobody") == hidden
     assert run("send", "refused", "failed") == "ok=0"
 
     columns = [row[1] for row in old.execute("PRAGMA table_info(my_order)")]

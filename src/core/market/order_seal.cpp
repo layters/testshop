@@ -69,6 +69,7 @@ std::string seal(nlohmann::json& order, const std::string& seller_public_key, co
         sealed["notes_encrypted"].push_back(neroshop::base64_encode(encrypted));
     }
 
+    if(sealed.contains("payment_option") && sealed["payment_option"] == "Finalize") sealed["direct_payment"] = "subaddress-v1";
     const std::string signature = signer(signed_text(sealed));
     if(signature.empty()) return "could not sign the order";
     sealed["signature"] = signature;
@@ -160,7 +161,7 @@ bool sign_user_record(nlohmann::json& user, const Signer& signer) {
     return !signature.empty();
 }
 
-std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier) {
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier, bool require_signed) {
     std::string agreed, proven, newest;
     bool several = false;
     for(const auto& record : records) {
@@ -169,8 +170,16 @@ std::string agreed_public_key(const std::vector<std::string>& records, const std
         if(!user.contains("public_key") || !user["public_key"].is_string()) continue;
         const std::string key = user["public_key"].get<std::string>();
         try {
-            if(user.contains("public_key_signature") && verifier &&
-                verifier(public_key_text(user), user_id, user["public_key_signature"].get<std::string>())) {
+            bool signed_key = verifier && user.contains("public_key_signature") && user["public_key_signature"].is_string()
+                && verifier(public_key_text(user), user_id, user["public_key_signature"].get<std::string>());
+            // Mainline registration and login renewal sign the entire user record.
+            // An old signature over just the account ID cannot authenticate its key.
+            if(require_signed && !signed_key && verifier && user.contains("metadata") && user["metadata"] == "user"
+                && user.contains("signature") && user["signature"].is_string()) {
+                const auto text = get_signed_text(record);
+                signed_key = !text.empty() && verifier(text, user_id, user["signature"].get<std::string>());
+            }
+            if(signed_key) {
                 const std::string created_at = user["created_at"].get<std::string>();
                 if(proven.empty() || created_at > newest) { proven = key; newest = created_at; }
                 continue;
@@ -179,7 +188,7 @@ std::string agreed_public_key(const std::vector<std::string>& records, const std
         if(!agreed.empty() && key != agreed) several = true;
         agreed = key;
     }
-    if(!proven.empty()) return proven;
+    if(require_signed || !proven.empty()) return proven;
     return several ? "" : agreed;
 }
 

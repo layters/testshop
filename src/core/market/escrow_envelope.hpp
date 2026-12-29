@@ -16,7 +16,7 @@ namespace neroshop {
 struct EscrowEnvelope {
     EscrowMessage message;
     std::string recipient_id;
-    std::string sender_key; // sender's RSA public key in offer, accept and join, covered by the signature
+    std::string sender_key; // sender's RSA public key in offer, accept, join and direct payments, covered by the signature
     std::string signature;
 };
 

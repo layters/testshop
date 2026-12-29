@@ -450,6 +450,7 @@ set(neroshop_market_src
     ${NEROSHOP_CORE_SRC_DIR}/market/cart.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_controller.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/direct_payment.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_envelope.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_adapter.cpp
