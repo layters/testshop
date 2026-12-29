@@ -7,6 +7,7 @@ namespace neroshop {
 // No socket, wallet or generated protobuf code needed.
 int attempts = 0;
 bool refuse = true;
+std::function<void()> beforeWrite; // While this send waits for its turn
 struct Socks5Client {
     Socks5Client(const char*, int) {}
     Socks5Client* get_tor_manager() { return nullptr; }
@@ -15,7 +16,13 @@ struct Socks5Client {
         ++attempts;
         if (refuse) throw std::runtime_error("refused");
     }
-    int send(const void*, size_t size, int, const std::function<bool()>&) { return int(size); }
+    bool retired = false;
+    void retire() { retired = true; }
+    int send(const void*, size_t size, int, const std::function<bool()>& stop) {
+        if (auto run = std::move(beforeWrite)) { beforeWrite = {}; run(); }
+        if (retired || (stop && stop())) throw std::runtime_error("closed or cancelled");
+        return int(size);
+    }
 };
 constexpr int SAM_DEFAULT_LOOKUP_TIMEOUT = 0;
 struct SamClient {
@@ -39,19 +46,23 @@ struct DhtMessage {
 };
 class RoutingTable {
 public:
-    static void partial(Node& node, const Peer& peer) {
+    static void partial(Node& node, const Peer& peer, std::chrono::seconds quiet = {}) {
         // As in run_tor(), a short read clears silence without delivering a reply.
         node.tor_unanswered.erase(peer.address);
-        node.tor_buffers[peer.address] = {0, 2};
+        auto& stream = node.tor_buffers[peer.address];
+        stream.received = 2;
+        stream.last = std::chrono::steady_clock::now() - quiet;
     }
     static void replace(Node& node, const Peer& peer) {
         node.tor_peers.erase(peer.address);
         node.tor_buffers.erase(peer.address);
         node.send_query(peer.address, peer.port, {});
     }
+    static void answered(Node& node, const Peer& peer) { node.tor_unanswered.erase(peer.address); }
+    static void drop(Node& node, const Peer& peer) { node.drop_tor_peer(peer.address); }
     static bool hasDeadline(Node& node) { return !node.tor_unanswered.empty(); }
-    static bool clean(Node& node) {
-        return node.tor_buffers.empty() && node.pending_requests.empty();
+    static bool clean(Node& node, bool partial) {
+        return node.tor_buffers.size() == (partial ? 1 : 0) && node.pending_requests.empty();
     }
 };
 class KeyMapper {};
@@ -83,19 +94,39 @@ int main() {
     using namespace std::chrono;
     refuse = false;
     node.send_query(peer.address, peer.port, {});
-    auto miss = [&](auto poll, int expected) {
+    auto miss = [&](auto poll, int expected, bool partial = false) {
         auto until = steady_clock::now() + milliseconds(10);
         auto result = node.send_get_image(peer, "key", 2 * images::chunk_size, until, poll);
         node.send_query(peer.address, peer.port, {});
-        if (result || !RoutingTable::clean(node) || attempts != expected)
+        if (result || !RoutingTable::clean(node, partial) || attempts != expected)
             throw std::runtime_error("Unexpected stream reuse or leftover request after a missing block");
     };
     miss([] { return true; }, 3); // Cancelling a viewer must not close the shared stream.
-    miss([&] { RoutingTable::partial(node, peer); return false; }, 4);
+    miss([] { return false; }, 4); // Nothing at all arrived, reconnect.
+    // An image timeout must not discard another message on the same stream.
+    miss([&] { RoutingTable::partial(node, peer); return false; }, 4, true);
+    miss([&] { RoutingTable::partial(node, peer, seconds(11)); return false; }, 5); // Stuck halfway, reconnect.
     bool replaced = false;
     miss([&] {
         if (!replaced) RoutingTable::replace(node, peer);
         replaced = true;
         return false;
-    }, 5); // Timing out on the original must spare its replacement.
+    }, 6); // Timing out on the original must spare its replacement.
+
+    auto check = [](bool ok, const char* what) { if (!ok) throw std::runtime_error(what); };
+    // An older reply arrives while this query waits to write. It isn't the answer to this one.
+    beforeWrite = [&] { RoutingTable::answered(node, peer); };
+    node.send_query(peer.address, peer.port, {});
+    check(RoutingTable::hasDeadline(node) && attempts == 6, "A query that went out has no reply deadline");
+    // Cancelled before anything was written, so there's no reply to wait for.
+    RoutingTable::answered(node, peer);
+    bool stop = false;
+    beforeWrite = [&] { stop = true; };
+    auto until = steady_clock::now() + seconds(20);
+    check(!node.send_get_image(peer, "key", 0, until, [&] { return stop; }), "Unexpected image");
+    check(!RoutingTable::hasDeadline(node), "A cancelled request left a reply deadline");
+    // Dropped by another thread. The message goes out on a new connection.
+    beforeWrite = [&] { RoutingTable::drop(node, peer); };
+    node.send_query(peer.address, peer.port, {});
+    check(attempts == 7 && RoutingTable::hasDeadline(node), "A message was written to a dropped connection");
 }

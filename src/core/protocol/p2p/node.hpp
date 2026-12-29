@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tor_frames.hpp"
+#include "tor_uploads.hpp"
 #include <optional>
 #include <iostream>
 #include <string>
@@ -13,6 +15,8 @@
 #include <future>
 #include <atomic>
 #include <chrono>
+
+class ThreadPool;
 
 namespace neroshop {
 
@@ -211,13 +215,20 @@ private:
     std::atomic<bool> announce_retry{false}; // Set by heartbeat() and send_put()
     // Connection pool
     std::unordered_map<std::string, std::shared_ptr<Socks5Client>> tor_peers;
-    std::unordered_map<std::string, std::vector<uint8_t>> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex
+    std::unordered_map<std::string, TorFrames::Stream> tor_buffers; // Received bytes that are not a full message yet. Guarded by tor_peers_mutex
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> tor_unanswered; // When to reconnect if still silent. Guarded by tor_peers_mutex
     std::mutex tor_peers_mutex;
     uint64_t tor_connection_count = 0; // Makes tor_peers keys unique. Guarded by tor_peers_mutex
-    void handle_tor_message(std::vector<uint8_t> message, const std::string& sender_onion, uint16_t sender_port, const std::string& connection);
+    // With tor_peers_mutex held. A reply deadline cannot distinguish silence from local backpressure.
+    bool tor_busy(const std::string& peer) const {
+        auto it = tor_buffers.find(peer);
+        return it != tor_buffers.end() && (it->second.received || it->second.used->load());
+    }
+    void handle_tor_message(const std::shared_ptr<TorFrames::Frame>& frame, const std::string& sender_onion,
+        uint16_t sender_port, const std::weak_ptr<Socks5Client>& connection, TorUploads& uploads);
+    void drop_tor_peer(std::string peer); // With tor_peers_mutex held
     std::vector<uint8_t> frame_tor_message(const std::vector<uint8_t>& payload) const;
-    bool send_tor_reply(const std::string& connection, const std::vector<uint8_t>& payload); // Answers on the connection that the query came from
+    bool send_tor_reply(const std::weak_ptr<Socks5Client>& connection, const std::vector<uint8_t>& payload); // Answers on the connection that the query came from
     void handle_reticulum_message(const std::vector<uint8_t>& message);
     void handle_reticulum_peer_discovered(const std::string& destination_hash_hex);
     void handle_lxmf_message(const std::string& source_hash, const std::string& title, const std::string& content);

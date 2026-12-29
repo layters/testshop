@@ -32,6 +32,7 @@ public:
     ssize_t recv(void* buf, size_t len, int flags = 0);
     void adopt_socket(int fd); // ???
     void close();
+    void retire(); // Fails current and later sends. The last owner closes the socket
     
     void set_tor_manager(std::shared_ptr<neroshop::TorManager> tor_manager);
     

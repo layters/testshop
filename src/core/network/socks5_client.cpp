@@ -430,6 +430,13 @@ void Socks5Client::close() {
 
 //-----------------------------------------------------------------------------
 
+void Socks5Client::retire() {
+    connected_.store(false);
+    ::shutdown(sockfd_, SHUT_RDWR);
+}
+
+//-----------------------------------------------------------------------------
+
 std::string Socks5Client::socks5_error(uint8_t rep_code) {
     switch (rep_code) {
         case 0x01: return "general SOCKS server failure";

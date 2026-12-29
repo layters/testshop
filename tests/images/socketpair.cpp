@@ -176,6 +176,7 @@ public:
             return;
         }
         seller = std::thread([this, &listing, fault] {
+            images::DownloadPool server;
             Endpoint publisher{listing.id, listing.record};
             for (;;) {
                 const string query = read_frame(fd[1]);
@@ -185,7 +186,7 @@ public:
                 ++requests;
                 // An old peer cannot supply a value for get_image.
                 string answer = fault == Fault::legacy ? "" :
-                    images::dispatch(publisher, "get_image", args, false, listing.root);
+                    images::dispatch(publisher, "get_image", args, false, listing.root, {}, server);
                 const auto length = word(answer.size());
                 if (requests == 2 && !answer.empty()) {
                     if (fault == Fault::corrupt) answer[0] = answer[0] == 'A' ? 'B' : 'A';
