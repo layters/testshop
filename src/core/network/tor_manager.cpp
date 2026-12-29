@@ -12,6 +12,9 @@
 #include <errno.h>        // errno
 #include <string.h>       // memset (if you use it)
 #include <signal.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 #include <thread>
@@ -118,13 +121,26 @@ void TorManager::start_tor() {
         return; // Exit function without starting tor
     }
 
-    std::string tor_path = base_dir + "/tor";
     std::string program;
+    #ifdef __APPLE__
+    // Find the signed copy next to neroshopd, even when launched from another directory.
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string executable(size, '\0');
+    if (_NSGetExecutablePath(executable.data(), &size) != 0)
+        throw std::runtime_error("Cannot locate neroshopd");
+    program = (std::filesystem::canonical(executable.c_str()).parent_path() / "tor/tor").string();
+    if (!std::filesystem::exists(program) && std::filesystem::exists("/opt/homebrew/bin/tor"))
+        program = "/opt/homebrew/bin/tor";
+    if (!std::filesystem::exists(program))
+        throw std::runtime_error("Tor binary not found");
+    #else
+    std::string tor_path = base_dir + "/tor";
     #ifdef _WIN32
     // Windows: always use bundled Tor
     program = tor_path + "/" + "tor.exe";
     #else
-    // Linux/macOS: prefer system Tor
+    // Linux: prefer system Tor
     if (std::filesystem::exists("/usr/bin/tor")) {
         program = "/usr/bin/tor";
     } else if (std::filesystem::exists("/usr/local/bin/tor")) {
@@ -146,6 +162,7 @@ void TorManager::start_tor() {
             throw std::runtime_error("Tor binary not found");
         }
     }
+    #endif
     std::cout << "[TorManager]: Using Tor binary: " << program << "\n";
     tor_binary = program;
     
@@ -156,8 +173,14 @@ void TorManager::start_tor() {
     create_torrc(torrc_path, hs_dir.string(), TOR_HIDDEN_SERVICE_PORT);
     
     // Start Tor
+    #ifdef __APPLE__
+    // Also cover shutdown during bootstrap, before the GUI can open an IPC session.
+    const auto owner = std::to_string(getpid());
+    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(),
+                             "__OwningControllerProcess", owner.c_str(), nullptr};
+    #else
     const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
-    //struct subprocess_s tor_proc;
+    #endif
 
     if (subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
@@ -186,7 +209,11 @@ void TorManager::start_tor() {
             }
         }
     });
+    #ifdef __APPLE__
+    tor_reader = std::move(progress_thread);
+    #else
     progress_thread.detach();
+    #endif
     
     // Now we need to check if the hidden service folder is created and retrieve the onion address from the 'hostname' file
     read_hostname(); // Still blocks for onion
@@ -204,6 +231,9 @@ void TorManager::stop_tor() {
     int exit_code;
     subprocess_join(&tor_proc, &exit_code);
     
+    #ifdef __APPLE__
+    if (tor_reader.joinable()) tor_reader.join();
+    #endif
     subprocess_destroy(&tor_proc);
     is_running = false;
     onion_address.clear();

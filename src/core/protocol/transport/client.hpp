@@ -9,7 +9,7 @@
 #include <iphlpapi.h> // header for IP helper functions
 #endif
 
-#if defined(__gnu_linux__)
+#if defined(__gnu_linux__) || defined(__APPLE__)
 #include <sys/socket.h> // for sockaddr_storage, AF_INET, AF_INET6
 #include <netinet/in.h>
 #include <arpa/inet.h> // for inet_pton

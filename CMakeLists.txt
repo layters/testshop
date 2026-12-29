@@ -81,7 +81,9 @@ else()
 endif()
 endif()
 
-if(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # DaemonManager uses QApplication.
+    set(NEROSHOP_USE_QT_WIDGETS ON)
 endif()
 
 ######################################
@@ -147,9 +149,9 @@ add_definitions(-DBOOST_DISABLE_PRAGMA_MESSAGE)
 ######################################
 # OpenSSL
 if (APPLE AND NOT IOS)
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=default -std=c++14")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=default")
   if (NOT OPENSSL_ROOT_DIR)
-      EXECUTE_PROCESS(COMMAND brew --prefix openssl
+      EXECUTE_PROCESS(COMMAND brew --prefix openssl@3
         OUTPUT_VARIABLE OPENSSL_ROOT_DIR
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     message(STATUS "Using OpenSSL found at ${OPENSSL_ROOT_DIR}")
@@ -564,6 +566,13 @@ if(NEROSHOP_BUILD_GUI)
     target_link_libraries(${neroshop_gui} #[[${i2pd_src}]] ${monero_cpp_src} ${sqlite_src} ${qrcodegen_src} ${monero_src} #[[${zlib_src}]] ${fmt_src} ${lua_src})
     message(STATUS "${BoldMagenta}NEROSHOP_BUILD_GUI: ON${ColourReset}")
     target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_BUILD_GUI)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        set_target_properties(${neroshop_gui} PROPERTIES MACOSX_BUNDLE TRUE
+            MACOSX_BUNDLE_BUNDLE_NAME "neroshop"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "org.neroshop.neroshop"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_ICON_FILE "neroshop.icns")
+    endif()
     if(NEROSHOP_USE_PROTOBUF)
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_USE_PROTOBUF)
     endif()

@@ -57,7 +57,7 @@ inline constexpr const char* SAM_DEFAULT_I2CP_LEASESET_ENC_TYPE = "0,4";
 #include <iphlpapi.h> // header for IP helper functions
 #endif
 
-#if defined(__gnu_linux__)
+#if defined(__gnu_linux__) || defined(__APPLE__)
 #include <sys/types.h>      // size_t, ssize_t, socklen_t, etc.
 #include <sys/socket.h>     // socket(), connect(), bind(), accept(), etc.
 #include <netinet/in.h>     // sockaddr_in, htons(), htonl(), IPPROTO_TCP, etc.

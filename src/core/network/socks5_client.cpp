@@ -191,7 +191,12 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
+        #ifdef __APPLE__
+        // With SO_REUSEADDR a wildcard bind can succeed while Node::run_tor owns loopback.
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        #else
         addr.sin_addr.s_addr = INADDR_ANY;//inet_addr("127.0.0.1");
+        #endif
         
         if (::bind(sockfd, (sockaddr*)&addr, sizeof(addr)) == 0) {
             socklen_t addrlen = sizeof(addr);

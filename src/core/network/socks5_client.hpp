@@ -5,7 +5,7 @@
 
 #include <cstddef>
 #include <cstdint> // uint16_t
-#if defined(__gnu_linux__)
+#if defined(__gnu_linux__) || defined(__APPLE__)
 #include <sys/types.h> // ssize_t
 #endif
 #include <memory> // std::unique_ptr

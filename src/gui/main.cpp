@@ -72,6 +72,9 @@ int main(int argc, char *argv[])
     #endif
     // Set application name
     app.setApplicationName("neroshop");
+    #ifdef Q_OS_MACOS
+    app.setQuitOnLastWindowClosed(true);
+    #endif
 
     qmlRegisterSingletonType<CurrencyExchangeRatesProvider>(
         "neroshop", 1, 0, "CurrencyExchangeRatesProvider",
@@ -137,7 +140,11 @@ int main(int argc, char *argv[])
     }
     // Create an instance of DaemonManager and expose it to QML
     DaemonManager * daemonManager = new DaemonManager(&engine);
+    #ifdef Q_OS_MACOS
+    daemonManager->startDaemonProcess();
+    #else
     daemonManager->startDaemonProcessDetached();
+    #endif
     engine.rootContext()->setContextProperty("DaemonManager", daemonManager);
     ProxyManager * proxyManager = new ProxyManager(&engine);
     engine.rootContext()->setContextProperty("ProxyManager", proxyManager);
