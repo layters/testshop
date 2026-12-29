@@ -28,6 +28,7 @@ public:
     virtual void set_label(unsigned index, const std::string& label) = 0;
     virtual void save() = 0;
     virtual std::vector<DirectTransfer> incoming() = 0;
+    virtual std::vector<DirectTransfer> outgoing() = 0; // one entry per known destination
 };
 
 struct OrderValue {

@@ -361,8 +361,8 @@ bool EscrowController::flush(const std::function<bool()>& interrupted) {
     bool ok = true;
     int failures = 0;
     std::vector<std::vector<std::string>> sent, failed;
-    for(const auto& row : query("SELECT id, value, delay, next_try FROM escrow_outbox WHERE user_id = ?1 AND acked = 0 AND next_try <= ?2 "
-            "AND expires > ?2 ORDER BY fails, delay = 0, next_try, id;" /* new messages first, repeats and acknowledgements later */, { identity.id(), std::to_string(now) })) {
+    for(const auto& row : query("SELECT id, value, delay, next_try, slot FROM escrow_outbox WHERE user_id = ?1 AND acked = 0 AND next_try <= ?2 "
+            "AND expires > ?2 ORDER BY fails, slot LIKE 'receipt:%', delay = 0, next_try, id;" /* new messages first, then repeats and acknowledgements, receipts last */, { identity.id(), std::to_string(now) })) {
         if(failures >= 3 || (deadline && clock() >= deadline) || (interrupted && interrupted())) break;
         if(transport.publish(row[1])) { // same bytes, same DHT key: safe to repeat
             sent.push_back(row);
@@ -375,7 +375,13 @@ bool EscrowController::flush(const std::function<bool()>& interrupted) {
         }
     }
     transaction([&] {
-        for(const auto& row : failed) execute("UPDATE escrow_outbox SET fails = fails + 1 WHERE id = ?1;", { row[0] });
+        for(const auto& row : failed) {
+            if(row[4].find("receipt:") == 0) {
+                // A timeout can mean the receipt was published. Back off even without a reply.
+                execute("UPDATE escrow_outbox SET fails=fails+1, sent=?2, next_try=?2+delay, delay=MIN(delay*2,CAST(?3 AS INTEGER)) WHERE id=?1;",
+                    {row[0], std::to_string(now), std::to_string(limits.republish_max)});
+            } else execute("UPDATE escrow_outbox SET fails = fails + 1 WHERE id = ?1;", { row[0] });
+        }
         for(const auto& row : sent) {
             const int64_t delay = std::stoll(row[2]);
             if(delay == 0) execute("DELETE FROM escrow_outbox WHERE id = ?1;", { row[0] });
@@ -780,7 +786,7 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         mark_read(keys);
         return true;
     }
-    if(type == "direct-address-v1") {
+    if(type == "direct-address-v1" || type == "direct-receipt-v1") {
         if(!direct || !receive_direct(e, digest)) return false;
         mark_read(keys);
         return true;

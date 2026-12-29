@@ -307,9 +307,18 @@ QVariantList neroshop::UserManager::getOrders() const {
                 object.insert("direct", QString::fromStdString(view.direct));
                 if(role == "buyer" && view.direct != "legacy" && view.direct != "conflict") {
                     if(!confirmed.count(order.at("id").get<std::string>())) object.insert("unconfirmed", true);
-                    else if(view.direct == "ready" && !view.address.empty()) {
-                        object.insert("pay_amount", total);
-                        object.insert("pay_address", QString::fromStdString(view.address));
+                    else if(!view.address.empty()) {
+                        const auto address = QString::fromStdString(view.address);
+                        if(view.direct == "ready" || view.direct == "partial" || view.direct == "sent-partial") {
+                            const auto due = order.at("total_piconero").get<uint64_t>();
+                            if(view.received < due) {
+                                object.insert("received", QString::fromStdString(order_seal::format_piconero(view.received)));
+                                object.insert("pay_amount", QString::fromStdString(order_seal::format_piconero(due - view.received)));
+                                object.insert("pay_address", address);
+                            }
+                        } else if(view.direct == "paid" || view.direct == "pending" || view.direct == "sent") {
+                            object.insert("payment_address", address);
+                        }
                     }
                 } else if(role == "seller") {
                     object.insert("received", QString::fromStdString(order_seal::format_piconero(view.received)));

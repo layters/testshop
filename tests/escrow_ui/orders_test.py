@@ -229,6 +229,28 @@ assert page.shows("Conflicting addresses")
 hidden_payment(page)
 page.close()
 
+# Updating a live card must destroy the old QR and both copy buttons.
+for state, label in (("partial", "Received"), ("sent-partial", "Sent")):
+    row = dict(SCENARIOS["31_direct_buyer"]["orders"][0], direct=state, received="1.25", pay_amount="0.000000000003")
+    page = Page(ORDERS, SIZE, orders=[row])
+    assert page.shows(label + " 1.25 XMR. 0.000000000003 XMR left.")
+    check_payment(page, ADDRESS, "0.000000000003")
+    page.close()
+
+for state, text in (("sent", "Payment sent. Don't pay again."), ("pending", "Paid in full. Waiting"),
+                    ("paid", "Paid in full.")):
+    page = Page(ORDERS, SIZE, **SCENARIOS["31_direct_buyer"])
+    assert page.shows("Check with the seller before you pay.")
+    page.qr.requests.clear()
+    page.user.orders[0] = dict(page.user.orders[0], direct=state, payment_address=ADDRESS)
+    page.user.escrowsChanged.emit()
+    wait(300)
+    assert page.shows(text) and not page.shows("Send exactly") and not page.shows("before you pay")
+    hidden_payment(page)
+    page.click("Details")
+    assert page.shows(ADDRESS) and not page.button("Copy address") and not named(page, "paymentQr")
+    page.close()
+
 old = dict(SCENARIOS["31_direct_buyer"]["orders"][0], pay_address=SELLER)
 page = Page(ORDERS, SIZE, orders=[old], enabled=False)
 hidden_payment(page)

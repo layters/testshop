@@ -122,8 +122,15 @@ Page {
                     ? qsTr("Conflicting addresses. Do not pay. Check with the seller.")
                     : qsTr("Conflicting orders. Check with the buyer before shipping.")
                 if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
-                if (c.role === "buyer") return payable(o) ? qsTr("Check with the seller before you pay.")
-                    : qsTr("Wait for the seller’s payment address. Do not pay yet.")
+                if (c.role === "buyer") {
+                    if (o.direct === "sent") return qsTr("Payment sent. Don't pay again.")
+                    if (o.direct === "pending") return qsTr("Paid in full. Waiting for confirmation or unlock.")
+                    if (o.direct === "paid") return qsTr("Paid in full.")
+                    if (!payable(o)) return qsTr("Wait for the seller’s payment address. Do not pay yet.")
+                    if (o.direct === "partial") return qsTr("Received %1 XMR. %2 XMR left.").arg(amount(o.received)).arg(amount(o.pay_amount))
+                    if (o.direct === "sent-partial") return qsTr("Sent %1 XMR. %2 XMR left.").arg(amount(o.received)).arg(amount(o.pay_amount))
+                    return qsTr("Check with the seller before you pay.")
+                }
                 if (o.direct === "node") return qsTr("The wallet’s node is still syncing. New addresses are paused. Do not ship yet.")
                 if (o.direct === "missing") return qsTr("Cannot restore the saved payment addresses. Check the wallet and database backups. Do not ship.")
                 if (o.direct === "limit") return qsTr("Too many unpaid addresses. No address sent.")
@@ -168,7 +175,7 @@ Page {
         return e.state || qsTr("Waiting for escrow to start. Do not pay yet.")
     }
     function payable(o) {
-        return o.role === "buyer" && o.signed && !o.unconfirmed && o.direct === "ready"
+        return o.role === "buyer" && o.signed && !o.unconfirmed && ["ready", "partial", "sent-partial"].indexOf(o.direct) >= 0
             && !!o.pay_amount && !!o.pay_address && o.pay_address !== o.seller_id
     }
     function note(c) {
@@ -212,6 +219,8 @@ Page {
         const o = c.order
         const lines = [qsTr("Order %1").arg(o ? o.id : e.title)]
         if (o) lines.push(o.created_at + (e ? "" : "  ·  " + o.status))
+        if (o && c.role === "buyer" && o.payment_address)
+            lines.push(qsTr("Payment address: %1").arg(o.payment_address))
         if (o && c.role === "seller") lines.push(qsTr("Buyer %1").arg(o.customer_id))
         if (e && e.arbiter_id) {
             lines.push(qsTr("Arbiter %1").arg(e.arbiter_id))

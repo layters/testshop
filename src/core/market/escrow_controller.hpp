@@ -128,6 +128,9 @@ private:
     std::vector<OrderView> views;
     bool have_orders = false;
     bool read_orders(const std::function<bool()>& interrupted);
+    std::map<std::string, std::vector<DirectTransfer>> outgoing; // what this wallet sent, by address
+    bool outgoing_read = false; // once per round
+    void buyer_payment(OrderView& view, const std::string& hash, uint64_t due);
     std::string direct_payout_address();
     bool receive_direct(const EscrowEnvelope& envelope, const std::string& digest);
     void queue_envelope(const std::string& slot, const std::string& key, EscrowEnvelope& envelope, const std::string& secret = "");

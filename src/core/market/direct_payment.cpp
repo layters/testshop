@@ -15,6 +15,9 @@ void EscrowController::set_direct(DirectWallet& wallet, OrderSource source) {
         "PRIMARY KEY(buyer,id));");
     if(query("SELECT 1 FROM pragma_table_info('direct_sale') WHERE name='minor';").empty())
         execute("ALTER TABLE direct_sale ADD COLUMN minor INTEGER;");
+    // Each party keeps the last snapshot it sent or accepted. Amounts can exceed SQLite's signed range.
+    execute("CREATE TABLE IF NOT EXISTS direct_receipt(user_id TEXT, hash TEXT, address TEXT, seq INTEGER, received TEXT, locked TEXT, "
+        "PRIMARY KEY(user_id,hash,address));");
     direct = &wallet;
     order_source = std::move(source);
 }
@@ -182,6 +185,13 @@ std::string EscrowController::direct_payout_address() {
     }
 }
 
+static void payment_state(OrderView& view, uint64_t received, uint64_t unlocked, uint64_t due) {
+    view.received = received;
+    view.locked = received - unlocked;
+    view.extra = unlocked > due ? unlocked - due : 0;
+    view.direct = !received ? "unpaid" : received < due ? "partial" : unlocked < due ? "pending" : "paid";
+}
+
 static void receipts(OrderView& view, const std::vector<DirectTransfer>& transfers, uint64_t due) {
     uint64_t received = 0, unlocked = 0;
     for(const auto& tx : transfers) {
@@ -189,10 +199,39 @@ static void receipts(OrderView& view, const std::vector<DirectTransfer>& transfe
         received += tx.amount;
         if(tx.unlocked) unlocked += tx.amount;
     }
-    view.received = received;
-    view.locked = received - unlocked;
-    view.extra = unlocked > due ? unlocked - due : 0;
-    view.direct = !received ? "unpaid" : received < due ? "partial" : unlocked < due ? "pending" : "paid";
+    payment_state(view, received, unlocked, due);
+}
+
+void EscrowController::buyer_payment(OrderView& view, const std::string& hash, uint64_t due) {
+    const auto rows = query("SELECT received,locked FROM direct_receipt WHERE user_id=?1 AND hash=?2 AND address=?3;",
+        {identity.id(),hash,view.address});
+    const uint64_t received = rows.empty() ? 0 : std::stoull(rows[0][0]);
+    const uint64_t locked = rows.empty() ? 0 : std::stoull(rows[0][1]);
+    payment_state(view, received, received - locked, due);
+    if(!received) view.direct = "ready";
+    if(view.direct == "paid") return;
+
+    if(!outgoing_read) {
+        outgoing_read = true;
+        try {
+            std::map<std::string, std::vector<DirectTransfer>> latest;
+            for(const auto& tx : direct->outgoing()) latest[tx.address].push_back(tx);
+            outgoing = std::move(latest);
+        } catch(const std::exception&) {} // still syncing. Keep what was there, never offer a sent payment again
+    }
+    const auto found = outgoing.find(view.address);
+    if(found == outgoing.end()) return;
+    uint64_t sent = 0, unlocked = 0;
+    for(const auto& tx : found->second) {
+        if(tx.amount > UINT64_MAX - sent) return;
+        sent += tx.amount;
+        if(tx.unlocked) unlocked += tx.amount;
+    }
+    // Both sides can see the same payments. Never add the two totals.
+    if(sent <= received) return;
+    payment_state(view, sent, unlocked, due);
+    if(sent < due) view.direct = "sent-partial";
+    else if(unlocked < due || !rows.empty()) view.direct = "sent";
 }
 
 static bool requests_subaddress(const json& order, const std::string& seller) {
@@ -208,6 +247,7 @@ static bool requests_subaddress(const json& order, const std::string& seller) {
 bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
     const auto me = identity.id();
     if(interrupted && interrupted()) return false;
+    outgoing_read = false;
     auto values = order_source(interrupted);
     if(interrupted && interrupted()) return false;
     std::vector<SavedSale> stored;
@@ -248,7 +288,10 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
                 if(rows.empty()) continue;
                 const auto& row = rows.front();
                 if(row[0] != hash || row[2] != "0") view.direct = "conflict";
-                else if(direct->valid(row[1])) { view.address = row[1]; view.direct = "ready"; }
+                else if(direct->valid(row[1])) {
+                    view.address = row[1];
+                    buyer_payment(view, hash, amount);
+                }
                 continue;
             }
             sales.push_back({next.size() - 1, id, buyer, hash, amount});
@@ -296,6 +339,7 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
         try {
             const auto rows = query("SELECT hash,address,queued FROM direct_sale WHERE seller=?1 AND buyer=?2 AND id=?3;", {me,buyer,id});
             std::string address, label;
+            uint64_t sequence = 0;
             if(rows.empty()) {
                 label = sale_label(id, buyer);
                 const auto reason = window.blocked(label, buyer);
@@ -309,10 +353,22 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
                     if(!view.received) view.direct = "missing";
                     continue;
                 }
-                if(rows[0][2] != "0") continue;
+                if(rows[0][2] != "0") {
+                    if(!window.scanned || view.direct == "waiting") continue;
+                    const auto last = query("SELECT seq,received,locked FROM direct_receipt WHERE user_id=?1 AND hash=?2 AND address=?3;",
+                        {me,hash,address});
+                    if(last.empty() && !view.received) continue; // the original address already means unpaid
+                    if(!last.empty() && last[0][1] == std::to_string(view.received)
+                        && last[0][2] == std::to_string(view.locked)) continue;
+                    // Once the buyer knows it's paid in full, anything extra that arrives later isn't news to them.
+                    if(!last.empty() && std::stoull(last[0][1]) - std::stoull(last[0][2]) >= amount
+                        && view.received - view.locked >= amount) continue;
+                    // The clock keeps it rising if this database is lost or restored from a backup.
+                    sequence = std::max<uint64_t>(last.empty() ? 1 : std::stoull(last[0][0]) + 1, clock());
+                }
             }
             // A buyer with many old orders gets one attempt, then backs off.
-            if(!view.received) view.direct = "key";
+            if(!sequence && !view.received) view.direct = "key";
             auto key = keys.find(buyer);
             if(key == keys.end()) {
                 auto retry = key_retries.find(buyer);
@@ -337,7 +393,7 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
                 } else if(key->second) key_retries.erase(buyer);
             }
             if(!key->second || key->second->empty()) continue;
-            if(!view.received) view.direct = "waiting";
+            if(!sequence && !view.received) view.direct = "waiting";
             if(rows.empty()) {
                 address = window.allocate(*direct, label, buyer);
                 if(address.empty()) { view.direct = window.blocked(label, buyer); continue; }
@@ -347,13 +403,27 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
                 if(window.scanned) receipts(view, window.payments[address], amount);
             }
             EscrowEnvelope e;
-            e.message.type = "direct-address-v1";
+            e.message.type = sequence ? "direct-receipt-v1" : "direct-address-v1";
             e.message.order_id = id;
             e.message.terms_hash = hash;
             e.recipient_id = buyer;
-            e.message.payload = json{{"network", direct->network()}, {"amount", amount}, {"address", address}}.dump();
+            json payload{{"network", direct->network()}, {"amount", amount}, {"address", address}};
+            if(sequence) {
+                payload["seq"] = sequence;
+                payload["received"] = view.received;
+                payload["locked"] = view.locked;
+            }
+            e.message.payload = payload.dump();
             e.sender_key = identity.public_key();
             transaction([&] {
+                if(sequence) {
+                    const auto slot = "receipt:" + sale.hash;
+                    execute("DELETE FROM escrow_outbox WHERE user_id=?1 AND slot=?2;", {me,slot});
+                    queue_envelope(slot, *key->second, e);
+                    execute("INSERT OR REPLACE INTO direct_receipt(user_id,hash,address,seq,received,locked) VALUES(?1,?2,?3,?4,?5,?6);",
+                        {me,sale.hash,address,std::to_string(sequence),std::to_string(view.received),std::to_string(view.locked)});
+                    return;
+                }
                 queue_envelope("direct:" + sale.hash, *key->second, e);
                 execute("UPDATE direct_sale SET queued=1 WHERE seller=?1 AND buyer=?2 AND id=?3;", {me,sale.buyer,sale.id});
             });
@@ -382,19 +452,36 @@ bool EscrowController::receive_direct(const EscrowEnvelope& e, const std::string
         known = true;
         if(view.direct.empty() || view.direct == "legacy" || order["items"][0]["seller_id"] != msg.sender_id
             || order["total_piconero"] != payload["amount"] || escrow_hash(order_seal::signed_text(order)) != msg.terms_hash) continue;
-        const std::vector<std::string> args{identity.id(), msg.order_id, msg.terms_hash, address};
-        if(!view.address.empty() && address != view.address) {
-            view.direct = "conflict";
-            view.address.clear();
+        if(msg.type == "direct-receipt-v1") {
+            for(const auto field : {"seq", "received", "locked"})
+                if(!payload.contains(field) || !payload[field].is_number_unsigned()) return true;
+            const auto seq = payload["seq"].get<uint64_t>();
+            if(!seq || seq > INT64_MAX || payload["locked"] > payload["received"]) return true;
+            if(view.direct == "conflict") return true;
+            if(view.address.empty()) return false; // address message may still be in flight
+            if(view.address != address) return true;
+            execute("INSERT INTO direct_receipt(user_id,hash,address,seq,received,locked) VALUES(?1,?2,?3,?4,?5,?6) "
+                "ON CONFLICT(user_id,hash,address) DO UPDATE SET seq=excluded.seq,received=excluded.received,locked=excluded.locked "
+                "WHERE excluded.seq > direct_receipt.seq;",
+                {identity.id(),msg.terms_hash,address,std::to_string(seq),payload["received"].dump(),payload["locked"].dump()});
+        } else {
+            if(!view.address.empty() && address != view.address) {
+                view.direct = "conflict";
+                view.address.clear();
+            }
+            const std::vector<std::string> args{identity.id(), msg.order_id, msg.terms_hash, address};
+            bool conflict = false;
+            if(!transaction([&] {
+                execute("INSERT OR IGNORE INTO direct_purchase(buyer,id,hash,address) VALUES(?1,?2,?3,?4);", args);
+                // An address that already belongs to another order would show this one as paid.
+                execute("UPDATE direct_purchase SET conflict=1 WHERE buyer=?1 AND id=?2 AND (hash!=?3 OR address!=?4 OR EXISTS("
+                    "SELECT 1 FROM direct_purchase AS other WHERE other.buyer=?1 AND other.id!=?2 AND other.address=?4 AND other.conflict=0));", args);
+                conflict = query("SELECT conflict FROM direct_purchase WHERE buyer=?1 AND id=?2;", {identity.id(),msg.order_id}).at(0)[0] != "0";
+            })) return false;
+            view.direct = conflict ? "conflict" : "ready";
+            view.address = conflict ? "" : address;
         }
-        bool conflict = false;
-        if(!transaction([&] {
-            execute("INSERT OR IGNORE INTO direct_purchase(buyer,id,hash,address) VALUES(?1,?2,?3,?4);", args);
-            execute("UPDATE direct_purchase SET conflict=1 WHERE buyer=?1 AND id=?2 AND (hash!=?3 OR address!=?4);", args);
-            conflict = query("SELECT conflict FROM direct_purchase WHERE buyer=?1 AND id=?2;", {identity.id(),msg.order_id}).at(0)[0] != "0";
-        })) return false;
-        view.direct = conflict ? "conflict" : "ready";
-        view.address = conflict ? "" : address;
+        if(!view.address.empty()) buyer_payment(view, msg.terms_hash, payload["amount"].get<uint64_t>());
         EscrowEnvelope ack;
         ack.recipient_id = msg.sender_id;
         ack.message.type = "ack";
