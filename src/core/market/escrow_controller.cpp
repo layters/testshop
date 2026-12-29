@@ -636,7 +636,7 @@ std::string EscrowController::act(const std::string& ref, const std::function<st
         start_session(ref);
         drive(ref, action);
     } catch(const std::exception& e) {
-        drop_session(ref); // reload from what is stored
+        if(std::string(e.what()) != "wallet_not_available") drop_session(ref); // reload after a failed write
         return e.what();
     }
     try_flush();
@@ -933,8 +933,10 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
             } catch(const std::exception& e) { // kept, retried on the next poll
                 ok = false;
                 if(const auto row = row_for(it->envelope.message)) {
-                    sessions.erase(ref_of(row->terms));
-                    set_error(ref_of(row->terms), e.what());
+                    const auto ref = ref_of(row->terms);
+                    const auto current = sessions.find(ref);
+                    if(current != sessions.end() && current->second->needs_reload()) sessions.erase(current);
+                    set_error(ref, e.what());
                 }
             }
             if(!consumed) { ++it; continue; }
@@ -965,8 +967,11 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
                 drive(ref, [](EscrowSessionPort& s) { return s.poll(); });
                 if(sessions.count(ref)) refreshed.insert(ref);
             }
-        } catch(const std::exception& e) { // e.g. the node is unreachable: keep the wallet open
-            refreshed.erase(ref);
+        } catch(const std::exception& e) {
+            // A failed save can leave the in-memory session ahead of SQLite.
+            const auto current = sessions.find(ref);
+            if(current != sessions.end() && current->second->needs_reload()) sessions.erase(current);
+            if(!sessions.count(ref)) refreshed.erase(ref);
             ok = false;
             set_error(ref, e.what());
         }
@@ -1040,6 +1045,11 @@ std::vector<EscrowRecord> EscrowController::list() {
             auto& r = records.back();
             if(r.stage == "active" && !r.finished && (!sessions.count(ref) || !refreshed.count(ref))) {
                 r.status = {};
+                r.status.state = "Waiting for the escrow wallet to refresh. Do not pay or ship yet.";
+            } else if(r.stage == "active" && !r.finished && !r.error.empty()) {
+                // Hide stale payment instructions if the node settings cannot be refreshed.
+                r.status.address.clear();
+                r.status.hint.clear();
                 r.status.state = "Waiting for the escrow wallet to refresh. Do not pay or ship yet.";
             }
         } catch(const std::exception&) { // one damaged row must not hide the others

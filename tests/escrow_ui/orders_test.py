@@ -20,7 +20,7 @@ def status_messages(display):
     parts = {"buyer", "seller", "arbiter", "the ", " and the ", "release", "refund", "ruling"}
     for name in ("escrow_session.cpp", "escrow_session_adapter.cpp", "escrow_controller.cpp"):
         source = (market / name).read_text(encoding="utf-8")
-        assignments = re.findall(r'\.(?:text|state)\s*\+?=((?:"[^"]*"|[^";])+);', source)
+        assignments = re.findall(r'\b(?:text|state|unverified)\s*\+?=((?:"[^"]*"|[^";])+);', source)
         literals = {part for expr in assignments for part in re.findall(r'"([^"]*)"', expr) if part}
         assert literals, name
         parts.update(literals)

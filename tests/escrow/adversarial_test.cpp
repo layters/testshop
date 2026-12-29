@@ -674,6 +674,53 @@ static void switched_off() {
     std::remove(path.c_str());
 }
 
+static void retry_after_payout_checkpoint_write_fails() {
+    context = "payout checkpoint write fails";
+    World world;
+    const auto order = funded(world, EscrowMode::TwoOfTwo);
+    auto& seller = world.seller();
+    auto& wallet = *world.disk.at("seller-" + escrow_negotiation_hash(seller.record(order.id).terms).substr(0, 8));
+    world.chain.online = false;
+    check(world.buyer().escrow->approve_release(order.id).empty(), "release requested");
+    // Exchange the proposal with a working wallet. Go offline just as the signed
+    // transaction is about to be submitted, leaving a clean retry on disk.
+    world.chain.online = true;
+    wallet.before_submit = [&] { world.chain.online = false; };
+    rounds(world, 3);
+    wallet.before_submit = {};
+    world.chain.online = true;
+    const auto calls = wallet.submitted.size();
+    check(calls > 0 && wallet.signatures == 1 && world.chain.relayed.empty(), "first call stopped before sending");
+    check(sqlite3_exec(seller.database, "CREATE TEMP TRIGGER fail_checkpoint BEFORE UPDATE OF session ON escrow_session "
+        "BEGIN SELECT RAISE(FAIL, 'checkpoint write failed'); END;", nullptr, nullptr, nullptr) == SQLITE_OK, "install write failure");
+    seller.escrow->poll();
+    check(wallet.submitted.size() == calls && world.chain.relayed.empty(), "no submit after a failed checkpoint");
+    check(sqlite3_exec(seller.database, "DROP TRIGGER fail_checkpoint;", nullptr, nullptr, nullptr) == SQLITE_OK, "restore writes");
+    world.chain.min_fee = world.chain.fee * 2;
+    rounds(world, 3);
+    const auto status = seller.escrow->list().at(0).status;
+    check(contains(status.state, "rejected") && !contains(status.notice, "retrying: submit"), "card shows a clear rejection");
+    check(std::find(status.actions.begin(), status.actions.end(), "cancel") != status.actions.end(), "cancel returns without restarting");
+    world.chain.online = false;
+    check(seller.escrow->cancel_attempt(order.id) == "wallet_not_available", "offline cancel reports a connection problem");
+    seller.escrow->poll();
+    const auto offline = seller.escrow->list().at(0).status;
+    check(std::find(offline.actions.begin(), offline.actions.end(), "cancel") != offline.actions.end(), "the recorded rejection still offers cancel in this fixture");
+    const auto opened = world.opened;
+    world.refresh_unavailable = true;
+    check(!seller.escrow->poll(), "daemon refresh reports a transient failure");
+    const auto actions = seller.escrow->list().at(0).status.actions;
+    check(actions == offline.actions, "a settings refresh error leaves this card's actions as they were");
+    world.refresh_unavailable = false;
+    seller.escrow->poll();
+    check(world.opened == opened, "daemon recovery reuses the open wallet");
+    seller.restart();
+    seller.escrow->poll();
+    const auto restarted = seller.escrow->list().at(0).status;
+    check(std::find(restarted.actions.begin(), restarted.actions.end(), "cancel") != restarted.actions.end(),
+        "cancel returns after restarting offline without another submit");
+}
+
 // The program is closed right after a click
 static void click_and_quit() {
     context = "click and quit";
@@ -994,6 +1041,7 @@ static void manual_refresh(bool during_poll) {
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-adversarial-"; // flow_test may run at the same time
+    retry_after_payout_checkpoint_write_fails();
     deposit_in_progress();
     manual_refresh(true);
     manual_refresh(false);

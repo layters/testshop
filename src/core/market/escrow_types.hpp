@@ -11,7 +11,7 @@ namespace neroshop {
 
 struct Payout { std::string address; uint64_t amount; }; // piconero
 
-struct TxSummary { std::vector<Payout> outputs; uint64_t fee; uint64_t change; bool change_is_ours; };
+struct TxSummary { std::vector<Payout> outputs; uint64_t fee; uint64_t change; bool change_is_ours; std::vector<std::string> inputs; };
 
 struct SignResult { std::string hex; bool complete; std::vector<std::string> txids; }; // txids: known once complete
 

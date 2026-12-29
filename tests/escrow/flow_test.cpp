@@ -42,7 +42,11 @@ public:
         save();
         return result;
     }
+    std::function<void()> before_submit;
+    std::vector<std::string> submitted;
     std::vector<std::string> submit(const std::string& hex) override {
+        submitted.push_back(hex);
+        if(before_submit) before_submit();
         if(!power.on()) throw std::runtime_error("power cut");
         return FakeMultisigWallet::submit(hex);
     }

@@ -8,11 +8,13 @@
 //  - changes exist in memory only until save()
 
 #include "../src/core/market/escrow_types.hpp"
+#include "../src/core/wallet/monero/monero_submit_error.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -64,6 +66,14 @@ class FakeMultisigWallet : public neroshop::MultisigWallet {
     static void fail(const char * what) { throw std::runtime_error(std::string(what) + " 4SecretAddressInErrorText"); }
     std::string kex(int round) const { return "kex" + std::to_string(round) + "/" + memory.id + "/" + (round ? memory.members : "-"); }
 
+    static std::string output_key(size_t index) {
+        std::string key = std::to_string(index);
+        return std::string(64 - key.size(), '0') + key;
+    }
+    bool visible(size_t index) const {
+        return !visible_deposits || (index < 8 * sizeof(unsigned) && (*visible_deposits & (1U << index)));
+    }
+
     void early() { if(writes_early) save(); }
     static std::string txid(const nlohmann::json& tx) { return "txid-" + tx.at("nonces").begin()->get<std::string>(); }
 
@@ -72,6 +82,7 @@ public:
     std::function<void(nlohmann::json&)> tamper;                     // makes this wallet build a wrong payout
     int signatures = 0, prepared = 0;
     bool writes_early = false;                                       // like wallet2, which stores its files while it works
+    std::optional<unsigned> visible_deposits;                       // bit i shows output i
     bool lagging = false;                                            // not synced yet
 
     FakeMultisigWallet(FakeChain& chain, const std::string& id) : chain(chain) { memory.id = id; disk = memory; }
@@ -128,22 +139,27 @@ public:
     }
     uint64_t unlocked_balance() override {
         if(chain.balance_unavailable) fail("no daemon");
-        return lagging ? 0 : chain.balance(address());
+        if(lagging) return 0;
+        uint64_t total = 0;
+        const auto& coins = chain.coins[address()];
+        for(size_t i = 0; i < coins.size(); ++i) if(visible(i) && !coins[i].spent) total += coins[i].amount;
+        return total;
     }
     uint64_t locked_balance() override { return lagging ? 0 : chain.locked[address()]; }
     std::string create_payout(const std::vector<neroshop::Payout>& payouts, bool subtract_fee_from_first) override {
         if(!chain.online) fail("no daemon");
         if(memory.nonce.empty() || memory.peer_nonce.empty()) fail("no nonces");
-        size_t inputs = 0;
+        std::vector<size_t> inputs, available;
         uint64_t wanted = 0, taken = 0;
         for(const auto& payout : payouts) wanted += payout.amount;
-        auto coins = chain.coins[address()];
-        std::sort(coins.begin(), coins.end(), [](auto& a, auto& b) { return a.amount > b.amount; });
-        for(const auto& coin : coins) if(!coin.spent && taken < wanted) { taken += coin.amount; inputs++; }
-        if(taken < wanted || inputs > 100) fail("cannot build transaction");
+        const auto& coins = chain.coins[address()];
+        for(size_t i = 0; i < coins.size(); ++i) if(visible(i) && !coins[i].spent) available.push_back(i);
+        std::stable_sort(available.begin(), available.end(), [&](auto a, auto b) { return coins[a].amount > coins[b].amount; });
+        for(size_t i : available) if(taken < wanted) { taken += coins[i].amount; inputs.push_back(i); }
+        if(taken < wanted || inputs.size() > 100) fail("cannot build transaction");
         nlohmann::json tx { { "from", address() }, { "fee", chain.fee }, { "change", taken - wanted }, { "change_ours", true },
             { "nonces", { { memory.id, memory.nonce }, { memory.peer, memory.peer_nonce } } }, { "signers", { memory.id } },
-            { "decoys", ++chain.counter } }; // building it again never gives the same transaction
+            { "inputs", inputs }, { "decoys", ++chain.counter } }; // building it again never gives the same transaction
         for(size_t i = 0; i < payouts.size(); ++i) {
             tx["outputs"].push_back({ payouts[i].address, payouts[i].amount - (i == 0 && subtract_fee_from_first ? chain.fee : 0) });
         }
@@ -156,6 +172,7 @@ public:
         nlohmann::json tx = nlohmann::json::parse(hex);
         neroshop::TxSummary summary { {}, tx.at("fee").get<uint64_t>(), tx.at("change").get<uint64_t>(), tx.at("change_ours").get<bool>() };
         for(const auto& output : tx.at("outputs")) summary.outputs.push_back({ output.at(0).get<std::string>(), output.at(1).get<uint64_t>() });
+        for(size_t id : tx.at("inputs")) summary.inputs.push_back(output_key(id));
         return summary;
     }
     neroshop::SignResult sign(const std::string& hex) override {
@@ -168,19 +185,29 @@ public:
         return { tx.dump(), tx["signers"].size() == 2, { txid(tx) } };
     }
     std::vector<std::string> submit(const std::string& hex) override {
-        if(!chain.online) fail("no daemon");
+        if(!chain.online) throw std::runtime_error("payout_not_sent");
         nlohmann::json tx = nlohmann::json::parse(hex);
         const std::string from = tx.at("from");
-        if(tx.at("fee").get<uint64_t>() < chain.min_fee) fail("fee too low");
         uint64_t total = tx.at("fee").get<uint64_t>() + tx.at("change").get<uint64_t>();
         for(const auto& output : tx.at("outputs")) total += output.at(1).get<uint64_t>();
-        if(tx.at("signers").size() != 2 || chain.balance(from) < total) fail("double spend");
-        std::vector<FakeChain::Coin *> coins; // the same choice as create_payout(), the others stay where they are
-        for(auto& coin : chain.coins[from]) if(!coin.spent) coins.push_back(&coin);
-        std::sort(coins.begin(), coins.end(), [](auto a, auto b) { return a->amount > b->amount; });
+        if(tx.at("signers").size() != 2)
+            throw std::runtime_error(neroshop::monero_submit_error("Not enough signers signed this transaction"));
+        if(std::find(chain.relayed.begin(), chain.relayed.end(), hex) != chain.relayed.end())
+            return { txid(tx) };
+        auto& coins = chain.coins[from];
+        const auto inputs = tx.at("inputs").get<std::set<size_t>>();
+        const auto reject = [] {
+            throw std::runtime_error(neroshop::monero_submit_error("Failed to submit multisig tx: transaction was rejected by daemon"));
+        };
+        if(tx.at("fee").get<uint64_t>() < chain.min_fee || inputs.size() != tx.at("inputs").size()) reject();
         uint64_t taken = 0;
-        for(auto coin : coins) if(taken < total) { taken += coin->amount; coin->spent = true; }
-        chain.coins[from].push_back({ tx.at("change").get<uint64_t>(), false });
+        for(size_t index : inputs) {
+            if(index >= coins.size() || coins[index].spent) reject();
+            taken += coins[index].amount;
+        }
+        if(taken != total || inputs.empty()) reject();
+        for(size_t index : inputs) coins[index].spent = true;
+        if(const auto change = tx.at("change").get<uint64_t>()) chain.deposit(from, change);
         for(const auto& output : tx.at("outputs")) chain.paid[output.at(0)] += output.at(1).get<uint64_t>();
         chain.reveal(hex);
         chain.relayed.push_back(hex);

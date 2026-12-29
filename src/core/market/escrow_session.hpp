@@ -12,6 +12,7 @@
 #include "escrow_types.hpp"
 
 #include <functional>
+#include <optional>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -130,6 +131,7 @@ public:
     std::string dispute_reason() const; // untrusted text from the participant who opened the dispute
     // Holds multisig setup data: store it like a wallet file, never log it.
     std::string serialize() const;
+    bool needs_reload() const { return broken; }
 
 private:
     enum class Step { NeedConfirm, NeedExport, WaitPeer, NeedCreate, NeedSubmit, WaitDone, Done, Void };
@@ -143,8 +145,12 @@ private:
         EscrowRole winner = EscrowRole::Seller;
         uint64_t total = 0;
         Step step = Step::Void;
+        bool relay_unknown = false; // an earlier submission may have succeeded
+        bool relay_rejected = false; // a node explicitly refused this transaction
+        bool watch_only = false; // previously rejected or cancelled: only look up the signed transaction
         int surplus = 0;                 // left behind by this payout: 1 = ask the user, 2 = accepted
         std::vector<std::string> txids;  // of signed_tx
+        std::vector<std::string> inputs;
         std::string info, tx, signed_tx; // own export, own proposal, fully signed payout
     };
     // What the receiving side last said about its payout. round: of the last attempt this covers
@@ -156,9 +162,10 @@ private:
         std::map<std::string, Slot> sent, received; // "type#round" for setup, "type" for the rest; received adds "@role"
         std::map<std::string, uint32_t> handled;    // path -> last attempt round we joined
         Attempt attempt;
-        std::vector<Attempt> kept;       // our own signed payouts that the network lost. They stay valid: whatever
-                                         // is signed instead spends the same money, so only one of them can be paid
-        uint64_t least_input = 0;        // the smallest sum spent by a payout we proposed
+        std::vector<Attempt> kept;       // older signed payouts that may still appear in a pool or block
+        std::vector<std::vector<std::string>> payout_inputs;
+        std::vector<std::string> legacy_payouts; // transactions whose inputs could not yet be read
+        bool missing_payouts = false; // older versions overwrote some signed proposals
         uint64_t money = 0;              // the most that was in the escrow since then, locked or not
         uint64_t balance = 0;
         bool funded = false;
@@ -183,7 +190,7 @@ private:
     bool broken = false; // storing failed half way, only restore() helps
     bool balance_current = false; // a saved balance has to be checked again after a restart
     uint64_t locked = 0; // deposits without 10 confirmations, as of the last refresh_balance()
-    bool not_accepted = false; // a node we can reach refused our signed payout
+    std::optional<bool> payout_visible; // unknown until queried or submitted
     EscrowReceipt receipt = EscrowReceipt::Accepted;
     std::vector<EscrowMessage> out;
 
@@ -203,7 +210,7 @@ private:
     void alert(const std::string& code, EscrowRole from);
     void halt(const std::string& code, EscrowRole from);
     void progress();
-    template <typename F> bool try_wallet(const char* code, F&& call);
+    template <typename F> bool try_wallet(const char* code, F&& call, bool record_failure = true);
 
     void advance();
     bool advance_setup();
@@ -225,16 +232,27 @@ private:
     bool signed_away() const;
     bool escrow_empty() const;
     bool paid_out() const;
+    enum class Relay { Sent, NotSent, Rejected, Unknown };
+    Relay submit_payout(Attempt& attempt, std::vector<std::string>& ids);
+    bool can_replace(bool allow_unknown = false) const;
+    bool recheck_rejected_payout(bool allow_unknown = false);
     bool payout_lost() const;
     bool own_payout_lost() const;
     void keep(const Attempt& attempt);
+    bool payout_history_complete() const;
+    bool conflicts_with_every_payout(const std::vector<std::string>& inputs) const;
+    bool replaceable(const Attempt& old) const;
+    bool kept_relay_unknown() const;
     bool kept_payout_back();
     void revise(const Attempt& attempt, const std::vector<std::string>& txids);
     bool safe_to_pay() const;
     void reopen();
     void forget_attempt_error();
     void refuse(const std::string& code, bool tell);
-    void refresh_balance();
+    void refresh_balance(bool required = false);
+    bool has_payout_history() const;
+    void remember_inputs(const std::vector<std::string>& inputs);
+    void restore_payout_inputs();
     bool is_opener() const;
     bool attempt_live() const;
     std::vector<Payout> payouts(const Attempt& attempt) const;

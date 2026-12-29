@@ -75,14 +75,14 @@ SCENARIOS = {
     "13_dispute_arbiter": one(funded("arbiter", "Dispute open, your decision is needed. Rule for the buyer or for the seller.")),
     "14_ruling_needs_confirm": one(funded("seller", "The arbiter ruled for the seller, but your app has not seen a dispute for this order. "
                                           "Confirm only if you accept the ruling and the arbiter fee.", needs_confirmation=True)),
-    "15_broadcasting": one(funded("seller", "The payout is fully signed and is being sent to the network")),
+    "15_broadcasting": one(funded("seller", "Waiting to send the signed payout. Do not ship.")),
     "16_settled": one(funded("buyer", "Settled. The recipient reports that the payout was sent. "
                               "This wallet does not track confirmations. Nothing else to do here. (Release to the seller)",
                               finished=True)),
     "17_setup_stopped": one(escrow(state=STOPPED, alarm=STOPPED, finished=True,
                                    notice="The seller sees a different escrow address. Do not pay. Start a new order.")),
     "18_errors": {"orders": [order()],
-                  "failure": "The escrow wallet could not verify the funds, so nothing was sent. Check your connection and try again.",
+                  "failure": "Can’t check the escrow wallet. Check your Monero node connection.",
                   "escrows": [funded("buyer", PAID, hint="release",
                                      error="Cannot open the escrow wallet. Do not pay or ship. Restart neroshop and try again.",
                                      notice="Could not read the escrow balance" + RETRY)]},
@@ -109,11 +109,10 @@ SCENARIOS = {
                                         "or confirm to accept that.", needs_confirmation=True)),
     "27_deposit_gone": one(ready("buyer", "Your wallet no longer sees the full payment in escrow. "
                                    "Do not ship or pay again. Wait, and if this stays, ask the other side.")),
-    "28_payout_not_accepted": one(funded("seller", "The payout is signed, but the network has not accepted it. "
-                                         "You have not been paid. Do not ship. Keep neroshop running, it keeps trying.",
-                                         notice="Could not send the payout to the network" + RETRY)),
+    "28_payout_not_accepted": one(funded("seller", "We can’t confirm the payout yet. "
+                                         "Keep neroshop open to retry the same transaction. Do not ship.")),
     "29_processing": one(funded("buyer", PAID, hint="release", pending=True)),
-    "30_paid_out_unconfirmed": one(funded("seller", "Paid out, waiting for 10 confirmations (Release to the seller)")),
+    "30_paid_out_unconfirmed": one(funded("seller", "Waiting for 10 confirmations. Do not ship yet. (Release to the seller)")),
     "34_settled_ruling": one(funded("buyer", "Settled on chain (Ruling for the buyer)", hint="ruling", finished=True)),
 }
 

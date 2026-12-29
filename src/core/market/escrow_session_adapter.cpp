@@ -45,6 +45,7 @@ public:
     std::vector<EscrowMessage> confirm_ruling() override { return inner->confirm_ruling(); }
     std::vector<EscrowMessage> cancel_attempt() override { return inner->cancel_attempt(); }
     std::string serialize() const override { return inner->serialize(); }
+    bool needs_reload() const override { return inner->needs_reload(); }
     std::string backup_seed() const override { return source.backup_seed ? source.backup_seed(*wallet) : ""; }
 
     std::vector<EscrowMessage> poll() override {

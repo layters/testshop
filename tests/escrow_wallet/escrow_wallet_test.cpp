@@ -249,7 +249,9 @@ void settle(Lab& lab, Parties& all, int proposer, int signer, const std::vector<
     check(full.complete, "two signatures are enough");
     maybe_restart();
     check(lab.daemon->get_tx_pool().empty(), "sign does not send anything");
-    check(problem(all[proposer].escrow->describe(full.hex), payouts).empty(), "the signed payout is still the agreed one");
+    const auto signed_summary = all[proposer].escrow->describe(full.hex);
+    check(problem(signed_summary, payouts).empty(), "the signed payout is still the agreed one");
+    check(!summary.inputs.empty() && summary.inputs == signed_summary.inputs, "signing keeps the same input public keys");
     check(all[signer].escrow->payout_state(full.txids) == PayoutState::Missing, "nobody has seen the payout yet");
     check(all[signer].escrow->submit(full.hex) == full.txids && full.txids.size() == 1, "one transaction was sent, with the id known since signing");
     maybe_restart();
@@ -268,6 +270,24 @@ void settle(Lab& lab, Parties& all, int proposer, int signer, const std::vector<
 }
 
 //----------------------------------------------------------------- scenarios
+
+void replacement_inputs(Lab& lab) {
+    Parties all = lab.parties(2);
+    fund(lab, all, setup(lab, all));
+    const std::vector<Payout> payouts { { all[SELLER].paid_to(), AMOUNT } };
+    exchange_info(all, BUYER, SELLER);
+    const auto first = all[BUYER].escrow->create_payout(payouts, true);
+    const auto inputs = all[SELLER].escrow->describe(first).inputs;
+    check(inputs.size() == 1, "the payout describes its one deposit");
+    const auto signed_first = all[SELLER].escrow->sign(first);
+    check(signed_first.complete && all[SELLER].escrow->describe(signed_first.hex).inputs == inputs,
+        "the input public key stays the same after signing");
+
+    exchange_info(all, BUYER, SELLER);
+    const auto second = all[BUYER].escrow->create_payout(payouts, true);
+    check(second != first && all[SELLER].escrow->describe(second).inputs == inputs,
+        "two proposals for the same deposit describe the same input public key");
+}
 
 void two_of_two(Lab& lab) {
     Parties all = lab.parties(2);
@@ -764,6 +784,7 @@ void wrong_password(Lab& lab) {
 int main(int argc, char** argv) {
     const std::map<std::string, std::function<void(Lab&)>> scenarios {
         { "two_of_two", two_of_two },
+        { "replacement_inputs", replacement_inputs },
         { "two_of_three", two_of_three },
         { "restarts_2of2", [](Lab& lab) { restarts(lab, 2); } },
         { "restarts_2of3", [](Lab& lab) { restarts(lab, 3); } },

@@ -1,4 +1,5 @@
 #include "multisig_wallet.hpp"
+#include "monero_submit_error.hpp"
 
 #include <utils/monero_utils.h>
 
@@ -39,6 +40,7 @@ struct TxReleaser {
 
 // Turns the error text of monero into a fixed code
 std::string code_for(const std::string& operation, std::string text) {
+    if(operation == "submit") return monero_submit_error(text);
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     static const std::vector<std::pair<const char *, const char *>> known {
         { "invalid password", "wrong_password" },
@@ -332,6 +334,20 @@ TxSummary MoneroMultisigWallet::summarize(const std::string& hex) const {
     if(tx.m_extra_hex->size() > 2 * max_tx_extra_size) throw MultisigError("tx_extra_too_long"); // could be signed but never sent
 
     TxSummary summary;
+    uint64_t input_sum = 0;
+    std::set<std::string> inputs;
+    for(const auto& input : tx.m_inputs) {
+        if(!input || !input->m_stealth_public_key || !input->m_amount ||
+            *input->m_amount > *tx.m_input_sum - input_sum) throw MultisigError("unreadable_tx");
+        std::string key = *input->m_stealth_public_key;
+        if(key.size() != 64 || key.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+            throw MultisigError("unreadable_tx");
+        std::transform(key.begin(), key.end(), key.begin(), [](char c) -> char { return c >= 'A' && c <= 'F' ? c + ('a' - 'A') : c; });
+        if(!inputs.insert(key).second) throw MultisigError("unreadable_tx");
+        input_sum += *input->m_amount;
+    }
+    if(inputs.empty() || input_sum != *tx.m_input_sum) throw MultisigError("unreadable_tx");
+    summary.inputs.assign(inputs.begin(), inputs.end());
     summary.fee = *tx.m_input_sum - *tx.m_output_sum;
     summary.change = tx.m_change_amount ? *tx.m_change_amount : 0;
     summary.change_is_ours = summary.change == 0 || (tx.m_change_address && *tx.m_change_address == wallet->get_primary_address());
@@ -371,15 +387,24 @@ SignResult MoneroMultisigWallet::sign(const std::string& hex) {
 }
 //-----------------------------------------------------------------------------
 std::vector<std::string> MoneroMultisigWallet::submit(const std::string& hex) {
-    return guarded("submit", [&] {
-        require_ready();
-        if(hex.empty() || hex.size() > max_tx_hex_size) throw MultisigError("unreadable_tx");
-        if(!wallet->is_connected_to_daemon()) throw MultisigError("no_daemon");
-        std::vector<std::string> ids = wallet->submit_multisig_tx_hex(hex);
-        // The payout is out. A full disk must not make that look like a failure.
-        try { file->write(snapshot()); } catch(const std::exception&) {}
-        return ids;
-    });
+    bool submitting = false;
+    std::vector<std::string> ids;
+    try {
+        ids = guarded("submit", [&] {
+            require_ready();
+            if(hex.empty() || hex.size() > max_tx_hex_size || !wallet->is_connected_to_daemon()) return std::vector<std::string>{};
+            submitting = true;
+            auto submitted = wallet->submit_multisig_tx_hex(hex);
+            // The payout is out. A full disk must not make that look like a failure.
+            try { file->write(snapshot()); } catch(const std::exception&) {}
+            return submitted;
+        });
+    } catch(const std::exception&) {
+        // Validation and the connection check precede the call that can relay.
+        if(submitting) throw;
+    }
+    if(!submitting) throw MultisigError("payout_not_sent");
+    return ids;
 }
 //-----------------------------------------------------------------------------
 PayoutState MoneroMultisigWallet::payout_state(const std::vector<std::string>& txids) {

@@ -52,11 +52,11 @@ inline std::string explain(const std::string& code) {
         { "halted", "This escrow stopped during setup. Do not pay. Start a new order." },
         { "setup_not_finished", "The escrow is still being set up, so nothing was sent. Do not pay yet, try again in a few minutes." },
         { "already_settled", "This escrow is already settled, so nothing new was sent." },
-        { "payout_already_signed", "A payout is already signed and on its way. Wait for it, nothing new was sent." },
+        { "payout_already_signed", "The payout is already signed. Keep neroshop open to check it." },
         { "ruling_in_progress", "The arbiter's ruling is being paid out. Wait for it, nothing new was sent." },
-        { "payout_lost", "An earlier payout was lost before it was confirmed. Whoever signed it has to sign again first. Nothing new was sent." },
+        { "payout_lost", "The earlier payout could still go through. Wait for the other signer." },
         { "payout_already_sent", "You already signed a ruling for the other side and it may still be paid, so nothing was sent. You can rule the other way 3 days after that ruling." },
-        { "wallet_not_available", "The escrow wallet could not verify the funds, so nothing was sent. Check your connection and try again." },
+        { "wallet_not_available", "Can’t check the escrow wallet. Check your Monero node connection." },
         { "not_allowed", "Your role in this order cannot do that. Nothing was sent." },
         { "dispute_already_open", "You already opened a dispute. Wait for the arbiter." },
         { "bad_reason", "The dispute reason is too long or has characters that cannot be sent. Shorten it and try again." },
@@ -73,7 +73,7 @@ inline std::string explain(const std::string& code) {
         { "bad_message", "A message about this order could not be read and was not used." },
         { "hash_failed", "neroshop could not check the order data. Restart neroshop. Do not pay or ship until this is gone." },
         { "persist_required", "neroshop cannot save this escrow. Restart neroshop. Do not pay or ship until this is gone." },
-        { "reload_needed", "Saving the escrow failed. Check that the disk is not full and restart neroshop. Do not pay or ship until then." },
+        { "reload_needed", "Saving escrow failed. Check that you have free disk space." },
         { "bad_state", "The saved escrow data is damaged or belongs to another order. Do not pay or ship." },
         { "wrong_wallet", "The escrow wallet file does not match this order. Do not pay or ship." },
         // The wallet and its file
@@ -109,7 +109,7 @@ inline std::string explain(const std::string& code) {
         { "unlocked_balance_failed", "Could not check the available balance. Do not pay or ship yet." },
         { "locked_balance_failed", "Could not check for payments still arriving. Do not pay or ship yet." },
         { "describe_failed", "Could not check the payout. Keep neroshop open." },
-        { "submit_failed", "Could not send the payout to the network. Check your wallet before shipping." },
+        { "submit_failed", "We can’t confirm this payout. Do not ship or pay again. Keep neroshop open to retry the same transaction." },
         { "payout_state_failed", "Could not check whether the payout was confirmed. Check your connection." },
         // Payout transactions
         { "import_needed", "The wallet still needs data from the other side. Keep neroshop open and wait." },
@@ -161,7 +161,7 @@ inline std::string explain_part(const std::string& part) {
             { "address", "read the escrow address" }, { "export_info", "prepare the signing data" },
             { "import_info", "read the signing data from the other side" }, { "create_payout", "build the payout" },
             { "describe", "check the payout" }, { "sign", "sign the payout" },
-            { "submit", "send the payout to the network" }, { "payout_state", "check on the payout" },
+            { "submit", "verify whether the network accepted the payout" }, { "payout_state", "check on the payout" },
         };
         const std::string step = part.substr(retrying.size());
         const auto found = steps.find(step);

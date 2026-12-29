@@ -418,7 +418,9 @@ Page {
             return e.state + "\n\n" + (e.phase === "ruling" ? qsTr("For a full deposit, the arbiter fee is %1 XMR. ").arg(amount(e.arbiter_fee)) : "")
                 + qsTr("You can’t undo this.")
         case "cancel":
-            return qsTr("Cancel the pending payout? If you already signed it, the other side can still complete it.")
+            if (e.phase === "broadcasting")
+                return qsTr("Cancel and ask for a new payout with the current fee? The original transaction could still go through.")
+            return qsTr("Cancel this payout attempt? If you already signed it, the other side can still complete it.")
         }
     }
 
