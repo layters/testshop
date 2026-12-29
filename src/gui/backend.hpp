@@ -71,8 +71,8 @@ public:
     Q_INVOKABLE bool changeAvatar(UserManager * user_manager, const QString& fileName); // removes the picture if fileName is empty
         
     Q_INVOKABLE QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
-    Q_INVOKABLE bool saveProductImage(const QString& fileName, const QString& listingKey);
-    Q_INVOKABLE bool saveProductThumbnail(const QString& fileName, const QString& listingKey);
+    Q_INVOKABLE QString prepareProductImage(const QUrl& file, int id);
+    Q_INVOKABLE void saveProductImages(const QList<QVariantMap>& images, const QString& listingKey);
 
     Q_INVOKABLE int getProductStarCount(const QVariantList& product_ratings);
     Q_INVOKABLE int getProductStarCount(const QString& product_id); // getProductRatingsCount
@@ -82,30 +82,21 @@ public:
     Q_INVOKABLE float getProductAverageStars(const QString& product_id);
     
     Q_INVOKABLE int getSellerGoodRatings(const QVariantList& seller_ratings);
-    Q_INVOKABLE int getSellerGoodRatings(const QString& user_id);
     Q_INVOKABLE int getSellerBadRatings(const QVariantList& seller_ratings);
-    Q_INVOKABLE int getSellerBadRatings(const QString& user_id);
     Q_INVOKABLE int getSellerRatingsCount(const QVariantList& seller_ratings);
-    Q_INVOKABLE int getSellerRatingsCount(const QString& user_id);
     Q_INVOKABLE int getSellerReputation(const QVariantList& seller_ratings);
-    Q_INVOKABLE int getSellerReputation(const QString& user_id);
     // Rating models
     Q_INVOKABLE QVariantList getProductRatings(const QString& product_id/*listing_id*/); // or do I use user account key?
-    Q_INVOKABLE QVariantList getSellerRatings(const QString& user_id); // or do I use user account key?
     
     Q_INVOKABLE QString getDisplayNameByUserId(const QString& user_id);
     Q_INVOKABLE QString getKeyByUserId(const QString& user_id);
     // User model
-    Q_INVOKABLE QVariantMap getUser(const QString& user_id);
-    Q_INVOKABLE int getAccountAge(const QString& userId);
     Q_INVOKABLE int getAccountAge(const QVariantMap& userMap);
     
     Q_INVOKABLE int getCartMaximumItems();
     Q_INVOKABLE int getCartMaximumQuantity();
     
     Q_INVOKABLE int getStockAvailable(const QString& product_id);
-    // Inventory model
-    Q_INVOKABLE QVariantList getInventory(const QString& userId, bool hideNsfw = false, bool hideIllicit = true);
     
     Q_INVOKABLE void createOrder(UserManager * user_manager, const QString& shipping_address);
 
@@ -115,13 +106,18 @@ public:
     Q_INVOKABLE QString getPaymentCoinAsString(int paymentCoin);
     Q_INVOKABLE QString getShippingOptionAsString(int shippingOption);
     
-    Q_INVOKABLE QVariantMap getNetworkStatus() const;
+    Q_INVOKABLE void requestNetworkStatus();
     Q_INVOKABLE void clearHashTable();
 
 signals:
+    void productImageReady(const QString& token, const QVariantMap& photo);
+    void productImageSaveFailed();
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
+    void networkStatusReady(const QVariantMap& status);
 private:
+    static QVariantMap getNetworkStatus();
+    bool statusPending = false;
 };
 }
 #endif

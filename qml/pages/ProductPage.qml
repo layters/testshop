@@ -7,6 +7,7 @@ import FontAwesome 1.0
 
 import neroshop.CurrencyExchangeRates 1.0
 import neroshop.Enums 1.0
+import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents
 
@@ -16,7 +17,11 @@ Page {
         color: "transparent"
     }
     property var model: null
-    property var starModel: null
+    ProductRatings {
+        id: productRatings
+        listingUuid: productPage.model && productPage.model.listing_uuid ? productPage.model.listing_uuid : ""
+    }
+    readonly property var starModel: productRatings.ratings
     function openSellerPage() {
         pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", {"productModel": productPage.model})
     }

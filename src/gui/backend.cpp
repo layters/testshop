@@ -1,4 +1,6 @@
 #include "backend.hpp"
+#include "product_photo.hpp"
+#include <QtConcurrent>
 
 #include <QClipboard>
 #include <QDir>
@@ -12,6 +14,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QProcess> // Note: QProcess is not supported on VxWorks, iOS, tvOS, or watchOS.
 #include <QUuid>
 #include <QDateTime>
@@ -297,11 +301,17 @@ int neroshop::Backend::getSubCategoryIdByName(const QString& subcategory_name) c
 int neroshop::Backend::getCategoryProductCount(int category_id) const {
     db::Sqlite3 * database = neroshop::get_database();
 
-    std::string query = "SELECT COUNT(*) FROM (SELECT DISTINCT search_term, key FROM mappings WHERE search_term = ?)";
-    std::string category = get_category_name_by_id(category_id);
+    const std::string category = get_category_name_by_id(category_id);
+    // Predefined names have words to search for. An unknown ID maps to the empty string.
+    if(category.empty() || category.find('"') != std::string::npos) {
+        return database->get_integer_params(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT search_term, key FROM mappings WHERE search_term = ?)", { category });
+    }
 
-    int category_product_count = database->get_integer_params(query, { category });
-    return category_product_count;
+    // MATCH narrows the scan. Keep equality since the index folds case and stems words.
+    return database->get_integer_params(
+        "SELECT COUNT(*) FROM (SELECT DISTINCT search_term, key FROM mappings "
+        "WHERE search_term MATCH ?2 AND search_term = ?1)", { category, '"' + category + '"' });
 }
 //----------------------------------------------------------------
 bool neroshop::Backend::hasSubCategory(int category_id) const {
@@ -383,110 +393,31 @@ bool neroshop::Backend::changeAvatar(UserManager * user_manager, const QString& 
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-bool neroshop::Backend::saveProductThumbnail(const QString& fileName, const QString& listingKey) {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
-    std::string listings_folder = data_folder + "/" + NEROSHOP_CATALOG_FOLDER_NAME;
-    //----------------------------------------
-    // datastore/listings/<listing_key>
-    std::string key_folder = listings_folder + "/" + listingKey.toStdString();
-    if (!neroshop_filesystem::is_directory(key_folder)) {
-        if (!neroshop_filesystem::make_directory(key_folder)) {
-            neroshop::log_error("Failed to create folder \"" + key_folder + "\" (ᵕ人ᵕ)!");
-            return false;
-        }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + key_folder + "\"");
-    }
-    //----------------------------------------
-    // Generate the final destination path
-    std::string thumbnail_image = "thumbnail.jpg";
-    std::string destinationPath = key_folder + "/" + thumbnail_image;
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        // Hopefully the image does not exceed 32 kB in file size :S
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        int maxWidth = 192; // Set the maximum width for the resized image
-        int maxHeight = 192; // Set the maximum height for the resized image
-        
-        // Convert the transparent background to white if necessary
-        if (sourceImage.hasAlphaChannel()) {
-            QImage convertedImage = QImage(sourceImage.size(), QImage::Format_RGB32);
-            convertedImage.fill(Qt::white);
-            QPainter painter(&convertedImage);
-            painter.drawImage(0, 0, sourceImage);
-            painter.end();
-            sourceImage = convertedImage;
-        }
-
-        // Check if the image size is smaller than the maximum size
-        if (imageSize.width() <= maxWidth && imageSize.height() <= maxHeight) {
-            // Keep the original image since it's already within the size limits
-        } else {
-            // Calculate the new size while maintaining the aspect ratio
-            QSize newSize = imageSize.scaled(maxWidth, maxHeight, Qt::KeepAspectRatio);
-
-            // Resize the image if it exceeds the maximum dimensions
-            if (imageSize != newSize) {
-                sourceImage = sourceImage.scaled(newSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            }
-        }
-
-        // Convert the QImage to QPixmap for further processing or saving
-        QPixmap resizedPixmap = QPixmap::fromImage(sourceImage);
-
-        // Save the resized image
-        resizedPixmap.save(QString::fromStdString(destinationPath), "JPEG");
-    }
-    
-    neroshop::log_info("exported \"" + thumbnail_image + "\" to \"" + key_folder + "\"");
-    return true;
+QString neroshop::Backend::prepareProductImage(const QUrl& file, int id) {
+    const QString token = QUuid::createUuid().toString();
+    auto watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, token] {
+        watcher->deleteLater();
+        emit productImageReady(token, watcher->result());
+    });
+    watcher->setFuture(QtConcurrent::run([path = file.toLocalFile(), id] {
+        return photos::prepare(path, id);
+    }));
+    return token;
 }
-//----------------------------------------------------------------
-bool neroshop::Backend::saveProductImage(const QString& fileName, const QString& listingKey) {
-    std::string config_path = neroshop::get_default_config_path();
-    std::string data_folder = config_path + "/" + NEROSHOP_DATA_FOLDER_NAME;
-    std::string listings_folder = data_folder + "/" + NEROSHOP_CATALOG_FOLDER_NAME;
-    //----------------------------------------
-    std::string image_file = fileName.toStdString(); // Full path with file name
-    std::string image_name = image_file.substr(image_file.find_last_of("\\/") + 1);// get filename from path (complete base name)
-    image_name = image_name.substr(0, image_name.find_last_of(".")); // remove ext
-    std::string image_name_hash = neroshop::crypto::sha3_256(image_name);
-    std::string image_ext = image_file.substr(image_file.find_last_of(".") + 1);
-    //----------------------------------------    
-    // datastore/listings/<listing_key>
-    std::string key_folder = listings_folder + "/" + listingKey.toStdString();
-    if (!neroshop_filesystem::is_directory(key_folder)) {
-        if (!neroshop_filesystem::make_directory(key_folder)) {
-            neroshop::log_error("Failed to create folder \"" + key_folder + "\" (ᵕ人ᵕ)!");
-            return false;
-        }
-        neroshop::log_info("\033[1;97;49mcreated path \"" + key_folder + "\"");
-    }
-    //----------------------------------------
-    // Generate the final destination path
-    std::string destinationPath = key_folder + "/" + (image_name_hash + "." + image_ext);
-    // Check if image already exists in cache so that we do not export the same image more than once
-    if(!neroshop_filesystem::is_file(destinationPath)) {
-        QImage sourceImage;
-        sourceImage.load(fileName);
-        QSize imageSize = sourceImage.size();
-        
-        if(isSupportedImageDimension(imageSize.width(), imageSize.height())) {
-            QFile sourceFile(fileName);
-            if(sourceFile.copy(QString::fromStdString(destinationPath))) {
-                neroshop::log_info("copied \"" + fileName.toStdString() + "\" to \"" + key_folder + "\"");
-                sourceFile.close();
-                return true;
-            }
-            sourceFile.close();
-        }
-    }
-    
-    return false;
+
+void neroshop::Backend::saveProductImages(const QList<QVariantMap>& images, const QString& listingKey) {
+    const auto root = QString::fromStdString(get_default_database_path() + "/" + NEROSHOP_CATALOG_FOLDER_NAME);
+    auto watcher = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        if (!watcher->result()) emit productImageSaveFailed();
+    });
+    watcher->setFuture(QtConcurrent::run([root, images, listingKey] {
+        return photos::store(root, listingKey, images);
+    }));
 }
-//----------------------------------------------------------------
+
 QVariantMap neroshop::Backend::uploadImageToObject(const QString& fileName, int imageId) {
     QVariantMap image;
     
@@ -713,11 +644,6 @@ int neroshop::Backend::getSellerGoodRatings(const QVariantList& seller_ratings) 
     return good_ratings_count;
 }
 //----------------------------------------------------------------
-int neroshop::Backend::getSellerGoodRatings(const QString& user_id) {
-    QVariantList seller_ratings = getSellerRatings(user_id);
-    return getSellerGoodRatings(seller_ratings);
-}
-//----------------------------------------------------------------
 int neroshop::Backend::getSellerBadRatings(const QVariantList& seller_ratings) {
     int bad_ratings_count = 0;
     // Get seller's bad (negative) ratings
@@ -731,18 +657,8 @@ int neroshop::Backend::getSellerBadRatings(const QVariantList& seller_ratings) {
     return bad_ratings_count;
 }
 //----------------------------------------------------------------
-int neroshop::Backend::getSellerBadRatings(const QString& user_id) {
-    QVariantList seller_ratings = getSellerRatings(user_id);
-    return getSellerBadRatings(seller_ratings);
-}
-//----------------------------------------------------------------
 int neroshop::Backend::getSellerRatingsCount(const QVariantList& seller_ratings) {
     return seller_ratings.size();
-}
-//----------------------------------------------------------------
-int neroshop::Backend::getSellerRatingsCount(const QString& user_id) {
-    QVariantList seller_ratings = getSellerRatings(user_id);
-    return getSellerRatingsCount(seller_ratings);
 }
 //----------------------------------------------------------------
 int neroshop::Backend::getSellerReputation(const QVariantList& seller_ratings) {
@@ -762,110 +678,29 @@ int neroshop::Backend::getSellerReputation(const QVariantList& seller_ratings) {
     return static_cast<int>(reputation); // convert reputation to an integer (for easier readability)
 }
 //----------------------------------------------------------------
-int neroshop::Backend::getSellerReputation(const QString& user_id) {
-    QVariantList seller_ratings = getSellerRatings(user_id);
-    return getSellerReputation(seller_ratings);
-}
-//----------------------------------------------------------------
-// returns an array of ratings objects
-QVariantList neroshop::Backend::getSellerRatings(const QString& user_id) {
-    Client * client = Client::get_main_client();
-    //----------------------------------
-    std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = $1 AND content = 'seller_rating'";
-    db::Sqlite3 * database = neroshop::get_database();
-    sqlite3_stmt * stmt = nullptr;
-    // Prepare (compile) statement
-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return {};
-    }
-    // Bind value to parameter arguments
-    QByteArray userIdByteArray = user_id.toUtf8();
-    if(sqlite3_bind_text(stmt, 1, userIdByteArray.constData(), userIdByteArray.length(), SQLITE_STATIC) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_bind_text: " + std::string(sqlite3_errmsg(database->get_handle())));
-        sqlite3_finalize(stmt);
-        return {};
-    }
-    //----------------------------------
-    QVariantList seller_ratings;
-    // Get all table values row by row
-    while(sqlite3_step(stmt) == SQLITE_ROW) {
-        for(int i = 0; i < sqlite3_column_count(stmt); i++) { 
-            QVariantMap seller_rating_obj; // Create object for each key (row)
-            
-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
-            if(column_value == "NULL") continue; // Skip invalid columns
-            QString key = QString::fromStdString(column_value);//std::cout << key.toStdString() << "\n";
-            
-            // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                //emit sellerRatingsChanged();
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif
-                nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-                std::string metadata = value_obj["metadata"].get<std::string>();
-                if (metadata != "seller_rating") { std::cerr << "Invalid metadata. \"seller_rating\" expected, got \"" << metadata << "\" instead\n"; continue; }
-                seller_rating_obj.insert("key", key);
-                seller_rating_obj.insert("rater_id", QString::fromStdString(value_obj["rater_id"].get<std::string>()));
-                seller_rating_obj.insert("comments", QString::fromStdString(value_obj["comments"].get<std::string>()));
-                seller_rating_obj.insert("signature", QString::fromStdString(value_obj["signature"].get<std::string>()));
-                seller_rating_obj.insert("score", value_obj["score"].get<int>());
-            }
-            
-            if(seller_rating_obj.isEmpty()) continue; // the answer had no value
-            seller_ratings.append(seller_rating_obj);
-        }
-    }
-    //----------------------------------
-    sqlite3_finalize(stmt);
-    
-    return seller_ratings;
-}
-//----------------------------------------------------------------
-//----------------------------------------------------------------
 QString neroshop::Backend::getDisplayNameByUserId(const QString& user_id) {
     db::Sqlite3 * database = neroshop::get_database();
     if(!database) throw std::runtime_error("database is NULL");
-    std::string key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1;", { user_id.toStdString() });
-    if(key.empty()) return user_id; // Key will never be empty as long as it exists in DHT + database
+    // Addresses and account keys are single tokens. Keep the exact checks because
+    // the index folds case, and take the first matching row as before.
+    const auto isToken = [](const std::string& value) {
+        return !value.empty() && value.size() <= 128 &&
+            value.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos;
+    };
 
-    std::string display_name = database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 AND LENGTH(search_term) <= 30 AND content = 'user'", { key });
-    if(!display_name.empty()) {
-        return QString::fromStdString(display_name);
-    }
-    // If the display name happens to be empty then it means the user's account (DHT) key is lost or missing
-    // or more often than not it is because the user did not set a display name, so deleting the key from the database for this reason is stupid, dangerous, and will have unintended consequences
-    // so its best to just return the user_id
-    if(display_name.empty()) {
-        // do nothing
-    }
-    return user_id;
+    const std::string id = user_id.toStdString();
+    const std::string key = isToken(id)
+        ? database->get_text_params("SELECT key FROM mappings WHERE search_term MATCH ?2 "
+            "AND search_term = ?1 AND content = 'user' ORDER BY rowid LIMIT 1", { id, '"' + id + '"' })
+        : database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1", { id });
+    if(key.empty()) return user_id;
+
+    const std::string display_name = isToken(key)
+        ? database->get_text_params("SELECT search_term FROM mappings WHERE key MATCH ?2 AND key = ?1 "
+            "AND LENGTH(search_term) <= 30 AND content = 'user' ORDER BY rowid LIMIT 1", { key, '"' + key + '"' })
+        : database->get_text_params("SELECT search_term FROM mappings WHERE key = ?1 "
+            "AND LENGTH(search_term) <= 30 AND content = 'user'", { key });
+    return display_name.empty() ? user_id : QString::fromStdString(display_name);
 }
 
 QString neroshop::Backend::getKeyByUserId(const QString& user_id) { // not currently in use
@@ -873,82 +708,6 @@ QString neroshop::Backend::getKeyByUserId(const QString& user_id) { // not curre
     if(!database) throw std::runtime_error("database is NULL");
     std::string key = database->get_text_params("SELECT key FROM mappings WHERE search_term = $1 AND content = 'user' LIMIT 1;", { user_id.toStdString() });
     return QString::fromStdString(key);
-}
-//----------------------------------------------------------------
-QVariantMap neroshop::Backend::getUser(const QString& user_id) {
-    Client * client = Client::get_main_client();
-    
-    db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    std::string key = database->get_text_params("SELECT key FROM mappings WHERE search_term = $1 AND content = 'user' LIMIT 1;", { user_id.toStdString() });
-    if(key.empty()) return {};
-    
-    // Get the value of the corresponding key from the DHT
-    std::vector<uint8_t> response;
-    client->get(key, response);
-    // Skip empty and invalid responses
-    if(response.empty()) return {};
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    neroshop::DhtMessage resp_msg;
-    if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-        return {}; // Parsing error, return empty object
-    }
-    if (resp_msg.has_error()) {
-        log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete keys from our datastore
-        std::vector<uint8_t> response2;
-        client->remove(key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return {}; // Key is lost or missing from DHT, return empty object
-    } else if(resp_msg.has_response()) {
-        log_trace("Received response (get): {}", resp_msg.response().DebugString());
-    }
-    #endif
-    
-    QVariantMap user_object;
-    
-    #if defined(NEROSHOP_USE_PROTOBUF)
-    const auto& payload = resp_msg.response().response();
-    const auto& data_map = payload.data();
-    if (data_map.find("value") != data_map.end()) {
-        std::string value = data_map.at("value");
-    #endif
-        nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-        std::string metadata = value_obj["metadata"].get<std::string>();
-        if (metadata != "user") { std::cerr << "Invalid metadata. \"user\" expected, got \"" << metadata << "\" instead\n"; return {}; }
-        user_object.insert("key", QString::fromStdString(key));
-        if(value_obj.contains("avatar") && value_obj["avatar"].is_object()) {
-            const auto& avatar_obj = value_obj["avatar"];
-            QVariantMap avatar;
-            avatar.insert("name", QString::fromStdString(avatar_obj["name"].get<std::string>()));
-            avatar.insert("piece_size", avatar_obj["piece_size"].get<int>());
-            QStringList piecesList;
-            for(const auto& piece : avatar_obj["pieces"].get<std::vector<std::string>>()) {
-                piecesList.append(QString::fromStdString(piece));
-            }
-            avatar.insert("pieces", piecesList);
-            avatar.insert("size", avatar_obj["size"].get<int>());
-            user_object.insert("avatar", avatar);
-        }
-        user_object.insert("created_at", QString::fromStdString(value_obj["created_at"].get<std::string>()));
-        if(value_obj.contains("display_name") && value_obj["display_name"].is_string()) {
-            user_object.insert("display_name", QString::fromStdString(value_obj["display_name"].get<std::string>()));
-        }
-        user_object.insert("monero_address", QString::fromStdString(value_obj["monero_address"].get<std::string>()));
-        user_object.insert("public_key", QString::fromStdString(value_obj["public_key"].get<std::string>()));
-        user_object.insert("signature", QString::fromStdString(value_obj["signature"].get<std::string>()));
-        user_object.insert("user_id", QString::fromStdString(value_obj["monero_address"].get<std::string>())); // alias for "monero_address"
-    }
-
-    return user_object;
-}
-//----------------------------------------------------------------
-int neroshop::Backend::getAccountAge(const QString& userId) {
-    return neroshop::User::get_account_age(userId.toStdString());
 }
 //----------------------------------------------------------------
 int neroshop::Backend::getAccountAge(const QVariantMap& userMap) {
@@ -974,7 +733,7 @@ int neroshop::Backend::getAccountAge(const QVariantMap& userMap) {
             }
 
             if (ss.fail()) {
-                throw std::runtime_error("Failed to parse ISO 8601 timestamp");
+                return -1;
             }
             //------------------------------------------------------
             auto account_creation_time = std::chrono::system_clock::from_time_t(std::mktime(&t));
@@ -1050,205 +809,6 @@ int neroshop::Backend::getStockAvailable(const QString& product_id) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantList neroshop::Backend::getInventory(const QString& userId, bool hideNsfw, bool hideIllicit) {
-    Client * client = Client::get_main_client();
-    
-    neroshop::db::Sqlite3 * database = neroshop::get_database();
-    if(!database) throw std::runtime_error("database is NULL");
-    std::string command = "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'listing'";
-    sqlite3_stmt * stmt = nullptr;
-    // Prepare (compile) statement
-    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
-        return {};
-    }
-    // Bind userId to TEXT
-    QByteArray userIdByteArray = userId.toUtf8();
-    if(sqlite3_bind_text(stmt, 1, userIdByteArray.constData(), userIdByteArray.length(), SQLITE_STATIC) != SQLITE_OK) {
-        neroshop::log_error("sqlite3_bind_text (arg: 1): " + std::string(sqlite3_errmsg(database->get_handle())));
-        sqlite3_finalize(stmt);
-        return {};
-    }    
-    // Check whether the prepared statement returns no data (for example an UPDATE)
-    if(sqlite3_column_count(stmt) == 0) {
-        neroshop::log_error("No data found. Be sure to use an appropriate SELECT statement");
-        return {};
-    }
-    
-    QVariantList inventory_array;
-    // Get all table values row by row
-    while(sqlite3_step(stmt) == SQLITE_ROW) {
-        QVariantMap inventory_object; // Create an object for each row
-        QVariantList product_images;
-        QStringList product_categories;
-
-        for(int i = 0; i < sqlite3_column_count(stmt); i++) {
-            std::string column_value = (sqlite3_column_text(stmt, i) == nullptr) ? "NULL" : reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));//std::cout << column_value  << " (" << i << ")" << std::endl;
-            if(column_value == "NULL") continue; // Skip invalid columns
-            QString key = QString::fromStdString(column_value);
-            
-            // Get the value of the corresponding key from the DHT
-            std::vector<uint8_t> response;
-            client->get(key.toStdString(), response);
-            // Skip empty and invalid responses
-            if(response.empty()) continue;
-            #if defined(NEROSHOP_USE_PROTOBUF)
-            neroshop::DhtMessage resp_msg;
-            if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
-                continue; // Parsing error, skip to next iteration
-            }
-            if (resp_msg.has_error()) {
-                log_trace("Received error (get): {}", resp_msg.error().DebugString());
-                // Remove obsolete keys from our datastore
-                std::vector<uint8_t> response2;
-                client->remove(key.toStdString(), response2);
-                neroshop::DhtMessage resp_msg2;
-                if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-                    if(resp_msg2.has_response()) log_info("Removed key {}", key.toStdString());//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-                }
-                continue; // Key is lost or missing from DHT, skip to next iteration
-            } else if(resp_msg.has_response()) {
-                log_trace("Received response (get): {}", resp_msg.response().DebugString());
-            }
-            
-            const auto& payload = resp_msg.response().response();
-            const auto& data_map = payload.data();
-            if (data_map.find("value") != data_map.end()) {
-                std::string value = data_map.at("value");
-            #endif
-                nlohmann::json value_obj = nlohmann::json::parse(value);
-                assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
-                std::string metadata = value_obj["metadata"].get<std::string>();
-                if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; continue; }
-                inventory_object.insert("key", key);
-                inventory_object.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
-                inventory_object.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
-                inventory_object.insert("quantity", value_obj["quantity"].get<int>());
-                inventory_object.insert("price", value_obj["price"].get<double>());
-                inventory_object.insert("currency", QString::fromStdString(value_obj["currency"].get<std::string>()));
-                inventory_object.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
-                if(value_obj.contains("location") && value_obj["location"].is_string()) {
-                    inventory_object.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
-                }
-                inventory_object.insert("date", QString::fromStdString(value_obj["date"].get<std::string>()));
-                if(value_obj.contains("quantity_per_order") && value_obj["quantity_per_order"].is_number_integer()) {
-                    inventory_object.insert("quantity_per_order", value_obj["quantity_per_order"].get<int>());
-                }
-                if(value_obj.contains("payment_coins") && value_obj["payment_coins"].is_array()) {
-                    const auto& payment_coins_array = value_obj["payment_coins"];//.get<std::vector<std::string>>();
-                    QStringList paymentCoinsList;
-                    for (const auto& payment_coin : payment_coins_array) {
-                        if(payment_coin.is_string()) {
-                            paymentCoinsList << QString::fromStdString(payment_coin);
-                        }
-                    }
-                    inventory_object.insert("payment_coins", paymentCoinsList);
-                }
-                if(value_obj.contains("payment_options") && value_obj["payment_options"].is_array()) {
-                    const auto& payment_options_array = value_obj["payment_options"];
-                    QStringList paymentOptionsList;
-                    for (const auto& payment_option : payment_options_array) {
-                        if(payment_option.is_string()) {
-                            paymentOptionsList << QString::fromStdString(payment_option);
-                        }
-                    }
-                    inventory_object.insert("payment_options", paymentOptionsList);
-                }
-                if(value_obj.contains("delivery_options") && value_obj["delivery_options"].is_array()) {
-                    const auto& delivery_options_array = value_obj["delivery_options"];
-                    QStringList deliveryOptionsList;
-                    for (const auto& delivery_option : delivery_options_array) {
-                        if(delivery_option.is_string()) {
-                            deliveryOptionsList << QString::fromStdString(delivery_option);
-                        }
-                    }
-                    inventory_object.insert("delivery_options", deliveryOptionsList);
-                }                
-                if(value_obj.contains("shipping_options") && value_obj["shipping_options"].is_array()) {
-                    const auto& shipping_options_array = value_obj["shipping_options"];
-                    QStringList shippingOptionsList;
-                    for (const auto& shipping_option : shipping_options_array) {
-                        if(shipping_option.is_string()) {
-                            shippingOptionsList << QString::fromStdString(shipping_option);
-                        }
-                    }
-                    inventory_object.insert("shipping_options", shippingOptionsList);
-                }
-                if(value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
-                    inventory_object.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
-                }
-                assert(value_obj["product"].is_object());
-                const auto& product_obj = value_obj["product"];
-                ////inventory_object.insert("product_uuid", QString::fromStdString(product_obj["id"].get<std::string>()));
-                inventory_object.insert("product_name", QString::fromStdString(product_obj["name"].get<std::string>()));
-                inventory_object.insert("product_description", QString::fromStdString(product_obj["description"].get<std::string>()));
-                // product category and subcategories
-                std::string category = product_obj["category"].get<std::string>();
-                product_categories.append(QString::fromStdString(category));
-                if (product_obj.contains("subcategories") && product_obj["subcategories"].is_array()) {
-                    const auto& subcategories_array = product_obj["subcategories"];
-                    for (const auto& subcategory : subcategories_array) {
-                        if (subcategory.is_string()) {
-                            product_categories.append(QString::fromStdString(subcategory.get<std::string>()));
-                        }
-                    }
-                }
-                inventory_object.insert("product_categories", product_categories);
-                //inventory_object.insert("", QString::fromStdString(product_obj[""].get<std::string>()));
-                // product tags
-                if (product_obj.contains("tags") && product_obj["tags"].is_array()) {
-                    const auto& tagsArray = product_obj["tags"];
-                    QStringList tagsList;
-                    for (const auto& tag : tagsArray) {
-                        if(tag.is_string()) {
-                            tagsList << QString::fromStdString(tag.get<std::string>());
-                        }
-                    }
-                    inventory_object.insert("product_tags", tagsList);
-                }
-                // product images
-                if (product_obj.contains("images") && product_obj["images"].is_array()) {
-                    const auto& images_array = product_obj["images"];
-                    for (const auto& image : images_array) {
-                        if (image.contains("name") && image.contains("id")) {
-                            const auto& image_name = image["name"].get<std::string>();
-                            const auto& image_id = image["id"].get<int>();
-                            
-                            QVariantMap image_map;
-                            image_map.insert("name", QString::fromStdString(image_name));
-                            image_map.insert("id", image_id);
-                            product_images.append(image_map);
-                        }
-                    }
-                    inventory_object.insert("product_images", product_images);
-                }
-                if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
-                    inventory_object.insert("product_thumbnail", QString::fromStdString(product_obj["thumbnail"].get<std::string>()));
-                }
-                
-                // Skip products with NSFW tags
-                if(hideNsfw) {
-                    if(hasNsfwTag(inventory_object)) continue;
-                }
-                // Skip products with illicit categories/subcategories
-                if (hideIllicit) {
-                    if(isIllicitItem(inventory_object)) continue;
-                }
-            }
-            if(inventory_object.isEmpty()) continue; // the answer had no value
-            inventory_array.append(inventory_object);
-        }
-    }
-        
-    sqlite3_finalize(stmt);
-
-    return inventory_array;
-}
-//----------------------------------------------------------------
-//----------------------------------------------------------------
-//----------------------------------------------------------------
-//----------------------------------------------------------------
-
 bool neroshop::Backend::hasNsfwTag(const QVariantMap& listing) {
     if (!listing.contains("product_tags")) {
         // no tags for this listing, return false
@@ -1719,13 +1279,27 @@ QString neroshop::Backend::getShippingOptionAsString(int shippingOption) {
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-QVariantMap neroshop::Backend::getNetworkStatus() const {
-    if(!DaemonManager::isDaemonServerBound()) { return {}; }
-    
-    Client * client = Client::get_main_client();
+void neroshop::Backend::requestNetworkStatus() {
+    if (statusPending) return;
+    statusPending = true;
+    auto* watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher] {
+        statusPending = false;
+        const auto status = watcher->result();
+        watcher->deleteLater();
+        emit networkStatusReady(status);
+    });
+    watcher->setFuture(QtConcurrent::run(&Backend::getNetworkStatus));
+}
+
+// A late reply belongs to this poll alone. The worker owns its connection
+// and never touches the window, even if the user closes it during a poll.
+QVariantMap neroshop::Backend::getNetworkStatus() {
+    Client client;
+    if (!client.connect(NEROSHOP_IPC_DEFAULT_PORT, NEROSHOP_LOOPBACK_ADDRESS)) return {};
     std::vector<uint8_t> response;
-    client->get("status", response);
-    
+    client.get("status", response, 2000);
+
     #if defined(NEROSHOP_USE_PROTOBUF)
     neroshop::DhtMessage resp_msg;
     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
