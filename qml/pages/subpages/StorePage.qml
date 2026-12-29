@@ -1,3 +1,4 @@
+import QtQml 2.12 // Instantiator
 import QtQuick 2.12
 import QtQuick.Controls 2.12
 import QtQuick.Layouts 1.12
@@ -7,6 +8,7 @@ import Qt.labs.platform 1.1 // FileDialog
 import FontAwesome 1.0
 
 //import neroshop.namespace 1.0
+import neroshop.ListingsModel 1.0
 
 import "../../components" as NeroshopComponents
 
@@ -14,6 +16,253 @@ Page {
     id: sellerHub
     background: Rectangle {
         color: "transparent"
+    }
+
+    // Orders, listings and reviews are written by strangers, so every Text that shows them is plain text
+    property var orders: []
+    property var escrows: []
+    property var saleStatuses: ({}) // set by the seller
+    property var products: []
+    property var storeRatings: []
+    property var productReviews: []
+    readonly property var reviews: storeRatings.concat(productReviews).sort(function(a, b) { return time(b.timestamp) - time(a.timestamp) })
+    property bool ordersLoaded: false
+    property bool productsLoaded: false
+    property bool reviewsLoaded: false
+
+    readonly property bool dark: NeroshopComponents.Style.darkTheme
+    readonly property color textColor: dark ? "#f7f7fb" : "#21212b"
+    readonly property color subColor: dark ? "#c7c7d5" : "#494958"
+    readonly property color accentColor: dark ? "#c1b2f1" : NeroshopComponents.Style.neroshopPurpleColor
+    readonly property color goodColor: dark ? "#7fd6a4" : "#1c6b3f"
+    readonly property color warnColor: dark ? "#ffada5" : "#781d1d"
+    readonly property color cardColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[1] : "#fafafa"
+    readonly property color lineColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[2] : "#ccc9d5"
+
+    // Incoming orders with their status, newest first. Their group is "open", "completed" or "cancelled"
+    readonly property var customerOrders: {
+        const byRef = Object.create(null)
+        for (const e of escrows) if (e.role === "seller") byRef[e.order_id] = e
+        const result = []
+        for (const o of orders) {
+            if (o.role !== "seller") continue
+            const ref = o.id + "@" + o.customer_id // the same reference as on the orders page
+            result.push(Object.assign({}, o, { ref: ref, tracked: !!byRef[ref] }, orderStatus(saleStatuses[ref] || o.status, byRef[ref])))
+            delete byRef[ref]
+        }
+        for (const ref in byRef) { // the order itself could not be downloaded
+            const parts = ref.split("@")
+            result.push(Object.assign({ ref: ref, tracked: true, id: parts[0], customer_id: parts[1] || "", created_at: "", total: byRef[ref].amount, items: [] },
+                                      orderStatus("", byRef[ref])))
+        }
+        return result.sort(function(a, b) { return time(b.created_at) - time(a.created_at) })
+    }
+    readonly property string reputation: storeRatings.length > 0 ? Backend.getSellerReputation(storeRatings) + "%" : "-"
+    readonly property var sales: customerOrders.filter(function(o) { return o.group !== "cancelled" })
+    readonly property int completedSales: ordersIn("completed").length
+    readonly property int soldOutProducts: products.filter(function(product) { return product.quantity <= 0 }).length
+    readonly property var productsByKey: {
+        const result = Object.create(null)
+        for (const product of products) result[product.key] = product
+        return result
+    }
+    readonly property var bestSellers: {
+        const sold = Object.create(null)
+        for (const o of sales) for (const item of o.items) {
+            if (productsByKey[item.listing_key] && item.quantity > 0) sold[item.listing_key] = (sold[item.listing_key] || 0) + item.quantity
+        }
+        return Object.keys(sold).sort(function(a, b) { return sold[b] - sold[a] }).map(function(key) {
+            return { product: productsByKey[key], quantity: sold[key] }
+        })
+    }
+
+    readonly property var saleStatusChoices: [
+        { status: "New", text: qsTr("New"), color: accentColor, group: "open" },
+        { status: "Paid", text: qsTr("Paid"), color: goodColor, group: "open" },
+        { status: "Shipped", text: qsTr("Shipped"), color: goodColor, group: "open" },
+        { status: "Completed", text: qsTr("Completed"), color: goodColor, group: "completed" },
+        { status: "Refunded", text: qsTr("Refunded"), color: subColor, group: "cancelled" },
+        { status: "Cancelled", text: qsTr("Cancelled"), color: subColor, group: "cancelled" }
+    ]
+    function ordersIn(group) {
+        return group === "all" ? customerOrders : customerOrders.filter(function(o) { return o.group === group })
+    }
+    function setSaleStatus(ref, status) {
+        if (!User.setSaleStatus(ref, status)) {
+            messageBox.text = qsTr("The status could not be saved.")
+            messageBox.open()
+            return
+        }
+        keepPlace(function() { saleStatuses = User.getSaleStatuses() })
+    }
+    // A new list of orders starts at the top again
+    function keepPlace(change) {
+        const y = customerOrderList.contentY
+        change()
+        customerOrderList.forceLayout()
+        customerOrderList.contentY = y
+        customerOrderList.returnToBounds()
+    }
+
+    // In whole piconero, so that the sum is exact
+    function piconero(value) {
+        const parts = value.split(".")
+        return Number(parts[0]) * 1e12 + Number(((parts[1] || "") + "000000000000").slice(0, 12))
+    }
+    function xmr(piconeros) {
+        return amount(Math.floor(piconeros / 1e12) + "." + ("00000000000" + piconeros % 1e12).slice(-12))
+    }
+    readonly property var salesPeriods: [
+        { text: qsTr("7 days"), days: 7 },
+        { text: qsTr("30 days"), days: 30 },
+        { text: qsTr("12 months"), months: 12 }
+    ]
+    property int salesPeriod: 1
+    // The sales of the chosen period, one bar for each day or month
+    readonly property var salesStats: {
+        const period = salesPeriods[salesPeriod], now = new Date(), count = period.days || period.months
+        const start = function(i) {
+            return period.days ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - count + 1 + i)
+                               : new Date(now.getFullYear(), now.getMonth() - count + 1 + i, 1)
+        }
+        const bars = [], customers = Object.create(null)
+        for (let i = 0; i < count; i++) bars.push({
+            from: start(i).getTime(), to: start(i + 1).getTime(), orders: 0, piconero: 0,
+            text: Qt.formatDate(start(i), period.days ? "MMM d" : "MMM yyyy"), shortText: Qt.formatDate(start(i), period.days ? "MMM d" : "MMM")
+        })
+        let orders = 0, items = 0, total = 0
+        for (const o of sales) {
+            const t = time(o.created_at)
+            const bar = bars.find(function(b) { return t >= b.from && t < b.to })
+            if (!bar) continue
+            const value = piconero(o.total)
+            bar.orders++
+            bar.piconero += value
+            orders++
+            total += value
+            customers[o.customer_id] = true
+            for (const item of o.items) items += Math.max(0, item.quantity)
+        }
+        return { bars: bars, orders: orders, items: items, value: xmr(total), customers: Object.keys(customers).length,
+                 most: bars.reduce(function(most, b) { return Math.max(most, b.orders) }, 0) }
+    }
+
+    function orderStatus(status, e) {
+        function result(text, color, group) { return { statusText: text, statusColor: color, group: group || "open" } }
+        if (!e) { // nobody reports the payment of a direct order, so the seller sets the status
+            const known = saleStatusChoices.find(function(choice) { return choice.status === status })
+            return known ? result(known.text, known.color, known.group) : result(status, accentColor)
+        }
+        // The state says who got the money, also once the escrow wallet is closed
+        const refunded = /\((Refund to|Ruling for) the buyer\)/.test(e.state)
+        if (e.stage === "declined") return result(qsTr("Declined"), subColor, "cancelled")
+        if (e.alarm) return result(qsTr("Stopped"), warnColor, "cancelled")
+        if (e.error || e.needs_confirmation) return result(qsTr("Needs attention"), warnColor)
+        if (e.stage === "offered") return result(qsTr("Escrow offered"), accentColor)
+        if (e.hint === "ship") return result(qsTr("Ready to ship"), goodColor)
+        switch (e.phase) {
+        case "awaiting_deposit": return result(qsTr("Awaiting payment"), subColor)
+        case "partly_funded": return result(qsTr("Partly paid"), subColor)
+        case "deposit_missing": return result(qsTr("Deposit missing"), warnColor)
+        case "funded": return result(qsTr("Paid"), goodColor)
+        case "disputed":
+        case "ruling": return result(qsTr("Dispute"), warnColor)
+        case "refunding": return result(qsTr("Refunding"), warnColor)
+        case "releasing":
+        case "signed_away":
+        case "broadcasting": return result(qsTr("Payout pending"), subColor)
+        case "settled":
+            if (refunded) return e.finished ? result(qsTr("Refunded"), subColor, "cancelled") : result(qsTr("Refunding"), warnColor)
+            return e.finished ? result(qsTr("Completed"), goodColor, "completed") : result(qsTr("Payout pending"), subColor)
+        }
+        return result(qsTr("Escrow starting"), subColor)
+    }
+    function time(timestamp) {
+        return new Date(timestamp || "").getTime() || 0
+    }
+    function date(timestamp) {
+        return time(timestamp) ? Qt.formatDate(new Date(timestamp), "MMM d, yyyy") : ""
+    }
+    function amount(value) {
+        // Keep all nonzero digits, even for amounts that don't fit in a double
+        return value.indexOf(".") < 0 ? value : value.replace(/0+$/, "").replace(/\.$/, "")
+    }
+    function itemsText(items) {
+        return items.map(function(item) {
+            const product = productsByKey[item.listing_key]
+            return qsTr("%1 × %2").arg(item.quantity).arg(product ? product.product_name : qsTr("(no longer listed)"))
+        }).join("  ·  ")
+    }
+    function loadOrders() {
+        orders = User.getOrders()
+        escrows = User.isEscrowActive() ? User.getEscrows() : []
+        saleStatuses = User.getSaleStatuses()
+        ordersLoaded = true
+    }
+    function loadProducts() {
+        products = User.inventory
+        productsLoaded = true
+    }
+    function refresh() {
+        if (User.isEscrowActive()) User.refreshEscrows()
+        loader.step = 0
+        reviewsLoaded = false
+    }
+
+    // Reviews arrive in the background. The old ones stay until then
+    SellerProfile {
+        id: store
+        onRatingsChanged: if (ratings.length > 0) sellerHub.storeRatings = ratings
+    }
+    Instantiator {
+        id: productRatings
+        model: sellerHub.products
+        onObjectRemoved: Qt.callLater(sellerHub.collectProductReviews)
+        ProductRatings {
+            listingUuid: modelData.listing_uuid
+            onRatingsChanged: Qt.callLater(sellerHub.collectProductReviews)
+        }
+    }
+    function collectProductReviews() {
+        let found = []
+        for (let i = 0; i < productRatings.count; i++) {
+            const product = products[i], item = productRatings.objectAt(i)
+            if (product && item) found = found.concat(item.ratings.map(function(rating) {
+                return Object.assign({ product_name: product.product_name }, rating)
+            }))
+        }
+        productReviews = found
+    }
+
+    // These wait for the network, so they are loaded one after another once the page is shown
+    Timer {
+        id: loader
+        property int step: 0
+        property int tries: 0
+        interval: 50
+        repeat: true
+        running: User.logged && !sellerHub.reviewsLoaded
+        onTriggered: {
+            if (step === 0) {
+                // getOrders() stops after two seconds and has the rest the next time
+                const before = tries > 0 ? sellerHub.orders.length : 0
+                sellerHub.keepPlace(sellerHub.loadOrders)
+                if (sellerHub.orders.length > before && ++tries < 20) return
+                tries = 0
+            } else if (step === 1) {
+                sellerHub.loadProducts()
+                store.sellerId = "" // ask again
+                store.sellerId = User.getId()
+            } else if (sellerHub.reviews.length > 0 || step > 20) { // they arrive one by one
+                sellerHub.reviewsLoaded = true
+            }
+            step++
+        }
+    }
+    Connections {
+        target: User
+        function onEscrowsChanged() { sellerHub.keepPlace(function() { sellerHub.escrows = User.getEscrows() }) }
+        function onInventoryChanged() { if (sellerHub.productsLoaded) Qt.callLater(sellerHub.loadProducts) }
     }
         
     NeroshopComponents.TabBar {
@@ -29,7 +278,7 @@ Page {
             
     StackLayout { // TODO: stackview (dashboard) with sections: overview (stats and analytics), inventory management (listing and delisting products), customer order management, reports, etc.
         id: dashboard
-        width: parent.width; height: parent.height//2000//anchors.fill: parent
+        // The anchors set the size. With a height as well, the tabs were too tall after the window was resized
         anchors.top: tabBar.bottom
         anchors.left: parent.left; anchors.right: parent.right // margins can now be applied horizontally
         anchors.bottom: parent.bottom
@@ -42,29 +291,31 @@ Page {
             ScrollView {
                 id: overviewTabScrollable
                 anchors.fill: parent
-                contentWidth: parent.childrenRect.width//parent.width
-                contentHeight: parent.childrenRect.height + 100//* 2
+                contentWidth: availableWidth
+                contentHeight: overviewColumn.height
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 clip: true
                 
-                ColumnLayout {                
-                    anchors.horizontalCenter: parent.horizontalCenter//
-                    spacing: 20
+                ColumnLayout {
+                    id: overviewColumn
+                    x: (overviewTabScrollable.availableWidth - width) / 2
+                    width: Math.min(overviewTabScrollable.availableWidth, 1400)
+                    spacing: stats.spacing
                     RowLayout {
                         id: stats
                         Layout.alignment: Qt.AlignHCenter | Qt.AlignTop// <- this is not working :/
                         property real numberTextFontSize: 24
-                        property string textColor: "#384364"////(NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#384364"
-                        property real boxWidth: 250//(scrollView.width / 3) - 20//scrollView.width / statsRepeater.count
+                        property color textColor: sellerHub.textColor
+                        property real boxWidth: (overviewColumn.width - spacing * 2) / 3
                         property real boxHeight: 110
-                        property real boxRadius: 6
+                        property real boxRadius: 15
                         spacing: 15
                         property bool useDefaultBoxColor: true//false
-                        property string boxColor: "#ffffff"////(NeroshopComponents.Style.darkTheme) ? "#384364" : "#ffffff"
+                        property color boxColor: sellerHub.cardColor
                         // Products (listed)
                         Rectangle {
                             Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Products: %1").arg(User.productsCount)
+                            Accessible.name: qsTr("Products: %1, %2 sold out").arg(User.productsCount).arg(sellerHub.soldOutProducts)
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#e9eefc"
@@ -107,7 +358,7 @@ Page {
                                     }
                     
                                     Text {
-                                        text: "Products"
+                                        text: sellerHub.soldOutProducts > 0 ? qsTr("Products  ·  %1 sold out").arg(sellerHub.soldOutProducts) : qsTr("Products")
                                         //font.bold: true
                                         color: stats.textColor
                                         anchors.left: parent.children[0].left
@@ -116,10 +367,10 @@ Page {
                                 }
                             }
                         }
-                        // Sales (the total number of completed orders)
+                        // Sales (the number of incoming orders that were not cancelled or refunded, and how many of them are completed)
                         Rectangle {
                             Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Sales: %1").arg("0")
+                            Accessible.name: qsTr("Sales: %1, %2 completed").arg(sellerHub.sales.length).arg(sellerHub.completedSales)
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#eff5ef"
@@ -155,14 +406,14 @@ Page {
                                     anchors.top: parent.children[0].top
                             
                                     Text {
-                                        text: "0"//"17440"
+                                        text: sellerHub.ordersLoaded ? sellerHub.sales.length : "-"
                                         font.bold: true
                                         font.pointSize: stats.numberTextFontSize
                                         color: stats.textColor
                                     }
                     
                                     Text {
-                                        text: "Sales"
+                                        text: sellerHub.ordersLoaded ? qsTr("Sales  ·  %1 completed").arg(sellerHub.completedSales) : qsTr("Sales")
                                         //font.bold: true
                                         color: stats.textColor
                                         anchors.left: parent.children[0].left
@@ -174,7 +425,7 @@ Page {
                         // Ratings/Feedback/Reputation
                         Rectangle {
                             Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Reputation: %1").arg(User.getReputation() + "%")
+                            Accessible.name: qsTr("Reputation: %1").arg(sellerHub.reputation)
                             Layout.preferredWidth: stats.boxWidth
                             Layout.preferredHeight: stats.boxHeight
                             color: stats.useDefaultBoxColor ? stats.boxColor : "#fffbe5"
@@ -210,14 +461,15 @@ Page {
                                     anchors.top: parent.children[0].top
                             
                                     Text {
-                                        text: qsTr("%1%2").arg(User.getReputation()).arg("%")
+                                        text: sellerHub.reputation
                                         font.bold: true
                                         font.pointSize: stats.numberTextFontSize
                                         color: stats.textColor
                                     }
                     
                                     Text {
-                                        text: "Reputation"
+                                        text: sellerHub.storeRatings.length === 0 ? qsTr("Reputation") : sellerHub.storeRatings.length === 1 ? qsTr("Reputation  ·  1 rating")
+                                            : qsTr("Reputation  ·  %1 ratings").arg(sellerHub.storeRatings.length)
                                         //font.bold: true
                                         color: stats.textColor
                                         anchors.left: parent.children[0].left
@@ -227,7 +479,305 @@ Page {
                             }
                         }
                     } // Row
-                // TODO: show recent/pending orders from customers, show seller's top-selling products, show customer reviews on seller products
+                    // Sales of the last days or months
+                    Rectangle {
+                        id: salesCard
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 290
+                        color: stats.boxColor
+                        radius: stats.boxRadius
+
+                        RowLayout {
+                            id: salesHeader
+                            anchors.top: parent.top; anchors.topMargin: 12
+                            anchors.left: parent.left; anchors.leftMargin: 15
+                            anchors.right: parent.right; anchors.rightMargin: 15
+                            spacing: 10
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Sales")
+                                font.bold: true
+                                font.pixelSize: 16
+                                color: sellerHub.textColor
+                            }
+                            Repeater {
+                                model: sellerHub.salesPeriods
+                                NeroshopComponents.EscrowButton {
+                                    text: modelData.text
+                                    highlighted: sellerHub.salesPeriod === index
+                                    onClicked: sellerHub.salesPeriod = index
+                                }
+                            }
+                            NeroshopComponents.EscrowButton {
+                                Layout.leftMargin: 10
+                                text: qsTr("Refresh")
+                                enabled: sellerHub.reviewsLoaded
+                                onClicked: sellerHub.refresh()
+                            }
+                        }
+                        RowLayout {
+                            id: salesNumbers
+                            anchors.top: salesHeader.bottom; anchors.topMargin: 10
+                            anchors.left: salesHeader.left
+                            anchors.right: salesHeader.right
+                            Repeater {
+                                model: [
+                                    { title: qsTr("Orders"), value: sellerHub.salesStats.orders },
+                                    { title: qsTr("Items sold"), value: sellerHub.salesStats.items },
+                                    { title: qsTr("Customers"), value: sellerHub.salesStats.customers },
+                                    { title: qsTr("Order value"), value: qsTr("%1 XMR").arg(sellerHub.salesStats.value) }
+                                ]
+                                Column {
+                                    Accessible.role: Accessible.StaticText
+                                    Accessible.name: modelData.title + ": " + modelData.value
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    spacing: 3
+                                    Text {
+                                        width: parent.width
+                                        text: sellerHub.ordersLoaded ? modelData.value : "-"
+                                        fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                                        font.bold: true
+                                        font.pixelSize: 18
+                                        color: sellerHub.textColor
+                                    }
+                                    Text {
+                                        text: modelData.title
+                                        color: sellerHub.subColor
+                                    }
+                                }
+                            }
+                        }
+                        Item {
+                            id: salesChart
+                            anchors.top: salesNumbers.bottom; anchors.topMargin: 12
+                            anchors.bottom: salesNote.top; anchors.bottomMargin: 8
+                            anchors.left: salesHeader.left
+                            anchors.right: salesHeader.right
+                            readonly property var bars: sellerHub.salesStats.bars
+                            readonly property real plotHeight: height - 38 // the number is above the bar, the date below it
+                            Accessible.role: Accessible.Chart
+                            Accessible.name: qsTr("Orders by date") + ": " + (bars.filter(function(b) { return b.orders > 0 }).map(function(b) { return b.text + ": " + b.orders }).join(", ") || qsTr("none"))
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: sellerHub.salesStats.orders === 0
+                                text: sellerHub.ordersLoaded ? qsTr("No orders in this time") : qsTr("Loading...")
+                                color: sellerHub.subColor
+                            }
+                            Rectangle {
+                                y: salesChart.height - 20
+                                width: parent.width; height: 1
+                                color: sellerHub.lineColor
+                            }
+                            Row {
+                                anchors.fill: parent
+                                Repeater {
+                                    model: salesChart.bars
+                                    Item {
+                                        id: salesBar
+                                        width: salesChart.width / salesChart.bars.length; height: salesChart.height
+                                        Rectangle {
+                                            id: bar
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            y: salesChart.height - 20 - height
+                                            width: Math.min(40, parent.width * 0.6)
+                                            height: modelData.orders > 0 ? Math.max(3, salesChart.plotHeight * modelData.orders / sellerHub.salesStats.most) : 0
+                                            radius: 3
+                                            color: barMouse.containsMouse ? sellerHub.accentColor : NeroshopComponents.Style.neroshopPurpleColor
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: bar.top; anchors.bottomMargin: 1
+                                            visible: modelData.orders > 0
+                                            text: modelData.orders
+                                            font.pixelSize: 12
+                                            color: sellerHub.textColor
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            visible: salesChart.bars.length <= 12 || (salesChart.bars.length - 1 - index) % 5 === 0 // every fifth day of a month, up to today
+                                            text: modelData.shortText
+                                            font.pixelSize: 12
+                                            color: sellerHub.subColor
+                                        }
+                                        MouseArea {
+                                            id: barMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            acceptedButtons: Qt.NoButton
+                                        }
+                                        NeroshopComponents.Hint {
+                                            visible: barMouse.containsMouse && modelData.orders > 0
+                                            delay: 0
+                                            pointer.visible: false
+                                            text: qsTr("%1: %2").arg(modelData.text).arg(modelData.orders === 1 ? qsTr("1 order") : qsTr("%1 orders").arg(modelData.orders))
+                                                + "\n" + qsTr("%1 XMR").arg(sellerHub.xmr(modelData.piconero))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            id: salesNote
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+                            anchors.left: salesHeader.left
+                            anchors.right: salesHeader.right
+                            text: qsTr("By order date, without cancelled and refunded orders. Direct payments aren't tracked, so check your wallet for what was paid.")
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 12
+                            color: sellerHub.subColor
+                        }
+                    }
+                    // Best sellers, recent orders and latest reviews
+                    RowLayout {
+                        spacing: stats.spacing
+                        Repeater {
+                            model: [
+                                { title: qsTr("Best sellers"), loaded: sellerHub.ordersLoaded && sellerHub.productsLoaded, empty: qsTr("Nothing sold yet"),
+                                  rows: sellerHub.bestSellers.slice(0, 5).map(function(row) {
+                                      return { product: row.product.key, image: "image://listing?id=%1&image_id=%2".arg(row.product.key).arg("thumbnail.jpg"), title: row.product.product_name,
+                                               detail: qsTr("%1 in stock").arg(row.product.quantity), value: qsTr("%1 sold").arg(row.quantity) }
+                                  }) },
+                                { title: qsTr("Recent orders"), all: true, loaded: sellerHub.ordersLoaded, empty: qsTr("No orders yet"),
+                                  rows: sellerHub.customerOrders.slice(0, 5).map(function(o) {
+                                      return { title: qsTr("Order #%1").arg(o.id.slice(0, 8)), detail: sellerHub.date(o.created_at),
+                                               value: qsTr("%1 XMR").arg(sellerHub.amount(o.total)), note: o.statusText, noteColor: o.statusColor }
+                                  }) },
+                                { title: qsTr("Latest reviews"), loaded: sellerHub.reviewsLoaded, empty: qsTr("No reviews yet"),
+                                  rows: sellerHub.reviews.slice(0, 5).map(function(review) {
+                                      const row = { title: review.product_name || qsTr("Your store"), detail: review.comments, note: sellerHub.date(review.timestamp) }
+                                      return Object.assign(row, review.hasOwnProperty("stars")
+                                          ? { icons: FontAwesome.star.repeat(Math.max(0, Math.min(5, review.stars))), iconColor: "#e6b800", iconText: qsTr("%1 of 5 stars").arg(review.stars) }
+                                          : review.score === 1 ? { icons: FontAwesome.thumbsUp, iconColor: sellerHub.goodColor, iconText: qsTr("Good rating") }
+                                          : { icons: FontAwesome.thumbsDown, iconColor: sellerHub.warnColor, iconText: qsTr("Bad rating") })
+                                  }) }
+                            ]
+                            delegate: Rectangle {
+                                id: overviewCard
+                                readonly property var card: modelData
+                                Layout.preferredWidth: stats.boxWidth
+                                Layout.preferredHeight: 340
+                                color: stats.boxColor
+                                radius: stats.boxRadius
+
+                                Text {
+                                    id: cardTitle
+                                    x: 15; y: 12
+                                    text: overviewCard.card.title
+                                    font.bold: true
+                                    font.pixelSize: 16
+                                    color: sellerHub.textColor
+                                }
+                                NeroshopComponents.EscrowButton {
+                                    visible: !!overviewCard.card.all && overviewCard.card.rows.length > 0
+                                    anchors.right: parent.right; anchors.rightMargin: 15
+                                    anchors.verticalCenter: cardTitle.verticalCenter
+                                    implicitHeight: 28
+                                    text: qsTr("View all")
+                                    onClicked: tabBar.buttonAt(2).checked = true
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: overviewCard.card.rows.length === 0
+                                    text: overviewCard.card.loaded ? overviewCard.card.empty : qsTr("Loading...")
+                                    color: sellerHub.subColor
+                                }
+                                Column {
+                                    anchors.top: cardTitle.bottom; anchors.topMargin: 8
+                                    anchors.left: parent.left; anchors.leftMargin: 15
+                                    anchors.right: parent.right; anchors.rightMargin: 15
+                                    Repeater {
+                                        model: overviewCard.card.rows
+                                        delegate: Item {
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: [modelData.title, modelData.iconText, modelData.value, modelData.detail, modelData.note].filter(Boolean).join(", ")
+                                            width: parent.width; height: 58
+                                            Rectangle {
+                                                width: parent.width; height: 1
+                                                color: sellerHub.lineColor
+                                            }
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.topMargin: 1
+                                                spacing: 10
+                                                Image {
+                                                    visible: modelData.hasOwnProperty("image")
+                                                    Layout.preferredWidth: 40; Layout.preferredHeight: 40
+                                                    source: modelData.image || ""
+                                                    fillMode: Image.PreserveAspectFit
+                                                    mipmap: true
+                                                    asynchronous: true
+                                                    onStatusChanged: if (status === Image.Error) source = "qrc:/assets/images/image_gallery.png"
+                                                }
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 3
+                                                    RowLayout {
+                                                        spacing: 10
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: modelData.title
+                                                            textFormat: Text.PlainText
+                                                            elide: Text.ElideRight
+                                                            maximumLineCount: 1
+                                                            font.bold: true
+                                                            font.underline: productMouse.containsMouse || productMouse.activeFocus
+                                                            color: sellerHub.textColor
+                                                            MouseArea {
+                                                                id: productMouse
+                                                                Accessible.role: Accessible.Button
+                                                                Accessible.name: qsTr("View %1").arg(modelData.title)
+                                                                Accessible.ignored: !enabled
+                                                                Accessible.onPressAction: clicked(null)
+                                                                activeFocusOnTab: enabled
+                                                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
+                                                                anchors.fill: parent
+                                                                enabled: modelData.hasOwnProperty("product")
+                                                                hoverEnabled: enabled
+                                                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                                onClicked: {
+                                                                    navBar.uncheckAllButtons()
+                                                                    pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": sellerHub.productsByKey[modelData.product] })
+                                                                }
+                                                            }
+                                                        }
+                                                        Text {
+                                                            text: modelData.icons || modelData.value
+                                                            textFormat: Text.PlainText
+                                                            font.family: modelData.icons ? FontAwesome.fontFamily : cardTitle.font.family
+                                                            font.bold: true
+                                                            color: modelData.iconColor || sellerHub.textColor
+                                                        }
+                                                    }
+                                                    RowLayout {
+                                                        spacing: 10
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: modelData.detail
+                                                            textFormat: Text.PlainText
+                                                            elide: Text.ElideRight
+                                                            maximumLineCount: 1
+                                                            color: sellerHub.subColor
+                                                        }
+                                                        Text {
+                                                            visible: !!modelData.note
+                                                            text: modelData.note || ""
+                                                            textFormat: Text.PlainText
+                                                            color: modelData.noteColor || sellerHub.subColor
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } // ColumnLayout
             } // ScrollView 
         } // overview tab
@@ -443,30 +993,257 @@ Page {
             
         Item {
             id: customerOrdersTab
-            //width: parent.width; height: childrenRect.height////anchors.fill: parent
-            // TODO: order status: pending, unpaid, delivered/completed, refunded, etc.
-            /*ScrollView {
-                id: customerOrdersTabScrollable
-                anchors.fill: parent//anchors.margins: 20
-                contentWidth: parent.childrenRect.width//parent.width
-                contentHeight: parent.childrenRect.height * 3//parent.height
-                ScrollBar.vertical.policy: ScrollBar.AlwaysOn////AsNeeded
-                clip: true*/
-                
-                /*ColumnLayout {
-                    id: orders
-                    width: parent.width//; height: childrenRect.height
-                    anchors.left: parent.left; anchors.right: parent.right
-                    anchors.margins: 20//anchors.leftMargin: 10; anchors.rightMargin: 10
-                    
-                    NeroshopComponents.Table {
-                        id: orderRequestTable
-                        Layout.preferredWidth: parent.width////Layout.fillWidth: true
-                        Layout.preferredHeight: 500////Layout.fillHeight: true
-                        Layout.alignment: Qt.AlignHCenter
+            property string group: "all"
+            readonly property var orders: sellerHub.ordersIn(group)
+
+            Popup {
+                id: statusPopup
+                property string ref: ""
+                property string current: ""
+                width: 230
+                padding: 8
+                margins: 10
+                focus: true
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                background: Rectangle {
+                    radius: 8
+                    color: sellerHub.cardColor
+                    border.color: sellerHub.subColor
+                }
+                contentItem: Column {
+                    spacing: 4
+                    Repeater {
+                        model: sellerHub.saleStatusChoices
+                        NeroshopComponents.EscrowButton {
+                            width: statusPopup.availableWidth
+                            text: modelData.text
+                            highlighted: statusPopup.current === modelData.text
+                            onClicked: {
+                                statusPopup.close()
+                                sellerHub.setSaleStatus(statusPopup.ref, modelData.status)
+                            }
+                        }
                     }
-                }*/
-            ////}            
+                    Text {
+                        width: parent.width
+                        topPadding: 4
+                        text: qsTr("Only you see this status. It is saved on this computer.")
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 12
+                        color: sellerHub.subColor
+                    }
+                }
+            }
+            ColumnLayout {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(parent.width, 1400); height: parent.height
+                spacing: 15
+
+                RowLayout {
+                    spacing: 10
+                    Repeater {
+                        model: [
+                            { group: "all", text: qsTr("All (%1)") },
+                            { group: "open", text: qsTr("Open (%1)") },
+                            { group: "completed", text: qsTr("Completed (%1)") },
+                            { group: "cancelled", text: qsTr("Cancelled (%1)") } // declined, stopped and refunded too
+                        ]
+                        NeroshopComponents.EscrowButton {
+                            text: modelData.text.arg(sellerHub.ordersIn(modelData.group).length)
+                            highlighted: customerOrdersTab.group === modelData.group
+                            onClicked: customerOrdersTab.group = modelData.group
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    NeroshopComponents.EscrowButton {
+                        text: qsTr("Refresh")
+                        enabled: sellerHub.reviewsLoaded
+                        onClicked: sellerHub.refresh()
+                    }
+                    NeroshopComponents.EscrowButton {
+                        text: qsTr("Manage orders")
+                        highlighted: true
+                        onClicked: {
+                            navBar.checkButtonByIndex(3)
+                            pageStack.pushPage("qrc:/qml/pages/subpages/OrdersPage.qml", StackView.Immediate)
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    color: sellerHub.cardColor
+                    radius: 15
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: customerOrderList.count === 0
+                        text: !sellerHub.ordersLoaded ? qsTr("Loading...") : sellerHub.customerOrders.length === 0 ? qsTr("No orders yet") : qsTr("No orders here")
+                        color: sellerHub.subColor
+                    }
+
+                    ListView {
+                        id: customerOrderList
+                        anchors.fill: parent
+                        anchors.leftMargin: 20; anchors.rightMargin: anchors.leftMargin
+                        anchors.topMargin: 5; anchors.bottomMargin: 10
+                        clip: true
+                        model: customerOrdersTab.orders
+                        ScrollBar.vertical: ScrollBar {}
+                        // Widths of the columns. What is left goes to the items
+                        readonly property real orderWidth: 120
+                        readonly property real customerWidth: 170
+                        readonly property real totalWidth: 150
+                        readonly property real statusWidth: 150
+
+                        headerPositioning: ListView.OverlayHeader
+                        header: Rectangle {
+                            z: 2
+                            width: customerOrderList.width; height: 40
+                            color: sellerHub.cardColor
+                            visible: customerOrderList.count > 0
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 15
+                                Repeater {
+                                    model: [
+                                        { title: qsTr("Order"), size: customerOrderList.orderWidth },
+                                        { title: qsTr("Customer"), size: customerOrderList.customerWidth },
+                                        { title: qsTr("Items"), size: 0 },
+                                        { title: qsTr("Total"), size: customerOrderList.totalWidth, right: true },
+                                        { title: qsTr("Status"), size: customerOrderList.statusWidth, right: true }
+                                    ]
+                                    Text {
+                                        Layout.fillWidth: modelData.size === 0
+                                        Layout.preferredWidth: modelData.size
+                                        horizontalAlignment: modelData.right ? Text.AlignRight : Text.AlignLeft
+                                        text: modelData.title
+                                        color: sellerHub.subColor
+                                    }
+                                }
+                            }
+                        }
+                        delegate: Item {
+                            id: customerOrder
+                            readonly property string customerName: Backend.getDisplayNameByUserId(modelData.customer_id)
+                            readonly property string shortId: modelData.customer_id.slice(0, 6) + "…" + modelData.customer_id.slice(-6)
+                            readonly property string items: sellerHub.itemsText(modelData.items)
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: [qsTr("Order #%1").arg(modelData.id.slice(0, 8)), customerLink.text, items, qsTr("%1 XMR").arg(sellerHub.amount(modelData.total)), modelData.statusText].join(", ")
+                            width: customerOrderList.width; height: 64
+                            Rectangle {
+                                width: parent.width; height: 1
+                                color: sellerHub.lineColor
+                            }
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 15
+                                Column {
+                                    Layout.preferredWidth: customerOrderList.orderWidth
+                                    spacing: 3
+                                    Text {
+                                        text: "#" + modelData.id.slice(0, 8)
+                                        textFormat: Text.PlainText
+                                        font.bold: true
+                                        color: sellerHub.textColor
+                                    }
+                                    Text {
+                                        text: sellerHub.date(modelData.created_at)
+                                        color: sellerHub.subColor
+                                    }
+                                }
+                                Column {
+                                    Layout.preferredWidth: customerOrderList.customerWidth
+                                    spacing: 3
+                                    Text {
+                                        id: customerLink
+                                        width: parent.width
+                                        text: customerOrder.customerName !== modelData.customer_id ? customerOrder.customerName : customerOrder.shortId
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        font.underline: customerMouse.containsMouse || customerMouse.activeFocus
+                                        color: sellerHub.accentColor
+                                        MouseArea {
+                                            id: customerMouse
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: qsTr("View profile of %1").arg(customerLink.text)
+                                            Accessible.description: modelData.customer_id // names can repeat
+                                            Accessible.onPressAction: clicked(null)
+                                            activeFocusOnTab: true
+                                            Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
+                                            Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
+                                            Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                navBar.uncheckAllButtons()
+                                                pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", { "messagesModel": {"sender_id": modelData.customer_id} })
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        visible: customerLink.text !== customerOrder.shortId
+                                        text: customerOrder.shortId
+                                        textFormat: Text.PlainText
+                                        color: sellerHub.subColor
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: customerOrder.items
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                    color: sellerHub.textColor
+                                }
+                                Text {
+                                    Layout.preferredWidth: customerOrderList.totalWidth
+                                    horizontalAlignment: Text.AlignRight
+                                    text: qsTr("%1 XMR").arg(sellerHub.amount(modelData.total))
+                                    textFormat: Text.PlainText
+                                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                                    font.bold: true
+                                    color: sellerHub.textColor
+                                }
+                                Text {
+                                    visible: modelData.tracked
+                                    Layout.preferredWidth: customerOrderList.statusWidth
+                                    horizontalAlignment: Text.AlignRight
+                                    text: modelData.statusText
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    font.bold: true
+                                    color: modelData.statusColor
+                                }
+                                // The app can't see a direct payment, so the seller sets the status
+                                Item {
+                                    visible: !modelData.tracked
+                                    Layout.preferredWidth: customerOrderList.statusWidth
+                                    Layout.preferredHeight: statusButton.implicitHeight
+                                    NeroshopComponents.EscrowButton {
+                                        id: statusButton
+                                        anchors.right: parent.right
+                                        ink: modelData.statusColor
+                                        text: modelData.statusText + "  ▾"
+                                        Accessible.name: qsTr("Status: %1. Change it").arg(modelData.statusText)
+                                        onClicked: {
+                                            const at = mapToItem(customerOrdersTab, width, height + 4)
+                                            statusPopup.ref = modelData.ref
+                                            statusPopup.current = modelData.statusText
+                                            statusPopup.x = at.x - statusPopup.width
+                                            statusPopup.y = at.y
+                                            statusPopup.open()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } 
     } // StackLayout
 }

@@ -158,6 +158,9 @@ static bool parseRating(const QString& key, const QByteArray& json, QVariantMap&
         rating.insert("comments", QString::fromStdString(value_obj["comments"].get<std::string>()));
         rating.insert("signature", QString::fromStdString(value_obj["signature"].get<std::string>()));
         rating.insert("stars", value_obj["stars"].get<int>());
+        if (value_obj.contains("timestamp") && value_obj["timestamp"].is_string()) {
+            rating.insert("timestamp", QString::fromStdString(value_obj["timestamp"].get<std::string>()));
+        }
         if (value_obj.contains("expiration_date") && value_obj["expiration_date"].is_string()) {
             rating.insert("expiration_date", QString::fromStdString(value_obj["expiration_date"].get<std::string>()));
         }
@@ -875,7 +878,8 @@ void SellerProfile::onLoaded(quint64 token, const QString& key, const QByteArray
     if(score != 0 && score != 1) return;
     feedback.insert(item.position, QVariantMap{
         {"key", key}, {"rater_id", object["rater_id"].toString()}, {"comments", object["comments"].toString()},
-        {"signature", object["signature"].toString()}, {"score", score}
+        {"signature", object["signature"].toString()}, {"score", score},
+        {"timestamp", object["timestamp"].toString()}
     });
     if(!feedbackTimer.isActive()) feedbackTimer.start();
 }

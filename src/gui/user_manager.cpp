@@ -319,6 +319,14 @@ QVariantList neroshop::UserManager::getOrders() const {
             }
             object.insert("seller_id", QString::fromStdString(seller_id));
             object.insert("customer_id", QString::fromStdString(customer_id));
+            QVariantList items;
+            for(const auto& item : order["items"]) {
+                QVariantMap item_object;
+                item_object.insert("listing_key", QString::fromStdString(item.at("listing_key").get<std::string>()));
+                item_object.insert("quantity", item.at("quantity").get<int>());
+                items.append(item_object);
+            }
+            object.insert("items", items);
             orders.append(object);
         } catch(const std::exception&) {} // malformed order from the network
     };
@@ -517,6 +525,18 @@ bool neroshop::UserManager::confirmOrder(const QString& order_id) {
     const std::string id = order_id.toStdString(), user_id = _user->get_id();
     db::Sqlite3 * database = neroshop::get_client_database();
     return confirm_order(database, id, user_id) && confirmed_orders(database->get_handle(), user_id).count(id);
+}
+//----------------------------------------------------------------
+QVariantMap neroshop::UserManager::getSaleStatuses() const {
+    QVariantMap statuses;
+    if (!_user) return statuses;
+    for (const auto& [order_ref, status] : sale_statuses(neroshop::get_client_database()->get_handle(), _user->get_id()))
+        statuses.insert(QString::fromStdString(order_ref), QString::fromStdString(status));
+    return statuses;
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::setSaleStatus(const QString& order_ref, const QString& status) {
+    return _user && set_sale_status(neroshop::get_client_database(), _user->get_id(), order_ref.toStdString(), status.toStdString());
 }
 //----------------------------------------------------------------
 QString neroshop::UserManager::escrowAccept(const QString& order_id) {
