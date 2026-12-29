@@ -63,7 +63,9 @@ GridView {
                              
             Image {
                 id: productImage
-                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)
+                property string failedPhoto: ""
+                source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                 anchors.centerIn: parent
                 width: 192; height: width
                 fillMode: Image.PreserveAspectFit//Image.Stretch
@@ -72,7 +74,7 @@ GridView {
                 onStatusChanged: {
                     if (productImage.status === Image.Error) {
                         // Handle the error by displaying a fallback or placeholder image
-                        source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
+                        failedPhoto = photo
                     }
                 }
                     
@@ -96,7 +98,7 @@ GridView {
                     }
                     onClicked: { 
                         navBar.uncheckAllButtons() // Uncheck all navigational buttons
-                        pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": modelData, "starModel": starsRect.product_ratings_model })
+                        pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": modelData })
                     }
                     cursorShape: Qt.PointingHandCursor
                 }                    
@@ -157,16 +159,9 @@ GridView {
                 border.color: parent.hovered ? (parent.disabled ? "#808080" : "#e05d5d") : "transparent"
             }
             onClicked: { 
-                if(disabled) {
-                    disabled = false
-                    icon.color = "#e05d5d"
-                    User.addToFavorites(modelData.key)
-                }
-                else {
-                    disabled = true
-                    icon.color = "#808080"
-                    User.removeFromFavorites(modelData.key)
-                }
+                if(disabled) User.addToFavorites(modelData.key)
+                else User.removeFromFavorites(modelData.key)
+                disabled = Qt.binding(function() { return !User.hasFavorited(modelData.key) })
             }
             MouseArea {
                 anchors.fill: parent
@@ -188,8 +183,8 @@ GridView {
                 id: productNameText
                 Accessible.ignored: true // the image above already says the name
                 activeFocusOnTab: false // not a silent Tab stop
-                Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter
-                width: parent.width
+                Layout.fillWidth: true // Not the width of the name that was here before
+                horizontalAlignment: settingsDialog.gridDetailsAlignCenter ? TextEdit.AlignHCenter : TextEdit.AlignLeft
                 property int maximumHeight: 100
                 text: trimElide(modelData.product_name, 128)
                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
@@ -201,7 +196,9 @@ GridView {
                 font.pointSize: 13
                 background: Rectangle { color: "transparent" }
                 padding: 0; leftPadding: 0
-                Component.onCompleted: {
+                onTextChanged: Qt.callLater(fitName)
+                function fitName() {
+                    font.pointSize = 13
                     if (contentHeight > productNameText.maximumHeight) {
                         console.log("contentHeight has exceeded maximumHeight", contentHeight)
                         font.pointSize = (contentHeight >= 140) ? 9 : Qt.application.font.pointSize
@@ -225,6 +222,16 @@ GridView {
             }
                                 
             Column {
+                id: prices
+                readonly property bool inXmr: String(modelData.currency).toUpperCase() === "XMR"
+                readonly property real amount: Number(modelData.price)
+                readonly property string fiatCode: inXmr ? "USD" : modelData.currency
+                readonly property var converted: {
+                    if (amount === 0) return 0
+                    const rate = CurrencyExchangeRates.getXmrPrice(fiatCode)
+                    if (rate <= 0 || !isFinite(rate)) return null
+                    return inXmr ? amount * rate : amount / rate
+                }
                 Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter////Layout.fillWidth: true
                 spacing: 5//10
                 Row {
@@ -242,14 +249,10 @@ GridView {
                     TextField { // Allows us to copy the string unlike Text
                         id: priceMonero
                         Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
-                        text: {
-                            if(modelData.currency == "XMR") {
-                                return Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))
-                            }
-                            return CurrencyExchangeRates.convertToXmr(Number(modelData.price), modelData.currency).toFixed(Backend.getCurrencyDecimals("XMR")) // TODO: allow users to specificy their preferred number of digits
-                        }
+                        readonly property var value: prices.inXmr ? prices.amount : prices.converted
+                        text: value === null ? "" : value.toFixed(Backend.getCurrencyDecimals("XMR"))
                         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                        visible: (settingsDialog.catalogPriceBox.currentIndex == 1) ? false : true//!settingsDialog.hideProductDetails
+                        visible: prices.converted === null ? prices.inXmr : settingsDialog.catalogPriceBox.currentIndex !== 1
                         anchors.verticalCenter: moneroSymbol.verticalCenter
                         font.bold: true
                         font.pointSize: 16
@@ -282,22 +285,13 @@ GridView {
                         }                        
                     ]
                     state: (!settingsDialog.gridDetailsAlignCenter) ? "left" : "centered"
-                    text: {
-                        if(modelData.currency == "XMR") {
-                            let fiatCode = "USD"
-                            let xmrAmount = modelData.price // how much XMR this listing is worth
-                            let rate = CurrencyExchangeRates.getXmrPrice(fiatCode) // 1 XMR = ? target fiat currency
-                            let fiatPrice = xmrAmount * rate;
-                            return qsTr("%1%2 %3").arg(Backend.getCurrencySign(fiatCode))
-                                .arg(fiatPrice.toFixed(Backend.getCurrencyDecimals(fiatCode)))
-                                .arg(fiatCode)
-                        }
-                        return qsTr("%1%2 %3").arg(Backend.getCurrencySign(modelData.currency)).arg(Number(modelData.price).toFixed(Backend.getCurrencyDecimals(modelData.currency))).arg(modelData.currency)
-                    }
+                    readonly property var value: prices.inXmr ? prices.converted : prices.amount
+                    text: value === null ? "" : qsTr("%1%2 %3").arg(Backend.getCurrencySign(prices.fiatCode))
+                        .arg(value.toFixed(Backend.getCurrencyDecimals(prices.fiatCode))).arg(prices.fiatCode)
                     color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                     font.bold: !priceMonero.visible ? true : false
                     font.pointSize: !priceMonero.visible ? 16 : Qt.application.font.pointSize
-                    visible: (settingsDialog.catalogPriceBox.currentIndex == 2) ? false : true//!settingsDialog.hideProductDetails
+                    visible: prices.converted === null ? !prices.inXmr : settingsDialog.catalogPriceBox.currentIndex !== 2
                     readOnly: true
                     selectByMouse: true
                     background: Rectangle {

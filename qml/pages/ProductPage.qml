@@ -7,6 +7,7 @@ import FontAwesome 1.0
 
 import neroshop.CurrencyExchangeRates 1.0
 import neroshop.Enums 1.0
+import neroshop.ListingsModel 1.0
 
 import "../components" as NeroshopComponents
 
@@ -16,7 +17,11 @@ Page {
         color: "transparent"
     }
     property var model: null
-    property var starModel: null
+    ProductRatings {
+        id: productRatings
+        listingUuid: productPage.model && productPage.model.listing_uuid ? productPage.model.listing_uuid : ""
+    }
+    readonly property var starModel: productRatings.ratings
     function openSellerPage() {
         pageStack.pushPageWithProperties("qrc:/qml/pages/ProfilePage.qml", {"productModel": productPage.model})
     }
@@ -177,6 +182,16 @@ Page {
                     }
                     // Prices            
                     Column {
+                        id: prices
+                        readonly property bool inXmr: String(productPage.model.currency).toUpperCase() === "XMR"
+                        readonly property real amount: Number(productPage.model.price)
+                        readonly property string fiatCode: inXmr ? "USD" : productPage.model.currency
+                        readonly property var converted: {
+                            if (amount === 0) return 0
+                            const rate = CurrencyExchangeRates.getXmrPrice(fiatCode)
+                            if (rate <= 0 || !isFinite(rate)) return null
+                            return inXmr ? amount * rate : amount / rate
+                        }
                         spacing: 5//10
                         Row {
                             spacing: 5
@@ -193,12 +208,9 @@ Page {
                             TextField { 
                                 id: priceMonero
                                 Accessible.name: qsTr("Price in XMR") + (priceMonero.text ? ": " + priceMonero.text : "")
-                                text: {
-                                    if(productPage.model.currency == "XMR") {
-                                        return Number(productPage.model.price).toFixed(Backend.getCurrencyDecimals(productPage.model.currency))
-                                    }
-                                    return CurrencyExchangeRates.convertToXmr(Number(productPage.model.price), productPage.model.currency).toFixed(Backend.getCurrencyDecimals("XMR")) // TODO: allow users to specificy their preferred number of digits
-                                }
+                                readonly property var value: prices.inXmr ? prices.amount : prices.converted
+                                text: value === null ? "" : value.toFixed(Backend.getCurrencyDecimals("XMR"))
+                                visible: prices.converted === null ? prices.inXmr : true
                                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                                 anchors.verticalCenter: moneroSymbol.verticalCenter
                                 font.bold: true
@@ -216,18 +228,10 @@ Page {
                             id: priceFiat
                             Accessible.name: qsTr("Price") + (priceFiat.text ? ": " + priceFiat.text : "")
                             anchors.left: parent.left
-                            text: {
-                                if(productPage.model.currency == "XMR") {
-                                    let fiatCode = "USD"
-                                    let xmrAmount = productPage.model.price // how much XMR this listing is worth
-                                    let rate = CurrencyExchangeRates.getXmrPrice(fiatCode) // 1 XMR = ? target fiat currency
-                                    let fiatPrice = xmrAmount * rate;
-                                    return qsTr("%1%2 %3").arg(Backend.getCurrencySign(fiatCode))
-                                        .arg(fiatPrice.toFixed(Backend.getCurrencyDecimals(fiatCode)))
-                                        .arg(fiatCode)
-                                }
-                                return qsTr("%1%2 %3").arg(Backend.getCurrencySign(productPage.model.currency)).arg(Number(productPage.model.price).toFixed(Backend.getCurrencyDecimals(productPage.model.currency))).arg(productPage.model.currency)
-                            }
+                            readonly property var value: prices.inXmr ? prices.converted : prices.amount
+                            text: value === null ? "" : qsTr("%1%2 %3").arg(Backend.getCurrencySign(prices.fiatCode))
+                                .arg(value.toFixed(Backend.getCurrencyDecimals(prices.fiatCode))).arg(prices.fiatCode)
+                            visible: prices.converted === null ? !prices.inXmr : true
                             color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
                             font.bold: !priceMonero.visible ? true : false
                             font.pointSize: !priceMonero.visible ? 16 : Qt.application.font.pointSize

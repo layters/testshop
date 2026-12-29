@@ -2746,7 +2746,7 @@ void Node::run_i2p() {
             int sender_port = ntohs(from_addr.sin_port);
 
             pool.enqueue([message, sender_ip, sender_port, this] { // Capture by reference (&) modifies the original variable (use 'mutable' to modify variables captured by value)
-                log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_ip, sender_port, message.size()/*received_bytes*/, message);
+                log_info("RECEIVED from {}:{} ({} bytes)", sender_ip, sender_port, message.size());
 
                 // Parse SAM message format and extract destination and payload
                 std::string dest_b64, sender_i2p;
@@ -3156,9 +3156,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         return;
     }
 
-    std::string raw(reinterpret_cast<const char*>(message.data()),
-                message.size());
-    log_info("RECEIVED from {}:{} ({} bytes):\n{}", sender_onion, sender_port, message.size(), raw);
+    log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
     if (msg.has_query()) {
         const auto& query = msg.query();
@@ -3226,7 +3224,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
 
             // msgpack to JSON string representation
             std::string msgpack_str = rpc::msgpack_object_to_json(&root);
-            log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[33m", msgpack_str, color_reset);
+            log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
             // Get sender's port from the MessagePack "args" map if present
             const msgpack_object* args_obj = rpc::msgpack_find(&root, "args");
@@ -3266,7 +3264,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
     }
 
     if (json_payload.contains("query")) {
-        log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[33m", json_payload.dump(), color_reset);
+        log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
         // TODO: Get actual onion address from the message (since Tor doesn't show us the sender's .onion address)
         ////sender_onion = json_payload["args"]["address"].get<std::string>();
@@ -3282,7 +3280,7 @@ void Node::handle_tor_message(std::vector<uint8_t> message, const std::string& s
         on_ping(message, sender_onion);
         on_map(message, sender_onion);
     } else if (json_payload.contains("response")) {
-        log_info("RECEIVED from {}:{}\n{}{}{}", sender_onion, sender_port, "\033[32m", json_payload.dump(), color_reset);
+        log_info("RECEIVED from {}:{} ({} bytes)", sender_onion, sender_port, message.size());
 
         std::string tid = json_payload.value("tid", "");
         std::scoped_lock lock(pending_mutex);

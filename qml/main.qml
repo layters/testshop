@@ -361,12 +361,13 @@ ApplicationWindow {
                             interval: 5000
                             running: true
                             repeat: true
-                            onTriggered: {
-                                networkMonitor.networkStatus = Backend.getNetworkStatus()
-                                if(networkMonitor.networkStatus === null) return;
-                                if(networkMonitor.networkStatus.hasOwnProperty("connected_peers")) {
-                                    peerCounterText.text = networkMonitor.networkStatus.connected_peers
-                                }
+                            onTriggered: Backend.requestNetworkStatus()
+                        }
+                        Connections {
+                            target: Backend
+                            onNetworkStatusReady: {
+                                networkMonitor.networkStatus = status
+                                peerCounterText.text = status.hasOwnProperty("connected_peers") ? status.connected_peers : 0
                             }
                         }
                     }
@@ -424,7 +425,7 @@ ApplicationWindow {
                 width: priceDisplayRow.width
                 height: childrenRect.height
                 color: "transparent"
-                visible: !settingsDialog.hidePriceDisplay
+                visible: !settingsDialog.hidePriceDisplay && priceDisplayText.price > 0
                 //border.color: NeroshopComponents.Style.moneroOrangeColor
                 
                 Row {
