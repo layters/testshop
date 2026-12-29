@@ -154,7 +154,7 @@ void ImageLoader::fetch(const Remote& remote, const std::atomic<bool>& cancelled
     auto& request = mPending[remote.key];
     if (request.viewers.empty()) {
         request.generation = ++mGeneration;
-        mLoader->load(remote.key, [this, generation = request.generation, manifest = remote.manifest](
+        mLoader->load(remote.key, false, [this, generation = request.generation, manifest = remote.manifest](
                 const auto& key, const auto& value, auto result) {
             QImage image;
             if (result == ValueLoader::Result::Found && value.size() == (manifest.size + 2) / 3 * 4) {

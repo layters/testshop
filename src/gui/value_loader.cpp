@@ -8,6 +8,8 @@
 #include <memory>
 
 namespace {
+constexpr int LOADER_MAX_BACKGROUND = 10; // Threads that may wait for other nodes in the background. The rest is for pages
+constexpr int LOADER_MAX_UNREAD = 16; // Background reads pause while the GUI is behind
 constexpr std::chrono::minutes LOADER_REFRESH_INTERVAL{5}; // Values from other nodes are requested again after this time
 }
 
@@ -37,12 +39,34 @@ ValueLoader::~ValueLoader() {
 
 //-----------------------------------------------------------------------------
 
-std::string ValueLoader::load(const std::string& key, Callback onReply) {
+uint64_t ValueLoader::loadFresh(const std::string& key, FreshCallback done) {
     std::scoped_lock lock(mutex);
-    ++wanted[key];
+    const auto ticket = ++lastTicket;
+    fresh.emplace(ticket, std::move(done));
+    // An open page should not wait behind the catalog's offline retries.
+    local_queue.push({key, ticket});
+    cv.notify_all();
+    return ticket;
+}
+
+//-----------------------------------------------------------------------------
+
+void ValueLoader::cancelFresh(uint64_t ticket) {
+    std::scoped_lock lock(mutex);
+    fresh.erase(ticket);
+}
+
+//-----------------------------------------------------------------------------
+
+std::string ValueLoader::load(const std::string& key, bool background, Callback onReply) {
+    std::scoped_lock lock(mutex);
     if (onReply) replies[key] = std::move(onReply);
-    if (pending.insert(key).second) {
-        local_queue.push_back(key);
+    ++(background ? wanted[key].background : wanted[key].pages);
+    auto [entry, added] = pending.try_emplace(key, Pending{background});
+    const bool sooner = !added && !background && entry->second.background;
+    if (sooner) entry->second.background = false; // run() skips the old place in the queue
+    if (added || (sooner && entry->second.queued)) {
+        local_queue.push({key, 0, background});
         cv.notify_all();
     }
     auto it = values.find(key);
@@ -51,10 +75,13 @@ std::string ValueLoader::load(const std::string& key, Callback onReply) {
 
 //-----------------------------------------------------------------------------
 
-void ValueLoader::cancel(const std::string& key) {
+void ValueLoader::cancel(const std::string& key, bool background) {
     std::scoped_lock lock(mutex);
     auto it = wanted.find(key);
-    if (it == wanted.end() || --it->second > 0) return;
+    if (it == wanted.end()) return;
+    auto& count = background ? it->second.background : it->second.pages;
+    if (count > 0) --count;
+    if (it->second.pages || it->second.background) return;
     wanted.erase(it);
     replies.erase(key);
     auto active = image_clients.find(key);
@@ -66,32 +93,71 @@ void ValueLoader::cancel(const std::string& key) {
 
 //-----------------------------------------------------------------------------
 
+void ValueLoader::acknowledge() {
+    std::scoped_lock lock(mutex);
+    if (--unread == LOADER_MAX_UNREAD - 1) cv.notify_all();
+}
+
+//-----------------------------------------------------------------------------
+
+std::deque<ValueLoader::Request> * ValueLoader::nextQueue(bool is_first) {
+    if (!is_first && !connected) return nullptr; // Until the daemon is up only the first thread tries to connect
+    // One-shot lookups for an open page finish before ordinary catalog subscriptions
+    if (!is_first && !network_queue.page.empty()) return &network_queue.page;
+    if (!local_queue.page.empty()) return &local_queue.page;
+    if (!local_queue.catalog.empty()) return &local_queue.catalog;
+    if (!is_first && !network_queue.catalog.empty()) return &network_queue.catalog;
+    if (!is_first && !network_queue.background.empty() && background_requests < LOADER_MAX_BACKGROUND) return &network_queue.background;
+    if (!local_queue.background.empty() && unread < LOADER_MAX_UNREAD) return &local_queue.background;
+    return nullptr;
+}
+
+//-----------------------------------------------------------------------------
+
 void ValueLoader::run(bool is_first) {
     std::unique_ptr<Client> client;
 
     std::unique_lock<std::mutex> lock(mutex);
     while (true) {
-        // Until the daemon is up only the first thread tries to connect
-        cv.wait(lock, [&] {
-            return stopped || ((is_first || connected) && (!local_queue.empty() || (!is_first && !network_queue.empty())));
-        });
+        cv.wait(lock, [&] { return stopped || nextQueue(is_first); });
         if (stopped) break;
 
-        const bool local = !local_queue.empty();
-        auto& queue = local ? local_queue : network_queue;
-        const std::string key = queue.front();
-        queue.pop_front();
-        if (wanted.count(key) == 0) { // Cancelled
-            pending.erase(key);
-            continue;
+        auto * queue = nextQueue(is_first);
+        const bool local = queue == &local_queue.page || queue == &local_queue.catalog || queue == &local_queue.background;
+        auto item = std::move(queue->front());
+        queue->pop_front();
+        const auto& key = item.key;
+        if (item.ticket) {
+            if (!fresh.count(item.ticket)) continue;
+        } else {
+            const auto entry = pending.find(key);
+            if (entry == pending.end() || !entry->second.queued || entry->second.background != item.background) continue; // It has another place
+            const auto want = wanted.find(key);
+            if (want == wanted.end()) { // Cancelled
+                pending.erase(entry);
+                continue;
+            }
+            if (!item.background && !want->second.pages) { // The page that needed it is gone
+                item.background = entry->second.background = true;
+                (local ? local_queue : network_queue).push(std::move(item));
+                cv.notify_all();
+                continue;
+            }
+            entry->second.queued = false;
         }
+        const bool in_background = !local && item.background;
+        if (in_background) ++background_requests;
 
         std::string value;
         Result result = Result::NoReply;
         lock.unlock();
         const bool sent = request(client, key, local, value, result);
         lock.lock();
+        if (in_background) --background_requests;
         if (stopped) break;
+        // Only the first worker can retry a failed connection. It cannot
+        // check the queue until we release the lock after requeuing the key.
+        if (!sent && !is_first) cv.notify_all();
 
         auto active = image_clients.find(key);
         if (active != image_clients.end()) {
@@ -102,8 +168,10 @@ void ValueLoader::run(bool is_first) {
                 // was waking this worker. It needs a fresh connection.
                 clients.erase(client.get());
                 client.reset();
-                if (wanted.count(key)) local_queue.push_back(key);
-                else pending.erase(key);
+                if (wanted.count(key)) {
+                    pending.at(key).queued = true;
+                    local_queue.push(std::move(item));
+                } else pending.erase(key);
                 cv.notify_all();
                 continue;
             }
@@ -112,14 +180,38 @@ void ValueLoader::run(bool is_first) {
             clients.erase(client.get());
             client.reset(); // Don't use a late reply for the next request.
         }
-        // Images have their own retry timer. A failed connection must not
-        // leave the other workers asleep with only network requests queued.
+        if (item.ticket) {
+            if (sent) {
+                connected = true;
+                cv.notify_all();
+            }
+            auto waiting = fresh.find(item.ticket);
+            if (waiting == fresh.end()) continue; // Cancelled while waiting for the daemon
+            if (sent && local && result != Result::Found) {
+                network_queue.push(std::move(item));
+                continue;
+            }
+            auto done = std::move(waiting->second);
+            fresh.erase(waiting);
+            lock.unlock();
+            done(item.ticket, key, value, result);
+            lock.lock();
+            continue;
+        }
+
+        // A failed catalog read must not put the network workers to sleep
+        // with tickets still awaiting their final (possibly NoReply) answer.
         const bool image = !maxValues && key.compare(0, 6, "image:") == 0;
-        if (sent || !image) connected = sent;
-        if (!sent && !image) {
-            local_queue.push_front(key);
-            cv.notify_all(); // Only the first worker can reconnect while connected is false.
-            cv.wait_for(lock, std::chrono::seconds(1), [&] { return stopped; });
+        if (sent || !image) connected = sent || network_queue.hasFresh();
+        auto& state = pending.at(key);
+        item.background = state.background; // A page may have asked for it in the meantime
+        if (!sent && !image) { // Images have their own retry timer
+            state.queued = true;
+            local_queue.push(std::move(item));
+            cv.wait_for(lock, std::chrono::seconds(1), [&] {
+                return stopped || local_queue.hasFresh()
+                    || (!is_first && network_queue.hasFresh());
+            });
             continue;
         }
         cv.notify_all();
@@ -128,7 +220,8 @@ void ValueLoader::run(bool is_first) {
         if (local && result != Result::Found && !(image && result == Result::NoReply)) {
             // If our own node had it before, it was probably removed
             if (it == values.end() || it->second.local || std::chrono::steady_clock::now() - it->second.time > LOADER_REFRESH_INTERVAL) {
-                network_queue.push_back(key);
+                state.queued = true;
+                network_queue.push(std::move(item));
                 continue;
             }
             value = it->second.text; // From another node, but still new
@@ -141,6 +234,7 @@ void ValueLoader::run(bool is_first) {
         }
         pending.erase(key);
         auto reply = replies.extract(key);
+        if (!reply && callback) ++unread;
 
         lock.unlock();
         if (reply) reply.mapped()(key, value, result);

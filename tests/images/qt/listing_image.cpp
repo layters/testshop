@@ -89,11 +89,11 @@ ValueLoader::~ValueLoader()
     for (auto& worker : threads) worker.join();
 }
 
-std::string ValueLoader::load(const std::string& id, Callback onReply)
+std::string ValueLoader::load(const std::string& id, bool, Callback onReply)
 {
     std::scoped_lock lock(mutex, replyMutex);
     CHECK(id == expectedKey);
-    if (pending.insert(id).second) {
+    if (pending.try_emplace(id).second) {
         ++requests;
         threads.emplace_back([this, id, data = reply, onReply] {
             for (int i = 0; hold && i < 3000; ++i) QThread::msleep(1);
@@ -108,7 +108,7 @@ std::string ValueLoader::load(const std::string& id, Callback onReply)
     return {};
 }
 
-void ValueLoader::cancel(const std::string&) {}
+void ValueLoader::cancel(const std::string&, bool) {}
 }
 
 int main(int argc, char** argv)

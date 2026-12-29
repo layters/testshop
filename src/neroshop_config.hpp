@@ -28,7 +28,7 @@ inline constexpr uint16_t RETICULUM_UDP_PORT        = 4242;
 inline constexpr const char* NEROSHOP_LOOPBACK_ADDRESS = "127.0.0.1";
 inline constexpr const char* NEROSHOP_ANY_ADDRESS      = "0.0.0.0";
 
-inline constexpr int NEROSHOP_IPC_MAX_CONNECTIONS      = 16; // The GUI uses several connections to load listings at once
+inline constexpr int NEROSHOP_IPC_MAX_CONNECTIONS      = 21; // 13 listing workers, 5 photo workers, main client, peer count and one spare
 
 // Buffer size
 inline constexpr size_t NEROSHOP_RECV_BUFFER_SIZE      = 4096;//8192// no IP packet can be above 64000 (64 KB), not even with fragmentation, thus recv on an UDP socket can at most return 64 KB (and what is not returned is discarded for the current packet!)

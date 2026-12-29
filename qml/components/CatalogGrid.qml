@@ -63,7 +63,9 @@ GridView {
                              
             Image {
                 id: productImage
-                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
+                readonly property string photo: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
+                property string failedPhoto: ""
+                source: photo === failedPhoto ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(modelData.key) : photo
                 anchors.centerIn: parent
                 width: 192; height: width
                 fillMode: Image.PreserveAspectFit//Image.Stretch
@@ -72,7 +74,7 @@ GridView {
                 onStatusChanged: {
                     if (productImage.status === Image.Error) {
                         // Handle the error by displaying a fallback or placeholder image
-                        source = "image://listing?id=%1&image_id=%2".arg(modelData.key).arg("thumbnail.jpg")
+                        failedPhoto = photo
                     }
                 }
                     
@@ -96,7 +98,7 @@ GridView {
                     }
                     onClicked: { 
                         navBar.uncheckAllButtons() // Uncheck all navigational buttons
-                        pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": modelData, "starModel": starsRect.product_ratings_model })
+                        pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": modelData })
                     }
                     cursorShape: Qt.PointingHandCursor
                 }                    
@@ -157,16 +159,9 @@ GridView {
                 border.color: parent.hovered ? (parent.disabled ? "#808080" : "#e05d5d") : "transparent"
             }
             onClicked: { 
-                if(disabled) {
-                    disabled = false
-                    icon.color = "#e05d5d"
-                    User.addToFavorites(modelData.key)
-                }
-                else {
-                    disabled = true
-                    icon.color = "#808080"
-                    User.removeFromFavorites(modelData.key)
-                }
+                if(disabled) User.addToFavorites(modelData.key)
+                else User.removeFromFavorites(modelData.key)
+                disabled = Qt.binding(function() { return !User.hasFavorited(modelData.key) })
             }
             MouseArea {
                 anchors.fill: parent
@@ -188,8 +183,8 @@ GridView {
                 id: productNameText
                 Accessible.ignored: true // the image above already says the name
                 activeFocusOnTab: false // not a silent Tab stop
-                Layout.alignment: (!settingsDialog.gridDetailsAlignCenter) ? 0 : Qt.AlignHCenter
-                width: parent.width
+                Layout.fillWidth: true // Not the width of the name that was here before
+                horizontalAlignment: settingsDialog.gridDetailsAlignCenter ? TextEdit.AlignHCenter : TextEdit.AlignLeft
                 property int maximumHeight: 100
                 text: trimElide(modelData.product_name, 128)
                 color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
@@ -201,7 +196,9 @@ GridView {
                 font.pointSize: 13
                 background: Rectangle { color: "transparent" }
                 padding: 0; leftPadding: 0
-                Component.onCompleted: {
+                onTextChanged: Qt.callLater(fitName)
+                function fitName() {
+                    font.pointSize = 13
                     if (contentHeight > productNameText.maximumHeight) {
                         console.log("contentHeight has exceeded maximumHeight", contentHeight)
                         font.pointSize = (contentHeight >= 140) ? 9 : Qt.application.font.pointSize
