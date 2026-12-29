@@ -13,6 +13,7 @@
         <file>qml/components/FilterBox.qml</file>
         <file>qml/components/Hint.qml</file>
         <file>qml/components/InventoryTable.qml</file>
+        <file>qml/components/ListingImage.qml</file>
         <file>qml/components/MessageBox.qml</file>
         <file>qml/components/NavigationalBar.qml</file>
         <file>qml/components/NodeList.qml</file>

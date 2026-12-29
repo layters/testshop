@@ -4,6 +4,9 @@
 #define VALUE_LOADER_HPP_NEROSHOP
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -29,12 +32,13 @@ public:
     };
     using Callback = std::function<void(const std::string& key, const std::string& value, Result result)>;
 
-    explicit ValueLoader(Callback callback, uint16_t port); // callback is called in the background threads
+    // The callback runs in a worker. Pass zero maxValues when the caller caches results itself.
+    explicit ValueLoader(Callback callback, uint16_t port, int threadCount = 6, size_t maxValues = 5000, int timeout = 60000);
     ~ValueLoader(); // Does not wait for unanswered requests
 
     // Returns the last known value or an empty string. The callback follows in both cases
-    std::string load(const std::string& key);
-    void cancel(const std::string& key); // Undoes one load(). Requests that were already sent are not interrupted
+    std::string load(const std::string& key, Callback onReply = {});
+    void cancel(const std::string& key); // Undoes one load(). The last viewer can interrupt an image transfer
 
 private:
     struct Value {
@@ -48,6 +52,8 @@ private:
 
     Callback callback;
     uint16_t port;
+    size_t maxValues;
+    int timeout; // Milliseconds to wait for the daemon to answer a network request
     std::mutex mutex; // Guards everything below
     std::condition_variable cv;
     std::deque<std::string> local_queue; // To be looked up in our own node
@@ -55,7 +61,9 @@ private:
     std::set<std::string> pending; // Queued or being requested
     std::unordered_map<std::string, int> wanted; // Number of load() calls without a cancel()
     std::unordered_map<std::string, Value> values;
+    std::unordered_map<std::string, Callback> replies; // Per-download callback, detached before decoding
     std::set<Client *> clients;
+    std::unordered_map<std::string, Client*> image_clients; // null after cancellation
     bool connected = false;
     bool stopped = false;
     std::vector<std::thread> threads; // Last member, since they use the others

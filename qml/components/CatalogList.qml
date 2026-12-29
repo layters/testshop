@@ -45,7 +45,7 @@ ListView {
                              
             Image {
                 id: productImage
-                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name)//"file:///" + modelData.product_image_file//"qrc:/assets/images/image_gallery.png"
+                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
                 anchors.centerIn: parent
                 width: 192; height: 192
                 fillMode: Image.PreserveAspectFit
