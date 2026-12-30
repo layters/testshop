@@ -32,8 +32,8 @@ Page {
     StackView.onActivating: suspended = false
     Connections {
         target: User
-        onUserChanged: productPage.updateUser()
-        onUserLogged: productPage.updateUser()
+        function onUserChanged() { productPage.updateUser() }
+        function onUserLogged() { productPage.updateUser() }
     }
     Component.onCompleted: updateUser()
 
