@@ -29,6 +29,7 @@ Column {
     readonly property bool showSecondary: (info.hasXmr && info.fiatText.length > 0) || (info.rateMissing && showUnavailableNote)
     readonly property color secondaryColor: (info.rateMissing && !info.inXmr)
         ? NeroshopComponents.Style.warningColor : NeroshopComponents.Style.mutedTextColor
+    readonly property real primaryWidth: primaryRow.implicitWidth
     spacing: compact ? 2 : 3
 
     Item {
@@ -42,7 +43,7 @@ Column {
             spacing: root.compact ? 4 : 5
             Text {
                 visible: root.showIcon && root.info.hasXmr
-                width: root.emphasized ? 20 : (root.compact ? 13 : 17)
+                width: Math.max(root.emphasized ? 20 : (root.compact ? 13 : 17), implicitWidth)
                 height: width
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter

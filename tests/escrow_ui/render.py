@@ -210,7 +210,14 @@ def check(report):
 
 def large_fonts(record):
     def box(item):
-        return QRectF(item.mapToScene(QPointF()), item.size())
+        shown = QRectF(item.mapToScene(QPointF()), item.size())
+        # Text scrolled out of a clipping parent isn't drawn, so it can't overlap anything.
+        parent = item.parentItem()
+        while parent:
+            if parent.clip():
+                shown = shown.intersected(QRectF(parent.mapToScene(QPointF()), parent.size()))
+            parent = parent.parentItem()
+        return shown
 
     orders = ("06_ready_to_pay", "13_dispute_arbiter", "26_money_stays_behind",
               "31_direct_buyer", "34_settled_ruling")
@@ -240,7 +247,7 @@ def large_fonts(record):
                 assert not box(a).intersects(box(b)), (key, a.property("text"), b.property("text"))
         for card in (i for i in page.items() if i.objectName() == "orderCard"):
             for item in page.items(card):
-                if item.property("text"):
+                if item.property("text") and not box(item).isEmpty():
                     assert box(card).contains(box(item)), (key, item.property("text"))
         page.close()
 

@@ -709,9 +709,15 @@ Page {
                         }
                     }
                 }
-                RowLayout {
+                GridLayout {
+                    id: totalRow
+                    // The button moves below the total when both don't fit side by side.
+                    readonly property bool wrapped: !page.summary.issue
+                        && total.primaryWidth + 220 + columnSpacing > area.rightWidth - 2 * footer.cardPadding
                     Layout.fillWidth: true
-                    spacing: 12
+                    columns: wrapped ? 1 : 2
+                    columnSpacing: 12
+                    rowSpacing: 8
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 3
@@ -724,6 +730,7 @@ Page {
                             color: C.Style.mutedTextColor
                         }
                         C.PriceDisplay {
+                            id: total
                             Layout.fillWidth: true
                             visible: !page.summary.issue
                             amount: page.summary.total
@@ -735,6 +742,7 @@ Page {
                     C.ActionButton {
                         objectName: "placeOrder"
                         Layout.preferredWidth: page.stacked ? 220 : 184
+                        Layout.fillWidth: totalRow.wrapped
                         implicitHeight: 44
                         variant: "primary"
                         enabled: page.canSubmit

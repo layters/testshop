@@ -109,7 +109,8 @@ Control {
                                     maximumLineCount: root.compact ? 1 : 2
                                     elide: Text.ElideRight
                                 }
-                                RowLayout {
+                                Flow {
+                                    Layout.fillWidth: true
                                     spacing: 6
                                     Text {
                                         text: qsTr("Qty %1").arg(line.item.quantity)
@@ -120,6 +121,7 @@ Control {
                                         visible: line.item.xmr > 0
                                         text: "×"
                                         color: C.Style.mutedTextColor
+                                        font.pointSize: 9.5
                                     }
                                     C.PriceDisplay {
                                         visible: line.item.xmr > 0
