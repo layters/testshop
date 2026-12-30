@@ -3,6 +3,7 @@
 // Connects orders to escrow sessions: negotiates the terms, verifies and routes
 // messages, and persists everything before anything is sent. Experimental.
 
+#include "direct_payment.hpp"
 #include "escrow_envelope.hpp"
 #include "escrow_session.hpp"
 #include "escrow_session_port.hpp"
@@ -23,7 +24,7 @@ public:
     virtual bool verify(const std::string& text, const std::string& address, const std::string& signature) = 0;
     virtual std::string public_key() const = 0;
     virtual std::string private_key() const = 0;
-    virtual std::string payout_address() = 0; // a new address to be paid or refunded at
+    virtual std::string payout_address() { return {}; } // for controllers without a DirectWallet
 };
 
 struct EscrowOrderInfo { std::string customer_id, seller_id; uint64_t total = 0; }; // piconero
@@ -37,6 +38,10 @@ public:
     virtual std::string key_for(const std::string& value) = 0; // the DHT key publish() uses
     virtual std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) = 0; // records signed by their customer only
     virtual std::string lookup_public_key(const std::string& user_id) = 0; // empty if unknown
+    // Called from stop() only. Wake blocked I/O without destroying the transport.
+    virtual void cancel() noexcept {}
+    // Signed keys only. nullopt means there is more to look up, empty means the lookup failed.
+    virtual std::optional<std::string> lookup_direct_key(const std::string&, const std::function<bool()>&) { return std::string{}; }
     virtual std::string now() = 0;
     virtual std::string expiration() = 0;
 };
@@ -85,6 +90,10 @@ public:
     // Switched on and a session implementation is linked in. Switched off, nothing new can be opened or
     // accepted, but escrows that exist go on: there may be money in them.
     bool available() const;
+    using OrderSource = std::function<std::vector<OrderValue>(const std::function<bool()>&)>;
+    void set_direct(DirectWallet& wallet, OrderSource source);
+    const std::vector<OrderView>& orders() const { return views; }
+    bool orders_loaded() const { return !direct || have_orders; }
 
     // All actions return an empty string on success, otherwise the reason.
     // Offering again with the same terms sends the offer once more.
@@ -104,12 +113,27 @@ public:
     bool poll(const std::function<bool()>& interrupted = {});
     // After an action, while this returns true, its messages are only stored. The next start sends them.
     void set_interrupt(std::function<bool()> check) { interrupt = std::move(check); }
+    void cancel_network() noexcept { transport.cancel(); }
     bool has_ongoing(); // anything that is still waiting for somebody
     uint64_t activity() const { return moved; } // goes up whenever something new was sent or arrived
 
     std::vector<EscrowRecord> list();
     std::optional<EscrowRecord> find(const std::string& ref);
 private:
+    DirectWallet * direct = nullptr;
+    OrderSource order_source;
+    struct KeyRetry { int64_t after = 0, delay = 15; };
+    std::map<std::string, KeyRetry> key_retries;
+    std::string resume_sale;
+    std::vector<OrderView> views;
+    bool have_orders = false;
+    bool read_orders(const std::function<bool()>& interrupted);
+    std::map<std::string, std::vector<DirectTransfer>> outgoing; // what this wallet sent, by address
+    bool outgoing_read = false; // once per round
+    void buyer_payment(OrderView& view, const std::string& hash, uint64_t due);
+    std::string direct_payout_address();
+    bool receive_direct(const EscrowEnvelope& envelope, const std::string& digest);
+    void queue_envelope(const std::string& slot, const std::string& key, EscrowEnvelope& envelope, const std::string& secret = "");
     struct Row;
     std::string ref_of(const std::string& order_id, const std::string& buyer_id) const;
     std::string ref_of(const EscrowTerms& terms) const { return ref_of(terms.order_id, terms.buyer_id); }

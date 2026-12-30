@@ -43,6 +43,7 @@ struct Dht {
     std::map<std::string, std::vector<std::string>> mail; // mailbox -> keys
     std::map<std::string, std::string> values, public_keys, secrets;
     std::map<std::string, std::string> said; // everything that was ever published, also what got lost: others may have seen it
+    std::vector<std::string> posted; // the same, in the order it went out
     std::map<std::string, std::vector<EscrowOrderInfo>> orders;
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
@@ -57,6 +58,7 @@ struct Dht {
     }
     void put(const std::string& value) {
         said.emplace(escrow_hash(value), value);
+        posted.push_back(value);
         if(chance(drop_percent)) { ++lost; return; }
         store(value);
         if(chance(drop_percent)) { // the same chunk under another key
@@ -95,6 +97,12 @@ public:
     std::string key_for(const std::string& value) override { return escrow_hash(value); }
     std::vector<EscrowOrderInfo> lookup_order(const std::string& id) override { dht.on_request(); return dht.orders[id]; }
     std::string lookup_public_key(const std::string& id) override { dht.on_request(); return dht.public_keys[id]; }
+    std::function<void()> on_cancel;
+    void cancel() noexcept override { if(on_cancel) on_cancel(); }
+    std::function<std::optional<std::string>(const std::string&)> on_direct_key; // to answer in steps
+    std::optional<std::string> lookup_direct_key(const std::string& id, const std::function<bool()>&) override {
+        return on_direct_key ? on_direct_key(id) : lookup_public_key(id);
+    }
     std::string now() override { return "2026-12-26T00:00:00Z"; }
     std::string expiration() override { return "2027-01-26T00:00:00Z"; }
 };

@@ -303,6 +303,7 @@ neroshop_market_srcs = [
     neroshop_core_src_dir + '/market/cart.cpp',
     neroshop_core_src_dir + '/market/escrow.cpp',
     neroshop_core_src_dir + '/market/escrow_controller.cpp',
+    neroshop_core_src_dir + '/market/direct_payment.cpp',
     neroshop_core_src_dir + '/market/escrow_envelope.cpp',
     neroshop_core_src_dir + '/market/escrow_session.cpp',
     neroshop_core_src_dir + '/market/escrow_session_adapter.cpp',

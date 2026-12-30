@@ -70,5 +70,7 @@ for option, risk, code in ((MULTISIG, "I accept that the money can be locked for
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
     assert page.user.calls == [["createOrder", code]]
+    if option == DIRECT:
+        assert page.shows("come online") and page.shows("update") and page.shows("Do not pay")
     page.close()
 print("checkout_test: ok")

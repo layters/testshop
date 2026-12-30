@@ -143,6 +143,14 @@ static void test_payment_choice() {
 
 int main() {
     add_user("buyer"); add_user("seller"); add_user("other");
+    {
+        auto order = plain_order();
+        order["payment_option"] = "Finalize";
+        CHECK(order_seal::seal(order, users["seller"].public_key, signer_of("buyer")).empty());
+        CHECK(order.value("direct_payment", "") == "subaddress-v1");
+        order.erase("direct_payment");
+        CHECK(order_seal::check(order, verify) == Status::Invalid);
+    }
     test_payment_choice();
     CHECK(order_seal::format_piconero(0) == "0.000000000000");
     CHECK(order_seal::format_piconero(1) == "0.000000000001");
@@ -297,6 +305,7 @@ int main() {
         const auto record = [](const std::string& id, const nlohmann::json& key) { return nlohmann::json{ {"metadata", "user"}, {"monero_address", id}, {"public_key", key}, {"signature", "s"} }.dump(); };
         const std::string first = record("seller", users["seller"].public_key), second = record("seller", users["other"].public_key);
         CHECK(order_seal::agreed_public_key({ first }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ first }, "seller", verify, true).empty());
         CHECK(order_seal::agreed_public_key({ "", "{", "[]", record("seller", 5), record("other", "x"), first, first }, "seller", verify) == users["seller"].public_key);
         CHECK(order_seal::agreed_public_key({ second, first }, "seller", verify).empty());
         CHECK(order_seal::agreed_public_key({ first, second }, "seller", verify).empty());
@@ -325,9 +334,25 @@ int main() {
         nlohmann::json registered = nlohmann::json::parse(record("seller", users["seller"].public_key));
         registered["created_at"] = "2026-12-26T00:00:00Z";
         registered["signature"] = signer_of("seller")(get_signed_text(registered.dump())); // as Serializer::sign leaves it
+        // Mainline signs the entire user record, including the key, without a separate key signature.
+        const auto direct_key = [&](const nlohmann::json& user) {
+            return order_seal::agreed_public_key({ user.dump() }, "seller", verify, true);
+        };
+        CHECK(direct_key(registered) == users["seller"].public_key);
+        auto changed = registered;
+        changed["public_key"] = users["other"].public_key;
+        CHECK(direct_key(changed).empty());
+        changed["signature"] = signer_of("other")(get_signed_text(changed.dump()));
+        CHECK(direct_key(changed).empty());
+        changed["signature"] = signer_of("seller")("seller"); // oldest versions signed just the ID
+        CHECK(direct_key(changed).empty());
+        changed["metadata"] = "listing";
+        changed["signature"] = signer_of("seller")(get_signed_text(changed.dump()));
+        CHECK(direct_key(changed).empty());
         CHECK(order_seal::sign_user_record(registered, signer_of("seller")));
         CHECK(verify(get_signed_text(registered.dump()), "seller", registered["signature"].get<std::string>()));
         CHECK(order_seal::agreed_public_key({ registered.dump() }, "seller", verify) == users["seller"].public_key);
+        CHECK(order_seal::agreed_public_key({ registered.dump() }, "seller", verify, true) == users["seller"].public_key);
         registered.erase("public_key_signature");
         CHECK(!verify(get_signed_text(registered.dump()), "seller", registered["signature"].get<std::string>()));
         auto unsigned_user = again;

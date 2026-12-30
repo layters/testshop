@@ -49,6 +49,7 @@ get_target_property(definitions escrow_wallet_test COMPILE_DEFINITIONS)
 get_target_property(includes escrow_wallet_test INCLUDE_DIRECTORIES)
 get_target_property(libraries escrow_wallet_test LINK_LIBRARIES)
 add_executable(escrow_real_flow_test ../escrow/real_flow_test.cpp
+    "${MARKET}/direct_payment.cpp" "${MARKET}/order_seal.cpp"
     "${MARKET}/escrow_controller.cpp" "${MARKET}/escrow_envelope.cpp" "${MARKET}/escrow_session.cpp"
     "${MARKET}/escrow_session_adapter.cpp" "${MARKET}/escrow_session_factory.cpp"
     "${ROOT}/src/core/crypto/rsa.cpp" "${ROOT}/src/core/crypto/sha256.cpp" "${ROOT}/src/core/tools/base64.cpp"

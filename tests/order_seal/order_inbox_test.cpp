@@ -28,6 +28,13 @@ int main() {
         now += seconds(5); // the timeout of the daemon connection
         return "";
     };
+    OrderInbox cancelled;
+    int attempts = 0;
+    cancelled.collect({"one", "two"}, [&](const std::string&) {
+        ++attempts;
+        return std::string{};
+    }, seconds(10), [&] { return attempts > 0; });
+    CHECK(attempts == 1);
     OrderInbox inbox([&] { return now; });
     std::vector<std::string> keys;
     for(int i = 0; i < 100; i++) keys.push_back("dead " + std::to_string(i)); // all of them before the real one
