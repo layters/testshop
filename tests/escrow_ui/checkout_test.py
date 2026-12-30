@@ -51,6 +51,28 @@ try:
 finally:
     page.close()
 
+# With escrow off, say why the other options are missing, but not if the listing has none.
+NOTE = "Escrow is turned off, so you can only pay the seller directly."
+OTHER = 'not accepted for "Mug"'
+for enabled, refused, expected in (
+        (False, {}, True),
+        (False, {"Escrow": "no arbiter is configured"}, True),
+        (False, {"Escrow": "no arbiter is configured", "Multisig": OTHER}, True),
+        (False, {"Escrow": OTHER}, True),
+        (False, {"Escrow": OTHER, "Multisig": OTHER}, False),
+        (False, {"Finalize": OTHER}, False),
+        (True, {}, False)):
+    page = Page(CHECKOUT, (540, 600), enabled=enabled, refused=refused)
+    try:
+        assert bool(page.shows(NOTE)) == expected, (enabled, refused)
+        assert not page.overflowing()
+        if expected:
+            page.click("I trust this seller and accept the risk")
+            page.click("Place order")
+            assert page.shows("Order placed.") and not page.shows(NOTE)
+    finally:
+        page.close()
+
 # A second click at the same position must not place a duplicate order.
 for option, risk, code in ((MULTISIG, "I accept that the money can be locked forever", 1),
                            (DIRECT, "I trust this seller and accept the risk", 2)):

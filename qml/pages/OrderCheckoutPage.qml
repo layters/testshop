@@ -134,6 +134,16 @@ Page {
                 text: qsTr("Enable escrow in Settings, then sign in again.")
             }
             Label {
+                // The arbiter refusal hides whether the listing accepts escrow with an arbiter, so it counts as a maybe.
+                visible: !checkoutPage.escrowEnabled && !checkoutPage.placed && checkoutPage.option === 2
+                    && (!checkoutPage.choice.refused.Multisig || !/^not accepted/.test(checkoutPage.choice.refused.Escrow || ""))
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: checkoutPage.textColor
+                font.pixelSize: 15
+                text: qsTr("Escrow is turned off, so you can only pay the seller directly. To see the escrow options, turn it on in Settings → Escrow, then sign out and in again before you order.")
+            }
+            Label {
                 visible: !checkoutPage.placed && checkoutPage.option >= 0
                 Layout.fillWidth: true
                 Layout.topMargin: 4
