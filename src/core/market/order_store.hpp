@@ -1,6 +1,7 @@
 #pragma once
 
 #include <sqlite3.h>
+#include <map>
 #include <set>
 #include <string>
 
@@ -52,6 +53,30 @@ inline std::set<std::string> confirmed_orders(sqlite3 * database, const std::str
     }
     sqlite3_finalize(statement);
     return ids;
+}
+
+// What the seller says about an order that is paid directly, because nothing reports its payment.
+// It stays on this computer. The reference is "order id@customer id", since only both together are unique
+template<class Database>
+bool set_sale_status(Database * database, const std::string& user_id, const std::string& order_ref, const std::string& status) {
+    static const std::set<std::string> known { "New", "Paid", "Shipped", "Completed", "Refunded", "Cancelled" };
+    return database && known.count(status) && database->execute("CREATE TABLE IF NOT EXISTS my_sale_status("
+            "order_ref TEXT NOT NULL, user_id TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(order_ref, user_id));") == SQLITE_OK
+        && database->execute_params("INSERT OR REPLACE INTO my_sale_status(order_ref, user_id, status) VALUES(?1, ?2, ?3);",
+            { order_ref, user_id, status }) == SQLITE_OK;
+}
+
+// Order reference to status. Empty when nothing was ever set or the table cannot be read
+inline std::map<std::string, std::string> sale_statuses(sqlite3 * database, const std::string& user_id) {
+    std::map<std::string, std::string> statuses;
+    sqlite3_stmt * statement = nullptr;
+    if(sqlite3_prepare_v2(database, "SELECT order_ref, status FROM my_sale_status WHERE user_id = ?1;", -1, &statement, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(statement, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+        while(sqlite3_step(statement) == SQLITE_ROW) statuses.emplace(reinterpret_cast<const char *>(sqlite3_column_text(statement, 0)),
+            reinterpret_cast<const char *>(sqlite3_column_text(statement, 1)));
+    }
+    sqlite3_finalize(statement);
+    return statuses;
 }
 
 }
