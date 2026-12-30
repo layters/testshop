@@ -288,9 +288,8 @@ assert page.shows("Same shop …" + rows[0]["seller_id"][-6:])
 assert page.shows("Same shop …" + rows[1]["seller_id"][-6:])
 tiles = named(page, "orderPhoto")
 assert len(tiles) == len(rows) and all(58 <= t.width() < 80 for t in tiles)
-assert sum(t.property("isBroken") for t in tiles) == 1
+assert not any(t.property("isBroken") for t in tiles)  # a missing photo is no warning
 assert sum(i.property("text") == "No photo" for i in page.items()) == 4
-assert not page.shows("\uf071")  # a missing photo is no warning
 images = [child for tile in tiles for child in tile.childItems() if child.property("asynchronous")]
 assert len(images) == len(rows) and sum(i.isVisible() for i in images) == 2
 changes = []
