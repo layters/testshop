@@ -80,6 +80,7 @@ private:
 	struct sockaddr_in addr;
 	struct sockaddr_in6 addr6;
 	SocketType socket_type;
+	bool accepted = false; // the daemon's end of a connection, which the app closes when it's done
 	std::mutex mutex; // one request and its answer at a time
 	std::vector<uint8_t> inbox; // received bytes that are not yet a whole message
 	uint64_t last_tid = 0;
