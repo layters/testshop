@@ -8,6 +8,7 @@
 #define CONFIG_HPP_NEROSHOP
 
 #include <cstdint>
+#include <cstdlib> // std::getenv
 #include <string>
 #include <chrono>
 #include <initializer_list>
@@ -95,6 +96,8 @@ inline std::string get_default_config_path() {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation).toStdString(); // or (QStandardPaths::AppLocalDataLocation).toStdString();
     #else // #if !defined(NEROSHOP_USE_QT)
     #if defined(_WIN32)
+    const char* local_app_data = std::getenv("LOCALAPPDATA"); // The profile folder is not always named after the user. Must be the folder that Qt returns above
+    if (local_app_data && *local_app_data) return std::string(local_app_data) + "/neroshop";
     return "C:/Users/" + neroshop::device::get_user() + "/AppData/Local/neroshop"; // or "C:/ProgramData/neroshop";
     #endif
     #if defined(__linux__) && !defined(__ANDROID__)
