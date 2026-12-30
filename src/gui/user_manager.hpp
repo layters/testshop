@@ -147,8 +147,15 @@ private:
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
     void startEscrow(EscrowSnapshot previous = {}); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
-    // Listing, seller, buyer and order. Sales only use the listing cache.
-    using OrderNames = std::map<std::tuple<std::string, std::string, std::string, std::string>, std::string>;
+    struct OrderNames {
+        struct Item {
+            std::string name, image;
+            bool imageKnown = false; // Older snapshots have no image field.
+        };
+        // Listing, seller, buyer and order. Sales only use the listing cache.
+        std::map<std::tuple<std::string, std::string, std::string, std::string>, Item> items;
+        std::map<std::string, std::string> users;
+    };
     static OrderNames readOrderNames(const std::string& directory, OrderNames names);
     mutable OrderNames order_names;
     mutable QFutureWatcher<OrderNames> name_reader;

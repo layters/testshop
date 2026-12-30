@@ -194,7 +194,18 @@ static std::string purchase_names(const Order& order, const std::unordered_map<s
         if(!listing.contains("product") || !listing["product"].is_object()) continue;
         const auto name = listing["product"].find("name");
         if(name == listing["product"].end() || !name->is_string()) continue;
-        names.push_back({{"key", item.key}, {"seller", item.seller_id},
+        std::string image;
+        const auto images = listing["product"].find("images");
+        if(images != listing["product"].end() && images->is_array() && !images->empty()) {
+            const auto file = images->front().find("name");
+            if(file != images->front().end() && file->is_string()) {
+                const auto& value = file->get_ref<const std::string&>();
+                if(value.size() <= 128 && value.find_first_not_of(
+                        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-.") == std::string::npos)
+                    image = value;
+            }
+        }
+        names.push_back({{"key", item.key}, {"seller", item.seller_id}, {"image", image},
                          {"name", display_name_prefix(name->get_ref<const std::string&>())}});
     }
     return names.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); // never throws, the order comes first

@@ -4,8 +4,9 @@
 import re
 import sys
 
-from PyQt5.QtCore import QMetaObject, QPointF, Qt, QUrl
-from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtCore import QMetaObject, QPointF, Qt, QThread, QUrl
+from PyQt5.QtGui import QGuiApplication, QImage
+from PyQt5.QtQuick import QQuickImageProvider
 from PyQt5.QtQml import QQmlComponent
 
 from render import ORDERS, ROOT, Page, wait
@@ -243,6 +244,94 @@ for status in ("Processing", "Shipped", "Delivered", "Cancelled", "Expired", "Di
     hidden_payment(page)
     assert not page.shows("Send exactly") and not page.button("Open escrow (experimental)"), status
     page.close()
+
+# Count actual provider calls, including misses. Qt's image cache alone could
+# hide a destroyed and re-created delegate, so keep the Image objects too.
+class ListingPhotos(QQuickImageProvider):
+    def __init__(self):
+        super().__init__(QQuickImageProvider.Image)
+        self.requests = []
+        self.on_gui_thread = False
+
+    def requestImage(self, key, size):
+        self.on_gui_thread |= QThread.currentThread() == app.thread()
+        self.requests.append(key)
+        image = QImage()
+        if key in ("id=tea&image_id=tea.png", "id=sale&image_id=tea.png", "id=cup&image_id=thumbnail.jpg"):
+            image = QImage(42, 42, QImage.Format_RGB32)
+            image.fill(Qt.green)
+        return image, image.size()
+
+
+def product(key, image=""):
+    return dict(key=key, image=image, name="Tea", quantity=1)
+
+
+photos = ListingPhotos()
+rows = [order(order_id=str(i), content_id=str(i), option="Finalize", direct="paid",
+              counterparty_name="Same shop", seller_id=SELLER + str(i), items=[item])
+        for i, item in enumerate([product("tea", "tea.png"), product("cup", "missing.jpg"),
+                                  product("pot", "broken.jpg"), product("none"),
+                                  product("../tea", "tea.png"), product("tea", "x.jpg&image_id=a.png")])]
+page = Page(ORDERS, (900, 1300), orders=rows, listing=photos)
+assert not photos.on_gui_thread
+assert sorted(photos.requests) == sorted(["id=tea&image_id=tea.png", "id=cup&image_id=missing.jpg",
+                                         "id=cup&image_id=thumbnail.jpg", "id=pot&image_id=broken.jpg",
+                                         "id=pot&image_id=thumbnail.jpg"]), photos.requests
+assert len(named(page, "moneroIcon")) == len(rows)
+for card in named(page, "orderCard"):
+    amount, = [i for i in page.items(card) if i.objectName() == "orderAmount"]
+    details, = [i for i in page.items(card) if i.objectName() == "detailsButton"]
+    assert amount.property("lineCount") == 1
+    assert amount.mapToItem(card, QPointF()).y() < details.mapToItem(card, QPointF()).y()
+assert page.shows("Same shop …" + rows[0]["seller_id"][-6:])
+assert page.shows("Same shop …" + rows[1]["seller_id"][-6:])
+tiles = named(page, "orderPhoto")
+assert len(tiles) == len(rows) and all(58 <= t.width() < 80 for t in tiles)
+assert sum(t.property("isBroken") for t in tiles) == 1
+assert sum(i.property("text") == "No photo" for i in page.items()) == 4
+images = [child for tile in tiles for child in tile.childItems() if child.property("asynchronous")]
+assert len(images) == len(rows) and sum(i.isVisible() for i in images) == 2
+changes = []
+for child in images:
+    child.visibleChanged.connect(lambda: changes.append("visibility"))
+    child.sourceChanged.connect(lambda: changes.append("source"))
+before = photos.requests[:]
+for state in ("paid", "pending", "paid"):
+    page.user.orders = [dict(row, direct=state) for row in rows]
+    if state == "pending":
+        page.user.orders[0].pop("counterparty_name")
+    page.user.escrowsChanged.emit()
+    wait()
+    prefix = "Seller" if state == "pending" else "Same shop"
+    assert page.shows(prefix + " …" + rows[0]["seller_id"][-6:])
+    assert tiles == named(page, "orderPhoto") and not changes and photos.requests == before
+    assert all(child.parentItem() in tiles for child in images)
+page.click("Details")
+assert page.shows("Seller " + rows[0]["seller_id"])
+page.close()
+
+photos = ListingPhotos()
+sale = order("seller", content_id="sale", items=[product("sale")])
+page = Page(ORDERS, (420, 1060), dark=False, orders=[sale], listing=photos)
+assert page.shows("Buyer …" + BUYER[-6:]) and page.shows("No photo") and not photos.requests
+tile, = named(page, "orderPhoto")
+sale.update(counterparty_name="<b>Nora</b>\n\x00\x7f\x85\u202e\u2066\u2029" + "x"*300, items=[product("sale", "tea.png")])
+page.user.escrowsChanged.emit()
+wait()
+assert named(page, "orderPhoto") == [tile] and photos.requests == ["id=sale&image_id=tea.png"], photos.requests
+line, = named(page, "orderSubline")
+assert line.property("textFormat") == Qt.PlainText and not line.property("truncated")
+assert line.property("text").startswith("Buyer <b>Nora</b>" + " "*7 + "x"*12 + " …" + BUYER[-6:])
+page.click("Details")
+assert page.shows("Buyer " + BUYER) and not page.overflowing()
+page.close()
+
+photos = ListingPhotos()
+page = Page(ORDERS, SIZE, listing=photos, escrows=[dict(SCENARIOS["13_dispute_arbiter"]["escrows"][0],
+            counterparty_name="Private", items=[product("tea", "tea.png")])])
+assert not named(page, "orderPhoto") and not photos.requests and not page.shows("Private")
+page.close()
 
 # Malformed rows cannot hide valid neighbours or turn the product title into markup.
 name = "<b>Tea</b>\n\x7f\x85\u2028\u2029\u202e\u2066" + "x" * 300

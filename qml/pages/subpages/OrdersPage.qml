@@ -328,6 +328,7 @@ Page {
         if (o) lines.push(qsTr("Placed %1").arg(o.created_at) + (e ? "" : qsTr("  ·  Original status: %1").arg(o.status)))
         if (o && c.role === "buyer" && o.payment_address && ["paid", "pending", "sent"].indexOf(o.direct) >= 0)
             lines.push(qsTr("Address used for payment: %1").arg(o.payment_address))
+        if (o && c.role === "buyer") lines.push(qsTr("Seller %1").arg(o.seller_id))
         if (c.buyer) lines.push(qsTr("Buyer %1").arg(c.buyer))
         if (e && e.arbiter_id) {
             lines.push(qsTr("Arbiter %1").arg(e.arbiter_id))
@@ -474,8 +475,16 @@ Page {
         if (viewChanged) cardList.positionViewAtBeginning()
     }
     function counterpartyLabel(c) {
-        if (c.buyer) return qsTr("Buyer …%1").arg(c.buyer.slice(-6))
-        return c.order ? qsTr("Seller …%1").arg(c.order.seller_id.slice(-6)) : ""
+        const id = c.buyer || (c.order && c.order.seller_id)
+        if (!id) return ""
+        const raw = c.order && c.role !== "arbiter" && c.order.counterparty_name
+        const name = typeof raw === "string" && raw !== id
+            ? raw.slice(0, 60).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, " ").trim()
+            : ""
+        const tail = "…" + id.slice(-6)
+        if (!name) return c.buyer ? qsTr("Buyer %1").arg(tail) : qsTr("Seller %1").arg(tail)
+        const label = name.slice(0, 30).replace(/[\ud800-\udbff]$/, "") + " " + tail
+        return c.buyer ? qsTr("Buyer %1").arg(label) : label
     }
     function shortId(ref) {
         const id = ref.split("@")[0]
@@ -497,7 +506,11 @@ Page {
             let name = typeof item.name === "string"
                 ? item.name.slice(0, 161).replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, " ").trim() : ""
             if (name.length > 160) name = name.slice(0, 159).replace(/[\ud800-\udbff]$/, "") + "…"
-            out.push({ name: name || qsTr("Item %1 (unavailable)").arg(item.key.slice(0, 12)),
+            // Only pass simple path components to the listing provider.
+            const image = typeof item.image === "string" && item.image.length <= 128
+                && /^[A-Za-z0-9_-]{1,128}$/.test(item.key) && /^[A-Za-z0-9_-]+\.(png|jpe?g)$/i.test(item.image)
+                ? item.image : ""
+            out.push({ key: item.key, image: image, name: name || qsTr("Item %1 (unavailable)").arg(item.key.slice(0, 12)),
                        quantity: qty, quantityText: qsTr("×%1").arg(String(qty)) })
         }
         return out
@@ -1061,6 +1074,7 @@ Page {
                     Qt.callLater(cardList.positionViewAtIndex, index, height > cardList.height ? ListView.End : ListView.Contain)
                 }
 
+                showPhoto: !!order && order.role !== "arbiter" && detailItems.length > 0
                 titleText: row ? ordersPage.cardTitle(row, detailItems) : ""
                 quantityText: ordersPage.cardQuantity(detailItems)
                 counterpartyText: row ? ordersPage.counterpartyLabel(row) : ""

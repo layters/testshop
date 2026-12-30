@@ -13,10 +13,10 @@ send = re.search(r"^static bool send_order\(.*?^}", source, re.M | re.S)[0]
 send += "\n" + source[source.index("static std::string display_name_prefix("):source.index("void Order::create_order(")]
 gui = (root / "src/gui/user_manager.cpp").read_text()
 header = (root / "src/gui/user_manager.hpp").read_text()
-types = header[header.index("using OrderNames"):header.index("static OrderNames readOrderNames")]
+types = header[header.index("struct OrderNames"):header.index("static OrderNames readOrderNames")]
 reader = gui[gui.index("neroshop::UserManager::OrderNames neroshop::UserManager::readOrderNames"):
              gui.index("QVariantList neroshop::UserManager::getOrders")]
-items = gui[gui.index("            QVariantList items;", gui.index("::getOrders() const")):]
+items = gui[gui.index("            const auto& peer = view.purchase", gui.index("::getOrders() const")):]
 items = items[:items.index('            object.insert("items"')]
 program = r'''
 #include "core/market/order_store.hpp"
@@ -75,36 +75,54 @@ int main(int argc, char**) {
         listings["b"]["product"]["name"] = "<b>\u8336</b>\n" + std::string(3000, 'x');
         assert(display_name_prefix(u8"a\r\t\u0085\u2028\u2029\u202e\u2066b") == "a       b");
         assert(display_name_prefix(std::string(160, 'x') + "\u8336\U0001f375") == std::string(160, 'x') + "\u8336");
+        listings["a"]["product"]["images"] = Json::array({{{"name","first.jpg"}},{{"name","second.png"}}});
+        listings["b"]["product"]["images"] = Json::array({{{"name","../bad.jpg"}}});
         listings["bad"]["seller_id"] = "other";
         assert(send_order({"first"}, "wire-key", "signed bytes", purchase_names({"first"}, listings)));
         assert(db.writes == 2);
         listings["b"]["product"] = "broken";
+        listings["a"]["product"]["images"] = Json::array({nullptr});
         listings["a"]["product"]["name"] = "New tea";
         assert(send_order({"second"}, "wire-key", "signed bytes", purchase_names({"second"}, listings)));
     }
     assert(sqlite3_close(db.handle) == SQLITE_OK);
     OrderNames order_names, retained, missing;
+    Json object;
     auto read = [&](std::string id, std::string seller_id = "seller", std::string customer_id = "buyer", bool purchase = true,
                     bool wrong_item_seller = false) {
+        object = Json::object();
         struct { bool purchase; } view{purchase};
         Json order = {{"id",id},{"customer_id",customer_id}};
         for(const auto& item : Order{}.get_items()) {
             order["items"].push_back({{"listing_key",item.key},{"quantity",1},{"seller_id",seller_id}});
         }
         if(wrong_item_seller) order["items"][1]["seller_id"] = "other";
-''' + items.replace('row.insert("name", ', 'row["name"] = (') + r'''
+''' + re.sub(r'(row|object)\.insert\(("[a-z_]+"), ', r'\1[\2] = (', items) + r'''
         return items;
     };
-    read("first"); read("second"); read("old"); read("first","other"); read("first","seller","other");
+    read("old-name"); read("first"); read("second"); read("old"); read("first","other"); read("first","seller","other");
     read("first","seller","buyer",false);
     order_names = readOrderNames(".", std::move(missing));
+    missing = {};
+    assert(order_names.users.size() == 3);
     const auto rows = read("first");
+    assert(rows[0]["image"] == "first.jpg" && !rows[1].contains("image"));
+    assert(object.value("counterparty_name","") == (argc == 2 ? "" : "Shop"));
+    read("first","seller","buyer",false);
+    assert(object.value("counterparty_name","") == (argc == 2 ? "" : "Customer"));
+    if(argc == 1) {
+        auto old = read("old-name");
+        assert(old[0]["name"] == "Original" && old[0]["image"] == "current.png");
+        assert(missing.users.empty() && retained.users.size() == 2);
+    }
     assert(rows[0].value("name","") == "Tea");
     assert(rows[1].value("name","").find("<b>\u8336</b> ") == 0 && rows[1].value("name","").size() < 200);
     assert(!rows[2].contains("name"));
     assert(!read("first","seller","buyer",true,true)[1].contains("name"));
     assert(read("second")[0].value("name","") == "New tea");
+    assert(!read("second")[0].contains("image"));
     assert(!read("first","other")[0].contains("name"));
+    assert(!object.contains("counterparty_name"));
     for(auto row : {read("old"), read("first","seller","other"), read("first","seller","buyer",false)})
         assert(row[0].value("name","") == (argc == 2 ? "" : "Current tea"));
 }
@@ -128,12 +146,22 @@ with tempfile.TemporaryDirectory() as work:
             "old": "legacy", "first": "signed bytes", "second": "signed bytes"}
         names = json.loads(db.execute("SELECT names FROM my_order_names WHERE order_id='first'").fetchone()[0])
         assert [item["key"] for item in names] == ["a", "b"]
+        assert names[0]["image"] == "first.jpg" and not names[1]["image"]
+        db.execute("INSERT INTO my_order_names VALUES('old-name','buyer',?)",
+                   (json.dumps([dict(key="a", seller="seller", name="Original")]),))
         assert len(names[1]["name"]) == 161 and "\n" not in names[1]["name"]
         db.execute("INSERT INTO my_order VALUES('older-client','buyer','legacy')")  # the table itself is unchanged
     with sqlite3.connect(Path(work) / "cache") as db:
+        db.execute("CREATE VIRTUAL TABLE mappings USING fts5(search_term, key, content)")
+        db.executemany("INSERT INTO mappings VALUES(?,?,?)", [
+            ("Seller", "wrong", "user"), ("Bad", "wrong", "user"),
+            ("seller", "ShopKey", "user"), ("Wrong case", "shopkey", "user"),
+            ("Wrong type", "ShopKey", "listing"), ("Shop", "ShopKey", "user"),
+            ("buyer", "CustKey", "user"), ("Customer", "CustKey", "user"),
+            ("other", "OtherKey", "user"), ("x"*31, "OtherKey", "user")])
         db.execute("CREATE TABLE hash_table(key TEXT PRIMARY KEY, value TEXT)")
         db.execute("INSERT INTO hash_table VALUES('a',?)",
-                   ('{"metadata":"listing","seller_id":"seller","product":{"name":"Current tea"}}',))
+                   ('{"metadata":"listing","seller_id":"seller","product":{"name":"Current tea","images":[{"name":"current.png"}]}}',))
     subprocess.run(["./check"], cwd=work, check=True)
     blocked = Path(work) / "blocked"
     blocked.mkdir()

@@ -29,6 +29,7 @@ QtObject {
     readonly property color mutedTextColor: darkTheme ? "#bdbdce" : "#47475a"
     readonly property color linkColor: darkTheme ? "#c4b8ee" : "#493578"
     readonly property color successColor: darkTheme ? "#77d6a9" : "#116345"
+    readonly property color warningColor: warningTextColor
     readonly property color warningBgColor: darkTheme ? "#392e1d" : "#fff0cf"
     readonly property color warningTextColor: darkTheme ? "#ffd078" : "#774300"
     readonly property color errorBgColor: darkTheme ? "#401f28" : "#ffe1e4"

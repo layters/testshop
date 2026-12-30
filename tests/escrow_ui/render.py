@@ -75,10 +75,13 @@ def load_resources():
 
 
 class Page:
-    def __init__(self, page, size, dark=True, network=None, **backend):
+    def __init__(self, page, size, dark=True, network=None, listing=None, **backend):
         self.user, self.settings = User(**backend), Settings(dark)
         load_resources()
         self.engine = QQmlApplicationEngine()
+        self.engine.addImportPath("qrc:/assets/fonts")
+        if listing:
+            self.engine.addImageProvider("listing", listing)
         self.backend, self.qr = Backend(), WalletQr()
         self.engine.addImageProvider("wallet_qr", self.qr)
         if network:
@@ -200,6 +203,9 @@ def large_fonts(record):
               "31_direct_buyer", "34_settled_ruling", "35_direct_wait", "36_direct_limit",
               "37_direct_key", "38_direct_reserved", "39_pending_excess")
     cases = {"orders_" + name: (ORDERS, SCENARIOS[name]) for name in orders}
+    cases["orders_photo"] = (ORDERS, {"orders": [
+        order(option="Finalize", direct="paid", total="184467.440737095516",
+              counterparty_name="Kestrel " + "x"*80, items=[dict(key="tea", quantity=1, name="Tea")])]})
     cases["checkout"] = (CHECKOUT, {})
     for width, scale, dark, name in product((420, 540), (125, 150), (True, False), cases):
         key = f"{name}_{width}_{scale}_{'dark' if dark else 'light'}"

@@ -1,6 +1,7 @@
 import QtQuick 2.12
 import QtQuick.Controls 2.12
 import QtQuick.Layouts 1.12
+import FontAwesome 1.0
 import "." as NeroshopComponents
 
 // Pure presentation card for a single order or escrow entry.
@@ -10,6 +11,7 @@ Rectangle {
     objectName: "orderCard"
 
     property string cardKey: ""
+    property bool showPhoto: false
     property string titleText: ""
     property string quantityText: ""
     property string counterpartyText: ""
@@ -176,11 +178,30 @@ Rectangle {
 
             Item {
                 width: parent.width
-                implicitHeight: Math.max(summary.height, amountColumn.height)
+                implicitHeight: Math.max(summary.height, amountColumn.y + amountColumn.height, photo.height)
+
+                TextMetrics {
+                    id: placeholderFont
+                    text: photo.emptyText
+                    font.pointSize: subline.font.pointSize * 7 / 9
+                }
+                NeroshopComponents.ListingThumbnail {
+                    id: photo
+                    objectName: "orderPhoto"
+                    visible: root.showPhoto
+                    width: root.showPhoto ? Math.max(58, Math.ceil(placeholderFont.advanceWidth) + 10) : 0
+                    height: width
+                    compact: true
+                    errorText: emptyText
+                    readonly property var item: root.showPhoto && root.detailItems[0]
+                    imageName: item ? item.image : ""
+                    listingKey: item && imageName ? item.key : ""
+                }
 
                 Column {
                     id: summary
-                    width: root.narrow ? parent.width : parent.width - amountColumn.width - 12
+                    x: root.showPhoto ? photo.width + 12 : 0
+                    width: parent.width - x - (root.narrow ? 0 : amountColumn.width + 12)
                     spacing: 3
 
                     Label {
@@ -198,6 +219,7 @@ Rectangle {
                     }
 
                     Label {
+                        id: subline
                         objectName: "orderSubline"
                         visible: text.length > 0
                         width: parent.width
@@ -232,32 +254,39 @@ Rectangle {
                         color: NeroshopComponents.Style.mutedTextColor
                         font.pointSize: 9
                     }
-
-                    Label {
-                        objectName: "orderAmount"
-                        visible: root.narrow
-                        textFormat: Text.PlainText
-                        text: root.amountText
-                        color: NeroshopComponents.Style.textColor
-                        font.pointSize: 11
-                        font.bold: true
-                    }
                 }
 
                 Column {
                     id: amountColumn
-                    visible: !root.narrow
-                    anchors.right: parent.right
+                    x: root.narrow ? (width <= summary.width ? summary.x : 0) : parent.width - width
+                    y: root.narrow ? summary.height + summary.spacing : 0
                     spacing: 6
 
-                    Label {
-                        objectName: "orderAmount"
+                    Row {
                         anchors.right: parent.right
-                        textFormat: Text.PlainText
-                        text: root.amountText
-                        color: NeroshopComponents.Style.textColor
-                        font.pointSize: 11.5
-                        font.bold: true
+                        spacing: 4
+                        Text {
+                            id: monero
+                            objectName: "moneroIcon"
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: FontAwesome.monero
+                            textFormat: Text.PlainText
+                            font.family: FontAwesome.fontFamilyBrands
+                            font.pointSize: root.narrow ? 9 : 9.5
+                            color: NeroshopComponents.Style.moneroOrangeColor
+                            Accessible.ignored: true
+                        }
+                        Label {
+                            objectName: "orderAmount"
+                            readonly property real available: body.width - monero.width - parent.spacing
+                            width: Math.min(implicitWidth, available)
+                            wrapMode: implicitWidth > available ? Text.Wrap : Text.NoWrap
+                            textFormat: Text.PlainText
+                            text: root.amountText
+                            color: NeroshopComponents.Style.textColor
+                            font.pointSize: root.narrow ? 11 : 11.5
+                            font.bold: true
+                        }
                     }
                 }
             }
