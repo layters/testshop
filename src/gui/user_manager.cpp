@@ -2,12 +2,14 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QtConcurrent>
 
 #include <ctime> // std::time
 
 #include "../core/market/order_store.hpp"
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
+#include "../core/market/escrow_envelope.hpp"
 #include "../core/market/escrow_session_adapter.hpp"
 #include "../core/market/escrow_text.hpp"
 #include "../core/database/database.hpp"
@@ -25,6 +27,11 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
     // Should user not be initialized until they are logged in or?
     ////user = std::make_unique<neroshop::Seller>();
     connect(this, &UserManager::userLogged, this, [this] { startEscrow(); });
+    connect(&name_reader, &QFutureWatcher<OrderNames>::finished, this, [this] {
+        reading_names = false;
+        order_names.merge(name_reader.result());
+        if (_user && escrow_worker) emit escrowsChanged();
+    });
     if(QCoreApplication * app = QCoreApplication::instance()) {
         connect(app, &QCoreApplication::aboutToQuit, this, [this] { stopEscrow(); });
     }
@@ -271,6 +278,29 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //void removeFromCart(const QString& listing_key, int quantity) {}
 //----------------------------------------------------------------
 //----------------------------------------------------------------
+// Only the background task opens the listing cache. No GUI or wallet objects cross threads.
+neroshop::UserManager::OrderNames neroshop::UserManager::readOrderNames(const std::string& path, OrderNames names) {
+    sqlite3 * db = nullptr;
+    sqlite3_stmt * stmt = nullptr;
+    const char * sql = "SELECT substr(json_extract(value, '$.product.name'), 1, 161) FROM hash_table "
+        "WHERE key = ?1 AND json_valid(value) AND json_extract(value, '$.metadata') = 'listing' "
+        "AND json_extract(value, '$.seller_id') = ?2 AND json_type(value, '$.product.name') = 'text'";
+    if(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK &&
+       sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        for(auto& [key, name] : names) {
+            sqlite3_bind_text(stmt, 1, key.first.data(), key.first.size(), SQLITE_STATIC);
+            sqlite3_bind_text(stmt, 2, key.second.data(), key.second.size(), SQLITE_STATIC);
+            if(sqlite3_step(stmt) == SQLITE_ROW) {
+                if(const auto * text = sqlite3_column_text(stmt, 0)) name = reinterpret_cast<const char *>(text);
+            }
+            sqlite3_reset(stmt);
+        }
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return names;
+}
+//----------------------------------------------------------------
 QVariantList neroshop::UserManager::getOrders() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     const std::string user_id = _user->get_id();
@@ -279,16 +309,18 @@ QVariantList neroshop::UserManager::getOrders() const {
     const auto snapshot = escrow_worker->snapshot();
     db::Sqlite3 * client_database = neroshop::get_client_database();
     const auto confirmed = confirmed_orders(client_database->get_handle(), user_id);
+    OrderNames retained, missing;
     for(const auto& view : snapshot.orders) {
         const QString role = view.purchase ? "buyer" : "seller";
         const auto order = nlohmann::json::parse(view.value, nullptr, false);
         try {
-            const std::string seller_id = order["items"][0].at("seller_id").get<std::string>();
+            const std::string seller_id = order.at("items").at(0).at("seller_id").get<std::string>();
             const std::string customer_id = order.at("customer_id").get<std::string>();
             if((view.purchase ? customer_id : seller_id) != user_id) continue;
             QVariantMap object;
             object.insert("id", QString::fromStdString(order.at("id").get<std::string>()));
             object.insert("role", role);
+            object.insert("content_id", QString::fromStdString(escrow_hash(view.value)));
             // The buyer wrote the status. It never changes afterwards, so to the seller an order that says "Paid" is just new
             object.insert("status", role == "seller" ? QString("New") : QString::fromStdString(order.at("status").get<std::string>()));
             object.insert("created_at", QString::fromStdString(order.at("created_at").get<std::string>()));
@@ -331,8 +363,36 @@ QVariantList neroshop::UserManager::getOrders() const {
             }
             object.insert("seller_id", QString::fromStdString(seller_id));
             object.insert("customer_id", QString::fromStdString(customer_id));
+            QVariantList items;
+            int remaining = Cart::get_max_items();
+            for(const auto& item : order.at("items")) {
+                if(remaining-- <= 0) break;
+                const auto key = item.find("listing_key"), qty = item.find("quantity");
+                if(key == item.end() || !key->is_string() || qty == item.end() || !qty->is_number_integer()
+                   || *qty < 1 || *qty > Cart::get_max_quantity()) continue;
+                const auto& id = key->get_ref<const std::string&>();
+                if(id.empty() || id.size() > 128) continue;
+                QVariantMap row{{"key", QString::fromStdString(id)}, {"quantity", qty->get<int>()}};
+                const auto listing = std::make_pair(id, seller_id);
+                const auto cached = order_names.find(listing);
+                if(cached == order_names.end()) missing.try_emplace(listing);
+                else {
+                    retained.insert(*cached);
+                    if(!cached->second.empty()) row.insert("name", QString::fromStdString(cached->second));
+                }
+                items.append(row);
+            }
+            object.insert("items", items);
             orders.append(object);
         } catch(const std::exception&) {} // malformed order from the network
+    }
+    // Keep hits and misses for the current orders only. A refresh during the read
+    // picks up any additional keys on the finished signal.
+    order_names.swap(retained);
+    if(!reading_names && !missing.empty()) {
+        reading_names = true;
+        const auto path = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
+        name_reader.setFuture(QtConcurrent::run(readOrderNames, path, std::move(missing)));
     }
     return orders;
 }
@@ -425,6 +485,7 @@ QVariantList neroshop::UserManager::getEscrows() const {
         QString title = QString::fromStdString(record.terms.order_id); // for people, the reference is too long
         if (record.role != EscrowRole::Buyer) title += "  |  buyer " + QString::fromStdString(record.terms.buyer_id.substr(0, 8));
         object.insert("title", title);
+        object.insert("buyer_id", QString::fromStdString(record.terms.buyer_id));
         object.insert("role", record.role == EscrowRole::Buyer ? "buyer" : (record.role == EscrowRole::Seller ? "seller" : "arbiter"));
         object.insert("mode", record.terms.mode == EscrowMode::TwoOfTwo ? "2-of-2" : "2-of-3");
         object.insert("amount", QString::fromStdString(order_seal::format_piconero(record.terms.amount)));

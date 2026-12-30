@@ -301,7 +301,11 @@ def main():
 
     # The address to pay is shown only after the escrow wallet was backed up
     for suffix, size in sizes.items():
-        for name in ("06_ready_to_pay", "07_deposit_too_small", "27_deposit_gone", "19_two_of_two_warning"):
+        page = Page(ORDERS, size, **SCENARIOS["27_deposit_gone"])
+        assert not page.shows(ADDRESS) and not page.button("Back up to see the address")
+        assert not page.shows("Send exactly") and not page.shows("Send only the missing part")
+        page.close()
+        for name in ("06_ready_to_pay", "07_deposit_too_small", "19_two_of_two_warning"):
             page = Page(ORDERS, size, **SCENARIOS[name])
             before = page.shows(ADDRESS)
             page.click("Back up to see the address")
@@ -310,7 +314,7 @@ def main():
             record("backup_" + name + suffix + "_saved", page)
             asked = page.shows("Send exactly") or page.shows("Send only the missing part")
             report["backup_" + name + suffix].update(address_before=before, address_after=page.shows(ADDRESS),
-                                                      asked_to_pay=asked, should_pay=not name.startswith("27"))
+                                                      asked_to_pay=asked, should_pay=True)
             if name.startswith("06"):
                 assert any(i.objectName() == "orderAmount" and i.property("text") == "5000.000000000006 XMR" for i in page.items())
                 texts = ["5000.000000000006 XMR", "2-of-3", "Send exactly 5000.000000000006 XMR"]
@@ -462,10 +466,12 @@ def main():
     sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
     offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
     page = Page(ORDERS, (1024, 2200), network=network, orders=[sale],
-                escrows=[offer, dict(offer, alarm=markup("alarm")), dict(offer, stage="active", phase="funded")])
+                escrows=[offer, dict(offer, order_id="alarm", alarm=markup("alarm")),
+                         dict(offer, order_id="active", stage="active", phase="funded", error="")])
     for button in page.buttons():
         if button.property("text") == "Details":
-            button.setProperty("checked", True)
+            button.toggle()
+            button.toggled.emit()
     wait(400)
     for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "title",
                   "state", "error", "notice", "arbiter_id", "alarm"):

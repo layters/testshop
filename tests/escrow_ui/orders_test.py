@@ -4,7 +4,7 @@
 import re
 import sys
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QPointF, Qt
 from PyQt5.QtGui import QGuiApplication
 
 from render import ORDERS, ROOT, Page, wait
@@ -50,8 +50,8 @@ for text in status_messages(display):
         assert orders.headline({"escrow": unconfirmed}) == text, text
         assert not orders.canShip(unconfirmed), text
         done = dict(row, phase="settled", finished=True)
-        assert orders.thirdStep(dict(done, hint="ruling")) == "Dispute", text
-        assert orders.thirdStep(dict(done, hint="")) == "Receive", text
+        assert orders.thirdStep(dict(role=row["role"], escrow=dict(done, hint="ruling"))) == "Dispute", text
+        assert orders.thirdStep(dict(role=row["role"], escrow=dict(done, hint=""))) == ("Receive" if row is buyer else "Delivery"), text
 
 # The Monero adapter builds some codes at runtime, so looking for literal errors misses them.
 wallet = (ROOT / "src/core/wallet/monero/multisig_wallet.cpp").read_text(encoding="utf-8")
@@ -155,12 +155,17 @@ page = Page(ORDERS, (1024, 1600), orders=[purchase, sale, offer], escrows=[
     SCENARIOS["09_paid_seller"]["escrows"][0],
     SCENARIOS["08_paid_buyer_can_release"]["escrows"][0],
 ])
+assert page.button("Approve release") and not page.button("Refund buyer")
+assert not page.button("Approve release").property("highlighted") and page.shows("In escrow")
+assert page.button("Sales (2)").property("attention") == 2
+assert not page.button("Purchases (1)").property("attention") and not page.shows("needs attention")
+page.click("Sales (2)")
 cards = ["\n".join(item.property("text") for item in page.items(card) if isinstance(item.property("text"), str))
          for card in named(page, "orderCard")]
-assert len(cards) == 3
+assert len(cards) == 2
 paid, = [texts for texts in cards if "Refund buyer" in texts]
 assert "17 Oak Street" in paid and "19 Pine Street" not in paid
-assert page.button("Approve release") and page.button("Accept")
+assert not page.button("Approve release") and page.button("Accept")
 page.click("Refund buyer")
 assert page.shows("Refund the buyer?") and not page.user.calls
 page.click("Yes, do it")
@@ -229,6 +234,28 @@ assert page.shows("Conflicting addresses")
 hidden_payment(page)
 page.close()
 
+# A stored order further along than Pending must not reuse stale payment fields
+# or invite either party to open a new escrow.
+for status in ("Processing", "Shipped", "Delivered", "Cancelled", "Expired", "Disputed"):
+    direct = dict(SCENARIOS["31_direct_buyer"]["orders"][0], status=status)
+    page = Page(ORDERS, SIZE, orders=[direct, order(order_id="another", status=status)])
+    hidden_payment(page)
+    assert not page.shows("Send exactly") and not page.button("Open escrow (experimental)"), status
+    page.close()
+
+# Malformed rows cannot hide valid neighbours or turn the product title into markup.
+name = "<b>Tea</b>" + "x" * 300
+page = Page(ORDERS, (420, 900), orders=[order(items=[
+    None, {"key": "a", "quantity": "<b>1</b>"}, {"key": "b", "quantity": 2**40},
+    {"key": "c", "name": name, "quantity": 3}, {"key": "d", "quantity": 1}])])
+page.click("Details")
+assert page.shows("+1 more") and not named(page, "orderSubline")[0].property("truncated")
+assert page.shows("Qty 4") and page.shows("×3") and page.shows("Item d (unavailable)")
+labels = [i for i in page.items() if str(i.property("text")).startswith("<b>Tea")]
+assert len(labels) == 2 and all(i.property("textFormat") == Qt.PlainText and
+                                len(i.property("text")) <= 172 for i in labels)
+page.close()
+
 # Updating a live card must destroy the old QR and both copy buttons.
 for state, label in (("partial", "Received"), ("sent-partial", "Sent")):
     row = dict(SCENARIOS["31_direct_buyer"]["orders"][0], direct=state, received="1.25", pay_amount="0.000000000003")
@@ -240,7 +267,7 @@ for state, label in (("partial", "Received"), ("sent-partial", "Sent")):
 for state, text in (("sent", "Payment sent. Don't pay again."), ("pending", "Paid in full. Waiting"),
                     ("paid", "Paid in full.")):
     page = Page(ORDERS, SIZE, **SCENARIOS["31_direct_buyer"])
-    assert page.shows("Check with the seller before you pay.")
+    assert page.shows("Payment address ready.") and page.shows("Check with the seller before you pay")
     page.qr.requests.clear()
     page.user.orders[0] = dict(page.user.orders[0], direct=state, payment_address=ADDRESS)
     page.user.escrowsChanged.emit()
@@ -273,12 +300,15 @@ for role, waiting in (("seller", "Wait for the buyer to open escrow."), ("buyer"
         assert not page.shows(TURN_ON if enabled else waiting), (role, enabled)
         page.close()
 
-for name in ("07_deposit_too_small", "27_deposit_gone"):
-    page = Page(ORDERS, SIZE, **SCENARIOS[name])
-    page.click("Back up to see the address")
-    page.click("I saved it")
-    assert page.shows(ADDRESS) and not page.button("Copy amount"), name
-    page.close()
+page = Page(ORDERS, SIZE, **SCENARIOS["07_deposit_too_small"])
+page.click("Back up to see the address")
+page.click("I saved it")
+assert page.shows(ADDRESS) and not page.button("Copy amount")
+page.qr.requests.clear()
+update(page, **SCENARIOS["27_deposit_gone"]["escrows"][0])
+assert page.shows("Do not ship or pay again")
+hidden_payment(page)
+page.close()
 
 # Disabled actions should not take up space. Each card has at most one primary button.
 for name, scenario in SCENARIOS.items():
@@ -306,5 +336,139 @@ assert page.shows("1.24375") and not page.shows("0.00625")
 update(page, actions=["dispute"])
 assert not page.button("Yes, do it") and not page.button("Approve release")
 assert not page.user.calls
+page.close()
+# Funding is not proof of delivery. A real confirmation still needs attention.
+for mode in ("2-of-2", "2-of-3"):
+    row = dict(SCENARIOS["08_paid_buyer_can_release"]["escrows"][0], mode=mode, notice="Both people must sign." if mode == "2-of-2" else "")
+    page = Page(ORDERS, SIZE, escrows=[row])
+    assert page.shows("only after your order arrives") and not page.shows("Action needed")
+    assert not page.shows("needs attention") and not page.button("Approve release").property("highlighted")
+    update(page, needs_confirmation=True, phase="refunding")
+    assert page.shows("1 needs attention") and page.button("Confirm").property("highlighted")
+    update(page, error="Check your connection.")
+    assert not page.button("Confirm").property("highlighted")
+    page.close()
+
+for case in ("25_signed_refund", "27_deposit_gone", "30_paid_out_unconfirmed"):
+    row = SCENARIOS[case]["escrows"][0]
+    page = Page(ORDERS, SIZE, escrows=[dict(row, error="Wallet unavailable.")])
+    assert page.shows(row["state"]) and page.shows("Wallet unavailable.")
+    update(page, pending=True)
+    assert page.shows(row["state"]) and page.shows("Wallet unavailable.")
+    hidden_payment(page)
+    page.close()
+
+page = Page(ORDERS, SIZE, **SCENARIOS["17_setup_stopped"])
+assert page.shows("Alert") and page.shows("Closed (1)") and not page.shows("needs attention")
+page.close()
+
+# Both tabs advertise work, including a warning with no primary action.
+arbiter = SCENARIOS["13_dispute_arbiter"]["escrows"][0]
+page = Page(ORDERS, (420, 800), orders=[order()], escrows=[arbiter])
+assert page.button("Purchases (1)").property("attention") == page.button("Arbiter (1)").property("attention") == 1
+assert page.button("Open escrow (experimental)") and not page.overflowing()
+page.click("Arbiter (1)")
+assert page.shows("Buyer …" + BUYER[-6:]) and page.button("Rule for buyer")
+update(page, phase="awaiting_deposit", actions=[], notice="Check your wallet.")
+assert page.button("Arbiter (1)").property("attention") == 1 and page.shows("Check your wallet.")
+page.close()
+
+for row in (arbiter, escrow("seller", mode="2-of-2", phase="funded", hint="ship")):
+    page = Page(ORDERS, (540, 900), escrows=[row])
+    assert not named(page, "roleToggleBar") and page.shows("Buyer …" + BUYER[-6:])
+    assert page.shows("Back up this escrow wallet") and not page.shows("Receive")
+    page.click("Back up")
+    page.click("I saved it")
+    assert not page.shows("Back up this escrow wallet") and not page.button("Back up")
+    page.click("Details")
+    assert page.button("Back up") and page.shows("Buyer " + BUYER)
+    page.close()
+
+page = Page(ORDERS, SIZE, orders=[order("seller", option="Multisig")])
+assert page.shows("Multisig · 2-of-2") and page.shows("Delivery") and not page.shows("Receive")
+page.close()
+page = Page(ORDERS, (420, 800), **SCENARIOS["31_direct_buyer"])
+field, = named(page, "paymentAddress")
+assert field.property("lineCount") <= 3 and field.width() > 300
+page.close()
+
+# Measure the painted step number and check mark against their own circles.
+def luminance(color):
+    def linear(c):
+        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+    return sum(w * linear(c) for w, c in zip((.2126, .7152, .0722), color.getRgbF()))
+
+
+for dark in (False, True):
+    for case, symbol in (("13_dispute_arbiter", "3"), ("34_settled_ruling", "✓")):
+        page = Page(ORDERS, SIZE, dark=dark, **SCENARIOS[case])
+        label = [i for i in page.items() if i.property("text") == symbol][-1]
+        assert named(page, "orderCard")[0].property("stepAlert") == (symbol == "3")
+        low, high = sorted(luminance(i.property("color")) for i in (label, label.parentItem()))
+        assert (high + .05) / (low + .05) >= 4.5
+        page.close()
+
+# A content key follows the same order even if two conflicting versions swap places.
+pair = [order(option="Finalize", content_id=k, direct="conflict", items=[dict(key=k, name=k, quantity=1)])
+        for k in ("Tea", "Coffee")]
+page = Page(ORDERS, (540, 900), orders=pair)
+assert page.shows("2 orders") and page.shows("Tea") and page.shows("Coffee")
+page.click("Details")
+def expanded_title():
+    card, = [c for c in named(page, "orderCard") if c.property("expanded")]
+    return card.property("titleText")
+title = expanded_title()
+page.user.orders.reverse()
+page.user.escrowsChanged.emit()
+wait()
+assert expanded_title() == title and len(named(page, "orderCard")) == 2
+page.close()
+
+# A direct record cannot take the session from the escrow record with the same ID.
+page = Page(ORDERS, (640, 900), orders=[order(), pair[0]], escrows=SCENARIOS["08_paid_buyer_can_release"]["escrows"])
+assert len(named(page, "orderCard")) == 2 and page.button("Approve release") and page.shows("Tea")
+page.close()
+
+# Direct and unopened escrow decisions must expire too.
+for row, label in ((order(option="Finalize", unconfirmed=True), "Seller has the order"),
+                   (order(), "Open escrow (experimental)")):
+    page = Page(ORDERS, SIZE, orders=[dict(row, content_id="original")])
+    page.click(label)
+    if row.get("unconfirmed"):
+        page.user.orders[0].update(direct="conflict", unconfirmed=False)
+    else:
+        page.user.orders[0].update(status="Cancelled")
+    page.user.escrowsChanged.emit()
+    wait(200)
+    assert page.shows("changed while you were deciding") and not page.button("Yes, do it") and not page.user.calls
+    page.close()
+
+# Retain focus while the chosen action exists, even when another action disappears.
+page = Page(ORDERS, SIZE, **SCENARIOS["08_paid_buyer_can_release"])
+release = page.button("Approve release")
+release.forceActiveFocus(Qt.TabFocusReason)
+update(page, actions=["release"])
+assert page.window.activeFocusItem() == release
+update(page, actions=[])
+assert page.window.activeFocusItem() == page.button("Details")
+page.close()
+
+# Use object identity and viewport coordinates, not just an equal button label.
+page = Page(ORDERS, (630, 630), orders=[order(order_id=str(i), content_id=str(i)) for i in range(50)])
+view, = named(page, "ordersList")
+view.positionViewAtIndex(30, 0)
+wait()
+button = next(b for b in page.buttons() if b.property("text").startswith("Open escrow")
+              and 0 < b.mapToItem(view, QPointF()).y() < view.height() - b.height())
+button.forceActiveFocus(Qt.TabFocusReason)
+y = button.mapToItem(view, QPointF()).y()
+for change in ("same", "insert", "message"):
+    if change == "insert":
+        page.user.orders.append(order(order_id="new", created_at="2027-01-01"))
+    if change == "message":
+        next(i for i in page.items() if hasattr(i, "headline")).setProperty("escrowMessage", "Check your wallet.")
+    page.user.escrowsChanged.emit()
+    wait(180)
+    assert page.window.activeFocusItem() == button and button.mapToItem(view, QPointF()).y() == y, change
 page.close()
 print("orders_test: ok")

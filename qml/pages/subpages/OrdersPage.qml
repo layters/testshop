@@ -13,20 +13,28 @@ Page {
     background: Rectangle {
         color: "transparent"
     }
-    property var orders: User.logged ? User.getOrders() : []
-    property bool ordersFailed: User.logged && User.ordersFailed()
-    property bool escrowEnabled: User.logged && User.isEscrowActive()
-    property var escrows: escrowEnabled ? User.getEscrows() : []
+    readonly property bool escrowEnabled: User.logged && User.isEscrowActive()
+    property var snapshot: readOrders()
+    readonly property bool ordersFailed: snapshot.failed
     property string escrowMessage: ""
-    onEscrowMessageChanged: if (escrowMessage) Qt.callLater(cardList.positionViewAtBeginning)
+
+    function readOrders() {
+        return { failed: User.logged && User.ordersFailed(), orders: User.logged ? User.getOrders() : [],
+                 escrows: escrowEnabled ? User.getEscrows() : [] }
+    }
+
+    property string selectedRole: "buyer"
+    property string selectedFilter: "all"
+    property var expandedRefs: ({})
+    property string lastViewKey: ""
+    ListModel { id: cardsModel }
+    Component.onCompleted: syncListModel()
 
     property var backedUp: ({})
     Connections {
         target: User
         function onEscrowsChanged() {
-            ordersPage.ordersFailed = User.ordersFailed()
-            ordersPage.orders = User.getOrders()
-            ordersPage.escrows = ordersPage.escrowEnabled ? User.getEscrows() : []
+            ordersPage.snapshot = ordersPage.readOrders()
             if (ordersPage.pendingOrder) ordersPage.currentDecision()
             if (backupDialog.visible && !ordersPage.canBackUp(backupDialog.order)) backupDialog.close()
         }
@@ -38,51 +46,106 @@ Page {
         }
     }
 
-    readonly property bool dark: NeroshopComponents.Style.darkTheme
-    readonly property color textColor: dark ? "#f7f7fb" : "#21212b"
-    readonly property color subColor: dark ? "#c7c7d5" : "#494958"
-    readonly property color warnColor: dark ? "#ffada5" : "#781d1d"
-    readonly property color accentColor: dark ? "#c1b2f1" : NeroshopComponents.Style.neroshopPurpleColor
-    readonly property color cardColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[1] : "#fafafa"
-    readonly property color lineColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[2] : "#ccc9d5"
+    readonly property bool stackedControls: width < 800
 
     // The seller's reference includes the buyer. An arbiter need not have an order at all.
     readonly property var cards: {
-        if (ordersFailed) return []
+        const data = snapshot
+        if (data.failed) return []
         const byRef = Object.create(null)
+        const escrowOrders = Object.create(null)
         const result = []
-        for (const order of orders) {
+        for (const order of data.orders) {
             const ref = order.role === "buyer" ? order.id : order.id + "@" + order.customer_id
-            const card = { order: order, escrow: null, ref: ref, role: order.role }
-            if (order.payment_option !== "Finalize") byRef[order.role + ":" + ref] = card
+            const id = order.role + ":" + ref
+            const card = { order: order, escrow: null, ref: ref, role: order.role,
+                           key: id + ":" + (order.content_id || JSON.stringify(order)) }
+            // Opening escrow and acknowledging an order both take just a reference.
+            // Never apply either decision to an arbitrary version of a conflicting order.
+            if (byRef[id]) card.duplicate = byRef[id].duplicate = true
+            byRef[id] = card
+            if (order.payment_option !== "Finalize")
+                escrowOrders[id] = id in escrowOrders ? null : card
             result.push(card)
         }
-        for (const e of escrows) {
-            const match = byRef[e.role + ":" + e.order_id]
-            if (match) match.escrow = e
-            else result.push({ order: null, escrow: e, ref: e.order_id, role: e.role })
+        for (const e of data.escrows) {
+            const key = e.role + ":" + e.order_id
+            const match = escrowOrders[key]
+            if (match) {
+                match.escrow = e
+                match.duplicate = false
+            } else result.push({ order: null, escrow: e, ref: e.order_id, role: e.role, key: key })
+        }
+        for (const c of result) {
+            if (!c.order) c.buyer = c.escrow.buyer_id || c.ref.split("@")[1]
+            else if (c.role === "seller") c.buyer = c.order.customer_id
+            c.bucket = orderBucket(c)
+            c.actions = actions(c)
+            c.meta = statusMeta(c)
+            c.warning = warning(c)
+            c.attention = c.bucket === "active" && !(c.escrow && c.escrow.finished)
+                && (c.meta.tone === "action" || c.meta.tone === "error")
         }
         return result
     }
 
+    readonly property var cardByKey: {
+        const map = Object.create(null)
+        for (const c of cards) map[c.key] = c
+        return map
+    }
+    readonly property var roles: [
+        { key: "buyer", label: qsTr("Purchases") }, { key: "seller", label: qsTr("Sales") },
+        { key: "arbiter", label: qsTr("Arbiter") }
+    ]
+    readonly property var roleCounts: {
+        const counts = {}
+        for (const role of roles) counts[role.key] = { total: 0, attention: 0 }
+        for (const c of cards) {
+            counts[c.role].total++
+            if (c.attention || (c.bucket === "active" && c.warning)) counts[c.role].attention++
+        }
+        return counts
+    }
+    readonly property var availableRoles: roles.filter(function(r) { return roleCounts[r.key].total })
+    readonly property string effectiveRole: roleCounts[selectedRole].total ? selectedRole
+        : availableRoles.length ? availableRoles[0].key : "buyer"
+    readonly property var roleCards: cards.filter(function(c) { return c.role === effectiveRole })
+    readonly property var filterCounts: {
+        const counts = { all: roleCards.length, active: 0, completed: 0, cancelled: 0, action: 0 }
+        for (const c of roleCards) {
+            counts[c.bucket]++
+            if (c.attention) counts.action++
+        }
+        return counts
+    }
+    readonly property var filteredCards: selectedFilter === "all" ? roleCards
+        : roleCards.filter(function(c) { return c.bucket === selectedFilter })
+    readonly property bool currentListHasEscrow: filteredCards.some(function(c) {
+        return !!c.escrow || (c.order && c.order.payment_option !== "Finalize")
+    })
+    onFilteredCardsChanged: syncListModel()
+
     function refresh(retryEscrow) {
         if (retryEscrow) User.refreshEscrows()
-        ordersFailed = User.ordersFailed()
-        orders = User.getOrders()
-        run("")
+        escrowMessage = ""
+        snapshot = readOrders()
     }
     function run(reason) {
         escrowMessage = reason
-        escrows = escrowEnabled ? User.getEscrows() : []
+        if (escrowEnabled) snapshot = { failed: snapshot.failed, orders: snapshot.orders, escrows: User.getEscrows() }
     }
     function amount(value) {
         // Keep all nonzero digits, even for amounts that don't fit in a double.
         return value.indexOf(".") < 0 ? value : value.replace(/0+$/, "").replace(/\.$/, "")
     }
-    function thirdStep(e) {
+    function thirdStep(c) {
+        const e = c.escrow
         if (e && (e.phase === "disputed" || e.phase === "ruling" || e.hint === "ruling")) return qsTr("Dispute")
         if (e && e.phase === "refunding") return qsTr("Refund")
-        if (e && (e.phase === "broadcasting" || (e.phase === "settled" && !e.finished))) return qsTr("Payout")
+        if (c.role === "arbiter" || (e && ["broadcasting", "releasing", "signed_away"].indexOf(e.phase) >= 0)) return qsTr("Payout")
+        if (c.role === "seller") return qsTr("Delivery")
+        if (e && !e.finished && e.phase === "settled") return qsTr("Payout")
         return qsTr("Receive")
     }
     function step(c) {
@@ -91,11 +154,16 @@ Page {
         if (["awaiting_deposit", "partly_funded", "deposit_missing"].indexOf(e.phase) >= 0) return 1
         return e.finished && e.phase === "settled" ? 3 : 2
     }
+    function depositAvailable(e) {
+        return e.stage === "active" && e.role === "buyer" && !!e.address && !e.alarm && !e.error
+            && !e.finished && !e.pending && !e.needs_confirmation
+            && ["awaiting_deposit", "partly_funded"].indexOf(e.phase) >= 0
+    }
     function addressShown(e) {
-        return !!e.address && !e.alarm && !e.finished && backedUp[e.order_id] === true
+        return depositAvailable(e) && backedUp[e.order_id] === true
     }
     function canBackUp(ref) {
-        return escrows.some(function(e) {
+        return snapshot.escrows.some(function(e) {
             return e.order_id === ref && e.stage === "active" && !e.finished && !e.alarm
         })
     }
@@ -103,10 +171,18 @@ Page {
         return User.isEscrowEnabled() && !!e.actions && e.actions.indexOf("accept") >= 0
     }
     function busy(c) {
-        return c.escrow ? c.escrow.pending : escrowEnabled && c.role === "buyer" && User.isEscrowPending(c.ref)
+        return c.escrow ? c.escrow.pending : c.order.payment_option !== "Finalize" && escrowEnabled && c.role === "buyer" && User.isEscrowPending(c.ref)
     }
     function canShip(e) {
-        return !!e && e.role === "seller" && e.hint === "ship"
+        return !!e && e.role === "seller" && e.stage === "active" && e.hint === "ship"
+            && (e.phase === "funded" || e.phase === "releasing")
+            && !e.error && !e.pending && !e.alarm && !e.finished && !e.needs_confirmation
+    }
+    function readyToShip(c) {
+        if (c.escrow) return canShip(c.escrow)
+        const o = c.order
+        return c.role === "seller" && o.signed && !recordedStatus(o)
+            && o.payment_option === "Finalize" && o.direct === "paid"
     }
     function headline(c) {
         const e = c.escrow
@@ -114,6 +190,9 @@ Page {
         if (e && e.alarm) return qsTr("Do not pay or sign anything.")
         if (busy(c)) return qsTr("Processing your request…")
         if (!e) {
+            if (c.duplicate) return qsTr("Duplicate order ID. Check the orders before you pay or ship.")
+            const status = recordedStatus(o)
+            if (status) return status
             if (o.payment_option === "Finalize") {
                 if (!o.signed || o.direct === "legacy")
                     return c.role === "buyer" ? qsTr("You may have already paid. Do not pay again. Ask the seller.")
@@ -129,7 +208,7 @@ Page {
                     if (!payable(o)) return qsTr("Wait for the seller’s payment address. Do not pay yet.")
                     if (o.direct === "partial") return qsTr("Received %1 XMR. %2 XMR left.").arg(amount(o.received)).arg(amount(o.pay_amount))
                     if (o.direct === "sent-partial") return qsTr("Sent %1 XMR. %2 XMR left.").arg(amount(o.received)).arg(amount(o.pay_amount))
-                    return qsTr("Check with the seller before you pay.")
+                    return qsTr("Payment address ready. Check with the seller before you pay.")
                 }
                 if (o.direct === "node") return qsTr("The wallet’s node is still syncing. New addresses are paused. Do not ship yet.")
                 if (o.direct === "missing") return qsTr("Cannot restore the saved payment addresses. Check the wallet and database backups. Do not ship.")
@@ -144,6 +223,8 @@ Page {
                 if (o.direct === "paid") return qsTr("Paid in full and unlocked.")
                 return qsTr("Waiting for the wallet and its node to connect and sync. Do not ship yet.")
             }
+            if (["Escrow", "Multisig"].indexOf(o.payment_option) < 0)
+                return qsTr("Unknown payment method. Do not pay or ship.")
             if (!o.signed) return qsTr("This older order is unsigned.")
             // Without it the seller never sees the offer, so don't tell them to wait for one.
             if (!escrowEnabled || !User.isEscrowEnabled()) return qsTr("Enable escrow in Settings, then sign in again.")
@@ -156,16 +237,15 @@ Page {
         }
         if (e.stage === "waiting") return qsTr("Wait for everyone to accept. Do not pay yet.")
         if (e.stage === "declined") return qsTr("The offer was declined. Do not pay.")
-        if (e.address && e.role === "buyer" && !e.finished) {
-            if (e.phase === "deposit_missing") return qsTr("The deposit is missing. Don’t pay again.")
+        if (depositAvailable(e)) {
             if (e.phase === "partly_funded") return qsTr("Check your wallet. The deposit is short.")
             if (e.phase === "awaiting_deposit") return addressShown(e)
                 ? qsTr("Send exactly %1 XMR once.").arg(amount(e.amount))
                 : qsTr("Back up the escrow wallet before you pay.")
         }
         // The worker may say not to ship or pay even in the funded or awaiting_deposit phases.
-        if (e.needs_confirmation) return qsTr("Review the payout before you confirm.")
         if (e.error) return qsTr("Check the escrow wallet before you continue.")
+        if (e.needs_confirmation) return qsTr("Review the payout before you confirm.")
         if (e.phase === "funded" && e.role === "buyer" && e.hint === "release")
             return qsTr("Release payment only after your order arrives.")
         if (e.phase === "funded" && canShip(e))
@@ -174,16 +254,38 @@ Page {
             ? qsTr("A refund is in progress. Do not ship.") : qsTr("Wait for the refund to finish.")
         return e.state || qsTr("Waiting for escrow to start. Do not pay yet.")
     }
+    // Stored status is a snapshot, never evidence of funds. Sellers get "New"
+    // even if the buyer wrote "Paid". A live escrow has its own state.
+    function recordedStatus(o) {
+        switch (o.status) {
+        case "New": case "Pending": return ""
+        case "Processing": return qsTr("Order being prepared.")
+        case "Paid": return qsTr("Payment recorded. Check your wallet. Do not pay again.")
+        case "Shipped": return qsTr("Order shipped.")
+        case "Ready For Pickup": return qsTr("Ready for pickup.")
+        case "Delivered": return qsTr("Order delivered.")
+        case "Completed": return qsTr("Order completed.")
+        case "Cancelled": return qsTr("Order cancelled.")
+        case "Expired": return qsTr("Order expired.")
+        case "Declined": return qsTr("Order declined.")
+        case "Failed": return qsTr("Order failed.")
+        case "Returned": return qsTr("Order returned.")
+        case "Disputed": return qsTr("Order disputed.")
+        default: return qsTr("Unknown order status. Check the order before proceeding.")
+        }
+    }
     function payable(o) {
-        return o.role === "buyer" && o.signed && !o.unconfirmed && ["ready", "partial", "sent-partial"].indexOf(o.direct) >= 0
+        return o.payment_option === "Finalize" && !recordedStatus(o) && o.role === "buyer" && o.signed && !o.unconfirmed && ["ready", "partial", "sent-partial"].indexOf(o.direct) >= 0
             && !!o.pay_amount && !!o.pay_address && o.pay_address !== o.seller_id
     }
     function note(c) {
         const e = c.escrow
         const o = c.order
         if (!e) {
+            if (c.duplicate) return qsTr("Order #%1").arg(shortId(c.ref))
+            if (recordedStatus(o)) return ""
             if (o.unconfirmed) return qsTr("Ask the seller if they have this order. Do not order it again yet.")
-            if (payable(o)) return qsTr("Send exactly %1 XMR once. There is no escrow protection.").arg(amount(o.pay_amount))
+            if (payable(o)) return qsTr("Check your wallet first. Send exactly %1 XMR once. There is no escrow protection.").arg(amount(o.pay_amount))
             if (c.role === "buyer" && o.direct === "waiting")
                 return qsTr("Ask the seller to come online or update the app. Too many unpaid orders can delay replies. If your signed key is missing, restore your account keys and sign in again.")
             if (c.role === "seller" && o.direct === "limit")
@@ -200,8 +302,8 @@ Page {
             if (o.payment_option === "Multisig") return qsTr("Both people must sign. If either stops responding, the funds can stay locked forever.")
             return ""
         }
-        if (e.alarm) return e.alarm
-        if (e.needs_confirmation || e.pending || e.error || e.phase === "refunding") return e.state
+        if (e.alarm && e.alarm !== e.state) return [e.alarm, e.state].filter(Boolean).join("\n")
+        if (e.alarm || e.error || e.pending || e.needs_confirmation || e.phase === "refunding") return e.state
         if (e.role === "buyer" && addressShown(e)) {
             if (e.phase === "partly_funded") return qsTr("Send only the missing part. Never repeat the full payment.")
             if (e.phase !== "awaiting_deposit") return e.state
@@ -210,7 +312,7 @@ Page {
     }
     function warning(c) {
         const e = c.escrow
-        if (!e) return escrowEnabled && c.role === "buyer" ? User.escrowError(c.ref) : ""
+        if (!e) return c.order.payment_option !== "Finalize" && escrowEnabled && c.role === "buyer" ? User.escrowError(c.ref) : ""
         const notices = e.notice ? e.notice.split("; ") : []
         return [e.error].concat(notices).filter(Boolean).join("\n")
     }
@@ -218,10 +320,10 @@ Page {
         const e = c.escrow
         const o = c.order
         const lines = [qsTr("Order %1").arg(o ? o.id : e.title)]
-        if (o) lines.push(o.created_at + (e ? "" : "  ·  " + o.status))
-        if (o && c.role === "buyer" && o.payment_address)
-            lines.push(qsTr("Payment address: %1").arg(o.payment_address))
-        if (o && c.role === "seller") lines.push(qsTr("Buyer %1").arg(o.customer_id))
+        if (o) lines.push(qsTr("Placed %1").arg(o.created_at) + (e ? "" : qsTr("  ·  Original status: %1").arg(o.status)))
+        if (o && c.role === "buyer" && o.payment_address && ["paid", "pending", "sent"].indexOf(o.direct) >= 0)
+            lines.push(qsTr("Address used for payment: %1").arg(o.payment_address))
+        if (c.buyer) lines.push(qsTr("Buyer %1").arg(c.buyer))
         if (e && e.arbiter_id) {
             lines.push(qsTr("Arbiter %1").arg(e.arbiter_id))
             lines.push(qsTr("With the exact deposit, the seller receives %1 XMR on release. The buyer receives %2 XMR on refund.")
@@ -241,15 +343,16 @@ Page {
     function actions(c) {
         const e = c.escrow
         const list = []
-        function add(verb, text, primary) {
-            list.push({ verb: verb, text: text, primary: !!primary })
+        function add(verb, text, primary, inDetails) {
+            list.push({ verb: verb, text: text, primary: !!primary, inDetails: !!inDetails })
         }
-        if (busy(c)) return list
+        if (c.duplicate || busy(c)) return list
         if (!e) {
+            if (recordedStatus(c.order)) return list
             if (escrowEnabled && User.isEscrowEnabled() && c.role === "buyer" && c.order.signed
                     && ["Escrow", "Multisig"].indexOf(c.order.payment_option) >= 0)
                 add("open", qsTr("Open escrow (experimental)"), true)
-            if (c.order.unconfirmed) add("has_order", qsTr("Seller has the order"))
+            if (c.role === "buyer" && c.order.payment_option === "Finalize" && c.order.unconfirmed) add("has_order", qsTr("Seller has the order"))
             return list
         }
         if (e.finished || e.alarm) return list
@@ -260,9 +363,9 @@ Page {
         if (e.stage !== "active" || !e.phase) return list
         // Only offer actions the worker allows for this attempt and balance.
         const allowed = e.actions || []
-        if (e.needs_confirmation) add("confirm", qsTr("Confirm"), true)
+        if (e.needs_confirmation) add("confirm", qsTr("Confirm"), !e.error)
         if (e.role === "buyer" && allowed.indexOf("release") >= 0)
-            add("release", qsTr("Approve release"), !e.needs_confirmation)
+            add("release", qsTr("Approve release"))
         if (e.role === "seller" && allowed.indexOf("refund") >= 0) add("refund", qsTr("Refund buyer"))
         if (e.mode === "2-of-3" && e.role !== "arbiter" && allowed.indexOf("dispute") >= 0)
             add("dispute", qsTr("Open dispute"))
@@ -272,26 +375,153 @@ Page {
         }
         if (allowed.indexOf("cancel") >= 0) add("cancel", qsTr("Cancel pending payout"))
         if (["new", "key_exchange", "address_check"].indexOf(e.phase) < 0) {
-            const hidden = e.address && !addressShown(e)
+            const hidden = depositAvailable(e) && !addressShown(e)
             add("backup", hidden ? qsTr("Back up to see the address") : qsTr("Back up"),
-                hidden && e.phase === "awaiting_deposit" && !list.length)
+                hidden && e.phase === "awaiting_deposit" && !list.length,
+                !hidden && (e.role === "buyer" || backedUp[e.order_id] === true))
         }
         return list
+    }
+
+    function isCardExpanded(c) {
+        return expandedRefs[c.key] === true
+    }
+    function toggleCardExpanded(c, nowExpanded) {
+        const next = Object.assign({}, expandedRefs)
+        if (nowExpanded) next[c.key] = true
+        else delete next[c.key]
+        expandedRefs = next
+    }
+    function orderBucket(c) {
+        const e = c.escrow
+        if (e) {
+            if (e.stage === "declined" || (e.finished && e.phase === "halted")) return "cancelled"
+            if (e.finished && e.phase === "settled") return "completed"
+        } else {
+            if (["Cancelled", "Expired", "Failed", "Returned", "Declined"].indexOf(c.order.status) >= 0) return "cancelled"
+            if (["Delivered", "Completed"].indexOf(c.order.status) >= 0) return "completed"
+        }
+        return "active"
+    }
+    function statusMeta(c) {
+        const e = c.escrow
+        const o = c.order
+        const bucket = c.bucket
+        if (c.duplicate) return { badge: qsTr("Conflict"), tone: "error" }
+        if (e && (e.alarm || e.phase === "deposit_missing" || e.phase === "halted")) return { badge: qsTr("Alert"), tone: "error" }
+        if (!e && recordedStatus(o)) {
+            if (o.status === "Disputed") return { badge: qsTr("Dispute"), tone: "error" }
+            if (bucket === "completed") return { badge: qsTr("Completed"), tone: "completed" }
+            if (bucket === "cancelled") return { badge: qsTr("Closed"), tone: "neutral" }
+            if (o.status === "Shipped") return { badge: qsTr("Shipped"), tone: "neutral" }
+            return { badge: qsTr("Order update"), tone: "neutral" }
+        }
+        if (!e && o.unconfirmed) return { badge: qsTr("Unconfirmed"), tone: "action" }
+        if (o && !e && o.direct === "conflict") return { badge: qsTr("Conflict"), tone: "error" }
+        if (busy(c)) return { badge: qsTr("Processing"), tone: "neutral" }
+        if (bucket === "cancelled") return { badge: e && e.stage === "declined" ? qsTr("Declined") : qsTr("Cancelled"), tone: "neutral" }
+        if (bucket === "completed") return { badge: qsTr("Completed"), tone: "completed" }
+        if (e && (e.phase === "disputed" || e.phase === "ruling" || e.hint === "ruling"))
+            return { badge: qsTr("Dispute"), tone: "error" }
+        if (e && e.error) return { badge: qsTr("Attention"), tone: "error" }
+        if (e && e.phase === "refunding" && !e.needs_confirmation) return { badge: qsTr("Refunding"), tone: "neutral" }
+        if (!e && o && payable(o)) return { badge: qsTr("Action needed"), tone: "action" }
+        if (readyToShip(c))
+            return { badge: qsTr("Ready to ship"), tone: "action" }
+        if (c.actions.some(function(a) { return a.primary })) return { badge: qsTr("Action needed"), tone: "action" }
+        if (e && e.role === "buyer" && e.phase === "funded") return { badge: qsTr("In escrow"), tone: "neutral" }
+        if (e && depositAvailable(e))
+            return { badge: qsTr("Action needed"), tone: "action" }
+        if (!e && o.payment_option === "Finalize") {
+            if (o.direct === "paid") return { badge: qsTr("Paid"), tone: "completed" }
+            if (o.direct === "sent") return { badge: qsTr("Sent"), tone: "neutral" }
+            if (o.direct === "pending") return { badge: qsTr("Confirming"), tone: "neutral" }
+        }
+        return { badge: qsTr("In progress"), tone: "neutral" }
+    }
+    function compareCards(a, b) {
+        if (a.attention !== b.attention) return a.attention ? -1 : 1
+        const left = a.order ? a.order.created_at : ""
+        const right = b.order ? b.order.created_at : ""
+        return left === right ? a.key.localeCompare(b.key) : left > right ? -1 : 1
+    }
+    function syncListModel() {
+        const viewKey = effectiveRole + "|" + selectedFilter
+        const viewChanged = viewKey !== lastViewKey
+        lastViewKey = viewKey
+
+        // Keep existing delegates (and their focus) when the worker sends a new snapshot.
+        const wanted = Object.create(null)
+        for (const c of filteredCards) wanted[c.key] = c
+        const present = Object.create(null)
+        for (let i = cardsModel.count - 1; i >= 0; --i) {
+            const key = cardsModel.get(i).cardKey
+            if (viewChanged || !wanted[key]) cardsModel.remove(i)
+            else present[key] = true
+        }
+        // Merge new rows in order without moving existing cards under the pointer.
+        const added = filteredCards.filter(function(c) { return !present[c.key] }).sort(compareCards)
+        let i = 0
+        for (const c of added) {
+            while (i < cardsModel.count && compareCards(wanted[cardsModel.get(i).cardKey], c) <= 0) ++i
+            cardsModel.insert(i++, { cardKey: c.key })
+        }
+        if (viewChanged) cardList.positionViewAtBeginning()
+    }
+    function counterpartyLabel(c) {
+        if (c.buyer) return qsTr("Buyer …%1").arg(c.buyer.slice(-6))
+        return c.order ? qsTr("Seller …%1").arg(c.order.seller_id.slice(-6)) : ""
+    }
+    function shortId(ref) {
+        const id = ref.split("@")[0]
+        return id.length > 14 ? id.slice(0, 8) + "…" + id.slice(-5) : id
+    }
+    function shortDate(c) {
+        const raw = c.order && c.order.created_at ? String(c.order.created_at) : ""
+        return raw.length >= 10 ? raw.slice(0, 10) : raw
+    }
+    function cardItems(c) {
+        const items = c.order && c.order.items
+        if (!Array.isArray(items)) return []
+        const out = []
+        for (const item of items.slice(0, 10)) {
+            if (!item || typeof item.key !== "string" || !item.key || item.key.length > 128) continue
+            // Match Cart::get_max_quantity() and avoid coercing strings to numbers.
+            const qty = item.quantity
+            if (typeof qty !== "number" || qty !== Math.floor(qty) || qty < 1 || qty > 100) continue
+            let name = typeof item.name === "string"
+                ? item.name.slice(0, 161).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, " ").trim() : ""
+            if (name.length > 160) name = name.slice(0, 159).replace(/[\ud800-\udbff]$/, "") + "…"
+            out.push({ name: name || qsTr("Item %1 (unavailable)").arg(item.key.slice(0, 12)),
+                       quantity: qty, quantityText: qsTr("×%1").arg(String(qty)) })
+        }
+        return out
+    }
+    function cardTitle(c, items) {
+        return items.length ? items[0].name : qsTr("Order #%1").arg(shortId(c.ref))
+    }
+    function cardQuantity(items) {
+        const total = items.reduce(function(n, item) { return n + item.quantity }, 0)
+        if (!total) return ""
+        return (items.length > 1 ? qsTr("+%1 more  ·  ").arg(items.length - 1) : "") + qsTr("Qty %1").arg(total)
     }
 
     // Store the decision here. A snapshot can replace the delegate while the dialog is open.
     property string pendingAction: ""
     property string pendingOrder: ""
     property string pendingKey: ""
-    function stateKey(ref) {
-        const e = escrows.find(function(row) { return row.order_id === ref })
-        if (!e) return ""
-        return JSON.stringify([e.stage, e.phase, e.state, e.alarm, e.needs_confirmation, e.finished, e.pending,
+    property string pendingCard: ""
+    function stateKey(key) {
+        const c = cardByKey[key]
+        if (!c) return ""
+        const e = c.escrow
+        if (!e) return JSON.stringify([c.key, c.order.status, c.order.direct, c.order.unconfirmed, c.actions])
+        return JSON.stringify([e.stage, e.phase, e.state, e.alarm, e.error, e.needs_confirmation, e.finished, e.pending,
                                e.actions, e.role, e.mode, e.amount, e.release_amount, e.refund_amount,
                                e.ruling_amount, e.arbiter_fee, e.arbiter_id, e.arbiter_fee_always, e.address])
     }
     function currentDecision() {
-        if (pendingKey === stateKey(pendingOrder)) return true
+        if (pendingKey === stateKey(pendingCard)) return true
         confirmDialog.close()
         escrowMessage = qsTr("The order changed while you were deciding. Check it and try again.")
         return false
@@ -300,7 +530,8 @@ Page {
         if (verb === "backup") return run(User.escrowBackup(c.ref))
         pendingAction = verb
         pendingOrder = c.ref
-        pendingKey = stateKey(c.ref)
+        pendingCard = c.key
+        pendingKey = stateKey(c.key)
         confirmText.text = question(c.escrow || c.order, verb)
         confirmDialog.open()
     }
@@ -337,18 +568,18 @@ Page {
         focus: true
         closePolicy: Popup.NoAutoClose
         background: Rectangle {
-            radius: 15
-            color: ordersPage.cardColor
-            border.color: ordersPage.lineColor
+            radius: 6
+            color: NeroshopComponents.Style.surfaceColor
+            border.color: NeroshopComponents.Style.borderColor
         }
         contentItem: Column {
             spacing: 14
             Label {
                 textFormat: Text.PlainText
                 text: qsTr("Back up this escrow wallet")
-                font.pixelSize: 18
+                font.pointSize: 13
                 font.bold: true
-                color: ordersPage.textColor
+                color: NeroshopComponents.Style.textColor
             }
             Flickable {
                 id: backupView
@@ -368,14 +599,14 @@ Page {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Write down the restore height and seed. Keep them secret. Your main wallet seed won’t work here. If you lose the wallet file without a backup, you lose your share.")
-                        color: ordersPage.textColor
+                        color: NeroshopComponents.Style.textColor
                     }
                     Label {
                         width: parent.width
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         text: qsTr("Never restore an older wallet file. Neroshop can’t restore this wallet from the seed yet.")
-                        color: ordersPage.warnColor
+                        color: NeroshopComponents.Style.errorTextColor
                     }
                     TextEdit {
                         id: backupText
@@ -392,11 +623,11 @@ Page {
                         Rectangle {
                             anchors.fill: parent
                             z: -1
-                            radius: 8
-                            border.color: ordersPage.lineColor
-                            color: "transparent"
+                            radius: 5
+                            border.color: NeroshopComponents.Style.borderColor
+                            color: NeroshopComponents.Style.surfaceAltColor
                         }
-                        color: ordersPage.textColor
+                        color: NeroshopComponents.Style.textColor
                         onCursorRectangleChanged: {
                             if (!activeFocus) return
                             const top = y + cursorRectangle.y
@@ -412,12 +643,16 @@ Page {
                 spacing: 10
                 NeroshopComponents.EscrowButton {
                     id: backupCancel
+                    compact: true
                     text: qsTr("Cancel")
+                    Accessible.name: text
                     onClicked: backupDialog.close()
                 }
                 NeroshopComponents.EscrowButton {
-                    text: qsTr("I saved it")
+                    compact: true
                     highlighted: true
+                    text: qsTr("I saved it")
+                    Accessible.name: text
                     onClicked: {
                         const done = Object.assign({}, ordersPage.backedUp)
                         done[backupDialog.order] = true
@@ -479,9 +714,9 @@ Page {
         width: Math.min(480, ordersPage.width - 40)
         padding: 20
         background: Rectangle {
-            radius: 15
-            color: ordersPage.cardColor
-            border.color: ordersPage.lineColor
+            radius: 6
+            color: NeroshopComponents.Style.surfaceColor
+            border.color: NeroshopComponents.Style.borderColor
         }
         contentItem: Column {
             spacing: 16
@@ -491,11 +726,11 @@ Page {
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: qsTr("Order #%1").arg(ordersPage.pendingOrder.slice(0, 8))
+                text: qsTr("Order #%1").arg(ordersPage.shortId(ordersPage.pendingOrder))
                     + (ordersPage.pendingOrder.indexOf("@") >= 0 ? qsTr("  ·  Buyer …%1").arg(ordersPage.pendingOrder.slice(-6)) : "")
-                font.pixelSize: 18
+                font.pointSize: 13
                 font.bold: true
-                color: ordersPage.textColor
+                color: NeroshopComponents.Style.textColor
             }
             Flickable {
                 id: confirmView
@@ -510,7 +745,7 @@ Page {
                     id: confirmText
                     width: parent.width - 12
                     textFormat: Text.PlainText
-                    color: ordersPage.textColor
+                    color: NeroshopComponents.Style.textColor
                     wrapMode: Text.Wrap
                 }
             }
@@ -519,12 +754,16 @@ Page {
                 spacing: 10
                 NeroshopComponents.EscrowButton {
                     id: goBack
+                    compact: true
                     text: qsTr("Go back")
+                    Accessible.name: text
                     onClicked: confirmDialog.close()
                 }
                 NeroshopComponents.EscrowButton {
-                    text: qsTr("Yes, do it")
+                    compact: true
                     highlighted: true
+                    text: qsTr("Yes, do it")
+                    Accessible.name: text
                     onClicked: ordersPage.acceptPending()
                 }
             }
@@ -539,44 +778,241 @@ Page {
         }
     }
 
+    Component {
+        id: tabButton
+        Button {
+            id: tab
+            readonly property var role: ordersPage.roleCounts[modelData.key]
+            readonly property bool active: (role ? ordersPage.effectiveRole : ordersPage.selectedFilter) === modelData.key
+            readonly property int attention: role ? role.attention : 0
+            objectName: (role ? "roleTab_" : "filterTab_") + modelData.key
+            visible: !role || role.total > 0
+            checkable: true
+            checked: active
+            hoverEnabled: true
+            text: qsTr("%1 (%2)").arg(modelData.label).arg(role ? role.total : ordersPage.filterCounts[modelData.key])
+            implicitHeight: Math.max(28, implicitContentHeight + 8)
+            implicitWidth: Math.ceil(implicitContentWidth) + 18
+            horizontalPadding: 8
+            Accessible.role: Accessible.RadioButton
+            Accessible.checked: active
+            Accessible.name: attention ? qsTr("%1, needs attention").arg(text) : text
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
+            onClicked: {
+                if (role) ordersPage.selectedRole = modelData.key
+                else ordersPage.selectedFilter = modelData.key
+            }
+            background: Rectangle {
+                radius: 4
+                color: tab.active ? (NeroshopComponents.Style.darkTheme ? NeroshopComponents.Style.neroshopPurpleShadedColor : "#e5dff2")
+                    : tab.hovered ? NeroshopComponents.Style.surfaceAltColor : "transparent"
+                border.width: tab.activeFocus ? 2 : 1
+                border.color: tab.activeFocus ? NeroshopComponents.Style.textColor
+                    : tab.active ? NeroshopComponents.Style.linkColor : NeroshopComponents.Style.borderColor
+            }
+            contentItem: Row {
+                spacing: 5
+                Label {
+                    textFormat: Text.PlainText
+                    text: tab.text
+                    font.pointSize: 9.5
+                    font.bold: tab.active
+                    color: tab.active ? NeroshopComponents.Style.textColor : NeroshopComponents.Style.mutedTextColor
+                }
+                Rectangle {
+                    visible: tab.attention > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14
+                    height: 14
+                    radius: 7
+                    color: NeroshopComponents.Style.errorTextColor
+                    Label {
+                        anchors.centerIn: parent
+                        text: "!"
+                        font.pixelSize: 11
+                        font.bold: true
+                        color: NeroshopComponents.Style.darkTheme ? "#20202b" : "white"
+                    }
+                }
+            }
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 12
+        anchors.margins: ordersPage.width < 760 ? 12 : 18
+        spacing: 10
 
+        // Page header
         RowLayout {
             Layout.fillWidth: true
-            Layout.rightMargin: 14
             spacing: 12
-            Label {
-                textFormat: Text.PlainText
-                text: qsTr("Orders")
-                color: ordersPage.textColor
-                font.pixelSize: 23
-                font.bold: true
-            }
-            Label {
+
+            ColumnLayout {
                 Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                text: ordersPage.escrowEnabled ? qsTr("Escrow is experimental. Use test funds only.") : ""
-                color: ordersPage.subColor
-                font.pixelSize: 14
+                Layout.minimumWidth: 0
+                spacing: 2
+
+                Label {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: qsTr("Orders")
+                    color: NeroshopComponents.Style.textColor
+                    font.pointSize: 17
+                    font.bold: true
+                    Accessible.role: Accessible.Heading
+                }
+
+                Label {
+                    objectName: "ordersSubtitle"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    font.pointSize: 9.5
+                    color: NeroshopComponents.Style.mutedTextColor
+                    visible: text.length > 0
+                    text: {
+                        const parts = []
+                        if (User.logged && !ordersPage.ordersFailed && ordersPage.roleCards.length > 0) {
+                            if (ordersPage.availableRoles.length === 1) parts.push(ordersPage.availableRoles[0].label)
+                            const n = ordersPage.roleCards.length
+                            parts.push(n === 1 ? qsTr("1 order") : qsTr("%1 orders").arg(n))
+                            if (ordersPage.filterCounts.action > 0)
+                                parts.push(ordersPage.filterCounts.action === 1
+                                    ? qsTr("1 needs attention")
+                                    : qsTr("%1 need attention").arg(ordersPage.filterCounts.action))
+                        }
+                        if (ordersPage.escrowEnabled && ordersPage.currentListHasEscrow)
+                            parts.push(qsTr("Escrow is experimental. Use test funds only."))
+                        return parts.join("  ·  ")
+                    }
+                }
             }
+
             NeroshopComponents.EscrowButton {
+                objectName: "refreshButton"
+                compact: true
                 text: qsTr("Refresh")
+                Accessible.name: qsTr("Refresh orders")
                 onClicked: ordersPage.refresh(true)
             }
         }
 
+        GridLayout {
+            visible: User.logged && !ordersPage.ordersFailed && ordersPage.cards.length > 0
+            Layout.fillWidth: true
+            columns: ordersPage.stackedControls ? 1 : 2
+            columnSpacing: 12
+            rowSpacing: 8
+
+            Flow {
+                objectName: "roleToggleBar"
+                visible: ordersPage.availableRoles.length > 1
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 5
+                Repeater {
+                    model: ordersPage.roles
+                    delegate: tabButton
+                }
+            }
+            Flow {
+                objectName: "filterBar"
+                Layout.fillWidth: ordersPage.stackedControls || ordersPage.availableRoles.length < 2
+                spacing: 5
+                Repeater {
+                    model: [{ key: "all", label: qsTr("All") }, { key: "active", label: qsTr("In progress") },
+                            { key: "completed", label: qsTr("Completed") }, { key: "cancelled", label: qsTr("Closed") }]
+                    delegate: tabButton
+                }
+            }
+        }
+        // Non-blocking escrow action error banner
+        RowLayout {
+            visible: !ordersPage.ordersFailed && ordersPage.escrowMessage.length > 0
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: NeroshopComponents.Style.errorTextColor
+                text: ordersPage.escrowMessage
+            }
+            NeroshopComponents.EscrowButton {
+                compact: true
+                text: qsTr("Dismiss")
+                onClicked: ordersPage.escrowMessage = ""
+            }
+        }
+
+        Item {
+            visible: !User.logged || ordersPage.ordersFailed || ordersPage.filteredCards.length === 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            Column {
+                objectName: "ordersStateCard"
+                anchors.centerIn: parent
+                width: Math.min(parent.width, 460)
+                spacing: 10
+
+                Label {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    font.bold: true
+                    font.pointSize: 13
+                    color: ordersPage.ordersFailed ? NeroshopComponents.Style.errorTextColor : NeroshopComponents.Style.textColor
+                    text: !User.logged ? qsTr("Sign in to view your orders")
+                        : ordersPage.ordersFailed ? qsTr("Could not load orders")
+                        : ordersPage.cards.length === 0 ? qsTr("No orders yet.")
+                        : qsTr("No matching orders")
+                }
+
+                Label {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    font.pointSize: 9.5
+                    color: NeroshopComponents.Style.mutedTextColor
+                    text: !User.logged ? qsTr("Open your wallet to see your purchases, sales, and escrow status.")
+                        : ordersPage.ordersFailed ? qsTr("Could not load orders. Check the wallet and database, then refresh. Do not pay or ship.")
+                        : ordersPage.cards.length === 0 ? qsTr("Orders you place or receive will appear here.")
+                        : qsTr("There are no orders in this status filter.")
+                }
+
+                NeroshopComponents.EscrowButton {
+                    visible: ordersPage.ordersFailed || (User.logged && ordersPage.cards.length > 0 && ordersPage.filteredCards.length === 0)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    highlighted: ordersPage.ordersFailed
+                    compact: true
+                    text: ordersPage.ordersFailed ? qsTr("Refresh") : qsTr("Show all")
+                    Accessible.name: ordersPage.ordersFailed ? qsTr("Refresh orders") : qsTr("Show all orders")
+                    onClicked: {
+                        if (ordersPage.ordersFailed) ordersPage.refresh(true)
+                        else ordersPage.selectedFilter = "all"
+                    }
+                }
+            }
+        }
+
+        // Order cards list backed by a stable ListModel so updates keep scroll and focus intact
         ListView {
             id: cardList
+            objectName: "ordersList"
+            visible: User.logged && !ordersPage.ordersFailed && ordersPage.filteredCards.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: 12
-            model: ordersPage.cards
-            ScrollBar.vertical: ScrollBar {}
+            spacing: 10
+            boundsBehavior: Flickable.StopAtBounds
+            model: cardsModel
+            // Following the first row on insert would scroll a focused button out of view.
+            currentIndex: -1
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             Keys.onPressed: {
                 if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown) return
@@ -597,244 +1033,62 @@ Page {
                 }
             }
 
-            header: Label {
-                width: cardList.width - 14
-                height: text ? implicitHeight + 12 : 0
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: ordersPage.ordersFailed ? qsTr("Could not load orders. Check the wallet and database, then refresh. Do not pay or ship.")
-                                              : ordersPage.escrowMessage
-                color: ordersPage.warnColor
-            }
-            footer: Label {
-                width: cardList.width
-                height: cardList.count ? 0 : implicitHeight + 40
-                verticalAlignment: Text.AlignBottom
-                textFormat: Text.PlainText
-                horizontalAlignment: Text.AlignHCenter
-                text: cardList.count || ordersPage.ordersFailed ? "" : qsTr("No orders yet.")
-                color: ordersPage.subColor
-            }
-            delegate: Rectangle {
+            delegate: NeroshopComponents.OrderCard {
                 id: card
-                objectName: "orderCard"
-                readonly property var row: modelData
-                readonly property var order: row.order
-                readonly property var escrow: row.escrow
-                readonly property string mode: escrow ? escrow.mode : order.payment_option === "Escrow"
-                    ? "2-of-3" : order.payment_option === "Multisig" ? "2-of-2" : qsTr("Direct")
-                readonly property int currentStep: ordersPage.step(row)
-                readonly property bool shipping: !!(order && order.shipping_address)
-                width: cardList.width - 14
-                height: body.implicitHeight + 36
-                onHeightChanged: if (detailsButton.checked)
+                readonly property var row: ordersPage.cardByKey[model.cardKey] || null
+                readonly property var order: row ? row.order : null
+                readonly property var escrow: row ? row.escrow : null
+                readonly property string mode: !row ? "" : escrow ? escrow.mode : order.payment_option === "Escrow"
+                    ? "2-of-3" : order.payment_option === "Multisig" ? "2-of-2" : ""
+                readonly property var meta: row ? row.meta : ({ badge: "", tone: "neutral" })
+                readonly property bool shipping: !!(order && order.role === "seller" && order.shipping_address)
+                readonly property bool autoShip: shipping && !row.duplicate && ordersPage.readyToShip(row)
+                property bool _scrollOnExpand: false
+
+                cardKey: model.cardKey
+                width: cardList.width - (cardList.ScrollBar.vertical.visible ? 12 : 2)
+                onHeightChanged: if (_scrollOnExpand && expanded) {
+                    _scrollOnExpand = false
                     Qt.callLater(cardList.positionViewAtIndex, index, height > cardList.height ? ListView.End : ListView.Contain)
-                radius: 15
-                color: ordersPage.cardColor
+                }
 
-                Column {
-                    id: body
-                    x: 18
-                    y: 18
-                    width: parent.width - 36
-                    spacing: 13
+                titleText: row ? ordersPage.cardTitle(row, detailItems) : ""
+                quantityText: ordersPage.cardQuantity(detailItems)
+                counterpartyText: row ? ordersPage.counterpartyLabel(row) : ""
+                modeText: mode === "2-of-2" ? qsTr("Multisig · 2-of-2") : mode ? qsTr("Escrow · %1").arg(mode)
+                    : order && order.payment_option === "Finalize" ? qsTr("Direct") : ""
+                dateText: row ? ordersPage.shortDate(row) : ""
+                amountText: row ? ordersPage.amount(escrow ? escrow.amount : order.total) + " XMR" : ""
+                statusBadgeText: meta.badge
+                statusTone: meta.tone
+                showSteps: !!mode && (escrow ? escrow.stage !== "declined" && escrow.phase !== "halted"
+                                            : order.signed && !ordersPage.recordedStatus(order))
+                stepLabels: row ? [qsTr("Setup"), qsTr("Deposit"), ordersPage.thirdStep(row), qsTr("Done")] : []
+                currentStep: row ? ordersPage.step(row) : 0
+                stepAlert: !stepCompleted && !!(escrow && (escrow.alarm || escrow.phase === "disputed" || escrow.phase === "ruling" || escrow.hint === "ruling"))
+                stepCompleted: !!(escrow && escrow.finished && escrow.phase === "settled")
+                headlineText: row ? ordersPage.headline(row) : ""
+                noteText: row ? ordersPage.note(row) : ""
+                warningText: row ? row.warning : ""
+                alarmActive: !!(escrow && (escrow.alarm || escrow.error))
+                backupReminder: !!escrow && escrow.role !== "buyer" && primaryBarActions.some(function(a) { return a.verb === "backup" })
+                showPayment: row && !row.duplicate ? (escrow ? ordersPage.addressShown(escrow) : ordersPage.payable(order)) : false
+                paymentAddress: escrow ? escrow.address : (order && order.pay_address ? order.pay_address : "")
+                paymentAmount: !escrow ? (order && order.pay_amount ? order.pay_amount : "")
+                    : (escrow.role === "buyer" && escrow.phase === "awaiting_deposit" ? escrow.amount : "")
+                hasShipping: shipping
+                autoShowShipping: autoShip
+                shippingAddress: order && order.shipping_address ? order.shipping_address : ""
+                actionList: row ? row.actions : []
+                detailItems: row ? ordersPage.cardItems(row) : []
+                detailLines: row ? ordersPage.details(row) : []
+                expanded: row ? ordersPage.isCardExpanded(row) : false
 
-                    GridLayout {
-                        id: summary
-                        width: parent.width
-                        columnSpacing: 10
-                        columns: width < title.implicitWidth + columnSpacing + total.implicitWidth ? 1 : 2
-                        Column {
-                            Layout.fillWidth: true
-                            spacing: 4
-                            Label {
-                                id: title
-                                objectName: "orderTitle"
-                                width: parent.width
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                text: qsTr("Order #%1").arg((card.order ? card.order.id : card.escrow.title).slice(0, 8))
-                                color: ordersPage.textColor
-                                font.pixelSize: 16
-                                font.bold: true
-                            }
-                            Label {
-                                width: parent.width
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                text: (card.row.role === "buyer" ? qsTr("Buyer") : card.row.role === "seller" ? qsTr("Seller") : qsTr("Arbiter"))
-                                    + "  ·  " + card.mode
-                                    + (card.row.role === "buyer" ? "" : qsTr("  ·  Buyer …%1").arg(card.row.ref.slice(-6)))
-                                color: ordersPage.subColor
-                                font.pixelSize: 14
-                            }
-                        }
-                        Label {
-                            id: total
-                            Layout.fillWidth: summary.columns === 1
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            objectName: "orderAmount"
-                            text: ordersPage.amount(card.escrow ? card.escrow.amount : card.order.total) + " XMR"
-                            horizontalAlignment: summary.columns === 1 ? Text.AlignLeft : Text.AlignRight
-                            color: ordersPage.textColor
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-                    }
-
-                    RowLayout {
-                        id: steps
-                        readonly property bool compact: width < 400
-                        visible: card.mode !== qsTr("Direct")
-                        width: parent.width
-                        spacing: 8
-                        Repeater {
-                            model: [qsTr("Open"), qsTr("Pay"), ordersPage.thirdStep(card.escrow), qsTr("Done")]
-                            GridLayout {
-                                readonly property bool current: index === card.currentStep
-                                Accessible.role: Accessible.StaticText
-                                Accessible.name: current ? qsTr("Current step: %1").arg(modelData) : modelData
-                                Layout.fillWidth: steps.compact || index > 0
-                                columns: steps.compact ? 1 : 3
-                                columnSpacing: 6
-                                Rectangle {
-                                    visible: index > 0 && !steps.compact
-                                    Layout.fillWidth: true
-                                    Layout.rightMargin: 2
-                                    height: 2
-                                    color: index <= card.currentStep ? ordersPage.accentColor : ordersPage.lineColor
-                                }
-                                Rectangle {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    implicitWidth: Math.max(20, marker.implicitHeight + 2)
-                                    implicitHeight: implicitWidth
-                                    radius: width / 2
-                                    color: index <= card.currentStep ? ordersPage.accentColor : "transparent"
-                                    border.color: index <= card.currentStep ? color : ordersPage.lineColor
-                                    Label {
-                                        id: marker
-                                        anchors.centerIn: parent
-                                        textFormat: Text.PlainText
-                                        text: index < card.currentStep ? "✓" : index + 1
-                                        color: index <= card.currentStep ? ordersPage.cardColor : ordersPage.subColor
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                    }
-                                }
-                                Label {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    textFormat: Text.PlainText
-                                    text: modelData
-                                    color: parent.current ? ordersPage.accentColor : ordersPage.subColor
-                                    font.pixelSize: 14
-                                    font.bold: parent.current
-                                }
-                            }
-                        }
-                    }
-
-                    Label {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                        text: ordersPage.headline(card.row)
-                        color: ordersPage.textColor
-                        font.pixelSize: 18
-                        font.bold: true
-                    }
-                    Label {
-                        visible: text.length > 0
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                        text: ordersPage.note(card.row)
-                        color: ordersPage.subColor
-                        font.pixelSize: 15
-                    }
-                    Label {
-                        visible: text.length > 0
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                        text: ordersPage.warning(card.row)
-                        color: ordersPage.warnColor
-                        font.pixelSize: 15
-                    }
-                    Column {
-                        width: parent.width
-                        visible: card.shipping && (detailsButton.checked || card.order.direct === "paid"
-                            || ordersPage.canShip(card.escrow))
-                        spacing: 3
-                        Label {
-                            textFormat: Text.PlainText
-                            text: qsTr("Shipping address")
-                            color: ordersPage.subColor
-                            font.pixelSize: 14
-                        }
-                        TextEdit {
-                            width: parent.width
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            textFormat: TextEdit.PlainText
-                            text: card.order && card.order.shipping_address || ""
-                            color: ordersPage.textColor
-                            font.pixelSize: 15
-                            Accessible.name: qsTr("Shipping address")
-                        }
-                    }
-                    Loader {
-                        width: parent.width
-                        active: card.escrow ? ordersPage.addressShown(card.escrow) : ordersPage.payable(card.order)
-                        visible: active
-                        sourceComponent: NeroshopComponents.EscrowPayment {
-                            address: card.escrow ? card.escrow.address : card.order.pay_address
-                            amount: !card.escrow ? card.order.pay_amount
-                                : card.escrow.role === "buyer" && card.escrow.phase === "awaiting_deposit" ? card.escrow.amount : ""
-                        }
-                    }
-
-                    Flow {
-                        width: parent.width
-                        spacing: 8
-                        Repeater {
-                            model: ordersPage.actions(card.row)
-                            NeroshopComponents.EscrowButton {
-                                text: modelData.text
-                                highlighted: modelData.primary
-                                Accessible.description: modelData.verb === "backup" ? qsTr("Back up the escrow wallet for this order") : ""
-                                onClicked: ordersPage.perform(card.row, modelData.verb)
-                            }
-                        }
-                        NeroshopComponents.EscrowButton {
-                            id: detailsButton
-                            text: qsTr("Details")
-                            checkable: true
-                            Accessible.description: checked ? qsTr("Hide order details") : qsTr("Show order details")
-                        }
-                    }
-                    Column {
-                        visible: detailsButton.checked
-                        width: parent.width
-                        spacing: 7
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: ordersPage.lineColor
-                        }
-                        Repeater {
-                            model: detailsButton.checked ? ordersPage.details(card.row) : []
-                            Label {
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                textFormat: Text.PlainText
-                                text: modelData
-                                color: ordersPage.subColor
-                                font.pixelSize: 14
-                            }
-                        }
-                    }
+                onActionRequested: if (row) ordersPage.perform(row, verb)
+                onExpandedToggled: {
+                    if (!row) return
+                    _scrollOnExpand = nowExpanded
+                    ordersPage.toggleCardExpanded(row, nowExpanded)
                 }
             }
         }

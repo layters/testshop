@@ -1,3 +1,5 @@
 singleton Style 1.0 Style.qml
 EscrowButton 1.0 EscrowButton.qml
 EscrowPayment 1.0 EscrowPayment.qml
+OrderCard 1.0 OrderCard.qml
+OrderStepBar 1.0 OrderStepBar.qml

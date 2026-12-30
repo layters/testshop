@@ -4,8 +4,11 @@ import "."
 
 // Load only when the address can be shown. An empty amount means that sending
 // the full order amount would be wrong (for example, after a partial payment).
-Row {
+Grid {
     id: payment
+    columns: width < 400 ? 1 : 2
+    horizontalItemAlignment: Grid.AlignHCenter
+    verticalItemAlignment: Grid.AlignVCenter
     property string address
     property string amount
     spacing: 10
@@ -17,8 +20,7 @@ Row {
     }
 
     Column {
-        width: payment.width - code.width - payment.spacing
-        anchors.verticalCenter: parent.verticalCenter
+        width: payment.columns === 1 ? payment.width : payment.width - code.width - payment.spacing
         spacing: 12
 
         TextArea {
@@ -49,7 +51,8 @@ Row {
                 model: [qsTr("Copy address"), qsTr("Copy amount")]
                 EscrowButton {
                     visible: index === 0 || payment.amount.length > 0
-                    width: Math.max(120, implicitWidth)
+                    compact: true
+                    width: Math.min(parent.width, Math.max(110, implicitWidth))
                     text: copied.running && copied.buttonIndex === index ? qsTr("Copied") : modelData
                     Accessible.name: modelData
                     onClicked: {
@@ -68,7 +71,6 @@ Row {
         id: code
         width: 135
         height: width
-        anchors.verticalCenter: parent.verticalCenter
         radius: 6
         color: "white"
         Image {
