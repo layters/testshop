@@ -363,7 +363,7 @@ Item {
                         x: expirationIcon.visible ? (actionsColumn.x + (actionsColumn.width - (this.width + editIcon.width + 10 + expirationIcon.width + 10)) / 2) : (actionsColumn.x + (actionsColumn.width - (this.width + editIcon.width + 10)) / 2)
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.trashCan)
-                        color: NeroshopComponents.Style.darkTheme ? "#ff9996" : "#a52525"
+                        color: NeroshopComponents.Style.darkTheme ? "#ff5252" : "#c3152c"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pointSize: 16
@@ -399,8 +399,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.pencil)
                         color: NeroshopComponents.Style.darkTheme
-                               ? (editIcon.activated ? "#ffd655" : "#d5ccdf")
-                               : (editIcon.activated ? "#764c00" : "#55505b")
+                               ? (editIcon.activated ? "#ffc60d" : "#b385ff")
+                               : (editIcon.activated ? "#764c00" : "#6333c6")
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pointSize: 16
@@ -444,7 +444,7 @@ Item {
                         x: /*!editIcon.visible ? (removeButton.x + removeButton.width + 10) : */(editIcon.x + editIcon.width + 10)
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr(FontAwesome.clock)
-                        color: "royalblue"
+                        color: NeroshopComponents.Style.darkTheme ? "#52b5ff" : "#0057bb"
                         font.bold: true
                         font.family: FontAwesome.fontFamily
                         font.pointSize: 16
