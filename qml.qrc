@@ -10,6 +10,8 @@
         <file>qml/components/CheckBox.qml</file>
         <file>qml/components/ComboBox.qml</file>
         <file>qml/components/CurrencyExchangeRates.qml</file>
+        <file>qml/components/EscrowButton.qml</file>
+        <file>qml/components/EscrowPayment.qml</file>
         <file>qml/components/FilterBox.qml</file>
         <file>qml/components/Hint.qml</file>
         <file>qml/components/InventoryFilter.qml</file>

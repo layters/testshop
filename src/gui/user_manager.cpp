@@ -1,10 +1,20 @@
 #include "user_manager.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
 
+#include <ctime> // std::time
+
+#include "../core/market/order_store.hpp"
 #include "../core/market/cart.hpp"
 #include "../core/market/category.hpp"
+#include "../core/market/escrow_session_adapter.hpp"
+#include "../core/market/escrow_text.hpp"
 #include "../core/database/database.hpp"
+#include "../core/market/order_seal.hpp"
+#include "../core/wallet/monero/signature.hpp"
+#include "../core/wallet/wallet.hpp"
+#include "../neroshop_config.hpp"
 #include "../core/protocol/transport/client.hpp"
 #include "../core/tools/logger.hpp"
 #include "enum_wrapper.hpp"
@@ -14,9 +24,14 @@ neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
 {
     // Should user not be initialized until they are logged in or?
     ////user = std::make_unique<neroshop::Seller>();
+    connect(this, &UserManager::userLogged, this, [this] { startEscrow(); });
+    if(QCoreApplication * app = QCoreApplication::instance()) {
+        connect(app, &QCoreApplication::aboutToQuit, this, [this] { stopEscrow(); });
+    }
 }
 
 neroshop::UserManager::~UserManager() {
+    stopEscrow();
 #ifdef NEROSHOP_DEBUG
     std::cout << "user manager deleted\n";
 #endif
@@ -256,10 +271,329 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //void removeFromCart(const QString& listing_key, int quantity) {}
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-Q_INVOKABLE void neroshop::UserManager::createOrder(const QString& shipping_address) {
+QVariantList neroshop::UserManager::getOrders() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
-    _user->create_order(shipping_address.toStdString());
+    const std::string user_id = _user->get_id();
+    QVariantList orders;
+    const auto verify = [&](const std::string& message, const std::string& address, const std::string& signature) {
+        return verifySpendKey(message, address, signature);
+    };
+    db::Sqlite3 * client_database = neroshop::get_client_database();
+    const auto confirmed = confirmed_orders(client_database->get_handle(), user_id);
+    const auto add = [&](const std::string& value, const QString& role) {
+        const nlohmann::json order = nlohmann::json::parse(value, nullptr, false);
+        if(!order.is_object() || order.value("metadata", "") != "order" || !order.contains("items") || !order["items"].is_array() || order["items"].empty()) return;
+        try {
+            const std::string seller_id = order["items"][0].at("seller_id").get<std::string>();
+            const std::string customer_id = order.at("customer_id").get<std::string>();
+            if((role == "seller" ? seller_id : customer_id) != user_id) return;
+            const order_seal::Status signature = order_seal::check(order, verify);
+            if(signature == order_seal::Status::Invalid || !order_seal::has_usual_labels(order)) return; // altered or forged
+            QVariantMap object;
+            object.insert("id", QString::fromStdString(order.at("id").get<std::string>()));
+            object.insert("role", role);
+            // The buyer wrote the status. It never changes afterwards, so to the seller an order that says "Paid" is just new
+            object.insert("status", role == "seller" ? QString("New") : QString::fromStdString(order.at("status").get<std::string>()));
+            object.insert("created_at", QString::fromStdString(order.at("created_at").get<std::string>()));
+            const QString total = signature == order_seal::Status::Signed
+                ? QString::fromStdString(order_seal::format_piconero(order.at("total_piconero").get<uint64_t>()))
+                : QString::number(order.at("total").get<double>(), 'f', 12); // unsigned legacy order
+            object.insert("total", total);
+            object.insert("signed", signature == order_seal::Status::Signed);
+            if(role == "seller") {
+                const auto notes = order_seal::open_notes(order, _user->get_private_key());
+                object.insert("shipping_address", notes ? QString::fromStdString(*notes) : QString());
+            }
+            const std::string payment_option = order.at("payment_option").get<std::string>();
+            object.insert("payment_option", QString::fromStdString(payment_option));
+            if(payment_option == "Finalize" && signature == order_seal::Status::Signed) {
+                // Direct payment. The seller's id is their Monero address, createOrder() checked that they signed
+                // the listing with it, and the buyer's signature protects it since.
+                // A buyer is not shown how to pay until the order is known to have been sent
+                if(role == "buyer" && !confirmed.count(order.at("id").get<std::string>())) {
+                    object.insert("unconfirmed", true);
+                } else {
+                    object.insert("pay_amount", total);
+                    if(role == "buyer") object.insert("pay_address", QString::fromStdString(seller_id));
+                }
+            }
+            object.insert("seller_id", QString::fromStdString(seller_id));
+            object.insert("customer_id", QString::fromStdString(customer_id));
+            orders.append(object);
+        } catch(const std::exception&) {} // malformed order from the network
+    };
+
+    // Purchases are kept locally
+    sqlite3_stmt * stmt = nullptr;
+    if(client_database->table_exists("my_order") &&
+        sqlite3_prepare_v2(client_database->get_handle(), "SELECT value FROM my_order WHERE user_id = ?1;", -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+        while(sqlite3_step(stmt) == SQLITE_ROW) add(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)), "buyer");
+    }
+    sqlite3_finalize(stmt);
+    stmt = nullptr;
+
+    // Sales are found through the DHT mapping from seller id to order keys
+    db::Sqlite3 * database = neroshop::get_database();
+    if(!database) throw std::runtime_error("database is NULL");
+    if(sqlite3_prepare_v2(database->get_handle(), "SELECT DISTINCT key FROM mappings WHERE search_term = ?1 AND content = 'order';", -1, &stmt, nullptr) != SQLITE_OK) {
+        return orders;
+    }
+    sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+    std::vector<std::string> keys;
+    while(sqlite3_step(stmt) == SQLITE_ROW) keys.emplace_back(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
+    sqlite3_finalize(stmt);
+    Client * client = Client::get_main_client();
+    const auto get = [client](const std::string& key) -> std::string {
+        if (const std::string late = client->take_late_value(key); !late.empty()) return late; // orders never change
+        std::vector<uint8_t> response;
+        client->get(key, response);
+        #if defined(NEROSHOP_USE_PROTOBUF)
+        neroshop::DhtMessage resp_msg;
+        if (response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || resp_msg.has_error()) return "";
+        const auto& data_map = resp_msg.response().response().data();
+        const auto it = data_map.find("value");
+        if (it != data_map.end()) return it->second;
+        #endif
+        return "";
+    };
+    // This runs on the GUI thread. What does not fit into the time is there after the next refresh
+    for(const auto& [key, value] : order_inbox.collect(keys, get, std::chrono::seconds(2))) add(value, "seller");
+    return orders;
+}
+//----------------------------------------------------------------
+void neroshop::UserManager::startEscrow() {
+    stopEscrow(); // another account may have logged in
+    if (!_user) return;
+    try {
+        // Switched off or with a broken settings file, escrows that exist still have to be finished
+        const std::string path = neroshop::get_default_database_path() + "/escrow.db"; // its own file and connection
+        const bool enabled = experimental_escrow_enabled();
+        if (!enabled && !has_stored_escrows(path, _user->get_id())) return;
+        auto identity = std::make_shared<UserEscrowIdentity>(*_user);
+        const EscrowArbiter arbiter = configured_escrow_arbiter();
+        const monero::monero_wallet_full * wallet = _user->get_wallet()->get_monero_wallet();
+        if(!wallet) throw std::runtime_error("no wallet is open");
+        const EscrowSessionFactory sessions = default_escrow_session_factory(*wallet, neroshop::get_default_config_path() + "/escrow");
+        const auto build = [identity, arbiter, path, sessions, enabled]() -> std::shared_ptr<EscrowController> {
+            struct State {
+                std::shared_ptr<UserEscrowIdentity> identity;
+                DhtEscrowTransport transport;
+                sqlite3 * database = nullptr;
+                std::unique_ptr<EscrowController> controller;
+                ~State() { controller.reset(); sqlite3_close(database); }
+            };
+            auto state = std::make_shared<State>();
+            state->identity = identity;
+            state->transport.set_order_verifier([identity](const std::string& message, const std::string& address, const std::string& signature) {
+                return identity->verify(message, address, signature);
+            });
+            state->database = open_escrow_database(path);
+            state->controller = std::make_unique<EscrowController>(state->database, *state->identity, state->transport,
+                sessions, enabled, arbiter);
+            return std::shared_ptr<EscrowController>(state, state->controller.get());
+        };
+        escrow_worker = std::make_unique<EscrowWorker>(build, [this] {
+            QMetaObject::invokeMethod(this, [this] { emit escrowsChanged(); }, Qt::QueuedConnection);
+        });
+    } catch (const std::exception& e) {
+        log_error("escrow: {}", e.what());
+    }
+}
+//----------------------------------------------------------------
+void neroshop::UserManager::stopEscrow() {
+    escrow_worker.reset();
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::isEscrowEnabled() const {
+    return _user && experimental_escrow_enabled();
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::isEscrowActive() const {
+    return static_cast<bool>(escrow_worker);
+}
+//----------------------------------------------------------------
+void neroshop::UserManager::refreshEscrows() {
+    if (escrow_worker) escrow_worker->refresh();
+}
+//----------------------------------------------------------------
+QVariantList neroshop::UserManager::getEscrows() const {
+    QVariantList list;
+    if (!escrow_worker) return list;
+    const EscrowSnapshot snapshot = escrow_worker->snapshot();
+    for (const auto& record : snapshot.records) {
+        const auto error = snapshot.errors.find(record.ref);
+        QVariantMap object;
+        object.insert("order_id", QString::fromStdString(record.ref)); // what the escrow functions take, names the buyer too
+        QString title = QString::fromStdString(record.terms.order_id); // for people, the reference is too long
+        if (record.role != EscrowRole::Buyer) title += "  |  buyer " + QString::fromStdString(record.terms.buyer_id.substr(0, 8));
+        object.insert("title", title);
+        object.insert("role", record.role == EscrowRole::Buyer ? "buyer" : (record.role == EscrowRole::Seller ? "seller" : "arbiter"));
+        object.insert("mode", record.terms.mode == EscrowMode::TwoOfTwo ? "2-of-2" : "2-of-3");
+        object.insert("amount", QString::fromStdString(order_seal::format_piconero(record.terms.amount)));
+        object.insert("arbiter_id", QString::fromStdString(record.terms.arbiter_id));
+        object.insert("arbiter_fee", QString::fromStdString(order_seal::format_piconero(record.terms.arbiter_fee)));
+        object.insert("arbiter_fee_always", record.arbiter_fee_always);
+        // For an order that was paid in full, before the network fee
+        const auto receives = [&](EscrowPath path, EscrowRole winner) {
+            return QString::fromStdString(order_seal::format_piconero(escrow_payouts(record.terms, path, winner, record.terms.amount, record.arbiter_fee_always)[0].amount));
+        };
+        object.insert("release_amount", receives(EscrowPath::Release, EscrowRole::Seller));
+        object.insert("refund_amount", receives(EscrowPath::Refund, EscrowRole::Buyer));
+        object.insert("ruling_amount", receives(EscrowPath::Ruling, EscrowRole::Buyer)); // the same for the seller
+        object.insert("stage", QString::fromStdString(record.stage));
+        object.insert("state", QString::fromStdString(record.status.state));
+        object.insert("address", QString::fromStdString(record.status.address));
+        object.insert("alarm", QString::fromStdString(escrow_text::explain(record.status.alarm)));
+        object.insert("error", QString::fromStdString(escrow_text::explain(error != snapshot.errors.end() ? error->second : record.error)));
+        object.insert("notice", QString::fromStdString(escrow_text::explain_notice(record.status.notice)));
+        object.insert("needs_confirmation", record.status.needs_confirmation);
+        object.insert("phase", QString::fromStdString(record.status.phase));
+        object.insert("hint", QString::fromStdString(record.status.hint));
+        QVariantList actions;
+        for(const auto& action : record.status.actions) actions.append(QString::fromStdString(action));
+        object.insert("actions", actions);
+        object.insert("finished", record.finished);
+        object.insert("pending", snapshot.pending.count(record.ref) > 0);
+        list.append(object);
+    }
+    return list;
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::isEscrowPending(const QString& order_id) const {
+    return escrow_worker && escrow_worker->snapshot().pending.count(order_id.toStdString()) > 0;
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowError(const QString& order_id) const {
+    if (!escrow_worker) return "";
+    const EscrowSnapshot snapshot = escrow_worker->snapshot();
+    const auto it = snapshot.errors.find(order_id.toStdString());
+    return it != snapshot.errors.end() ? QString::fromStdString(escrow_text::explain(it->second)) : QString();
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::submitEscrow(const QString& order_id, EscrowWorker::Action action) {
+    if (!escrow_worker) return "Escrow is turned off, so nothing was sent.";
+    return escrow_worker->submit(order_id.toStdString(), std::move(action)) ? "" : "Still working on your last action. Wait a moment.";
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowOpen(const QString& order_id) {
+    if (!_user) return "You are not logged in. Log in and try again.";
+    // Purchases are stored locally, so this does not touch the network
+    nlohmann::json order;
+    sqlite3_stmt * stmt = nullptr;
+    const std::string user_id = _user->get_id();
+    db::Sqlite3 * database = neroshop::get_client_database();
+    if(database->table_exists("my_order") &&
+        sqlite3_prepare_v2(database->get_handle(), "SELECT value FROM my_order WHERE user_id = ?1;", -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+        while(sqlite3_step(stmt) == SQLITE_ROW) {
+            auto value = nlohmann::json::parse(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)), nullptr, false);
+            if(value.is_object() && value.value("id", "") == order_id.toStdString()) order = value;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (order.is_null()) return "This order was not found on this computer, so escrow was not opened.";
+    try {
+        const std::string option = order.at("payment_option").get<std::string>();
+        if (option != "Escrow" && option != "Multisig") return "This order does not use escrow.";
+        if (!order.contains("signature")) return "This order is too old for escrow. Do not pay through it, place a new order.";
+        const uint64_t amount = order.at("total_piconero").get<uint64_t>();
+        if (amount == 0) return "This order has no total, so escrow was not opened. Place a new order.";
+        const std::string seller_id = order.at("items").at(0).at("seller_id").get<std::string>();
+        const EscrowMode mode = option == "Escrow" ? EscrowMode::TwoOfThree : EscrowMode::TwoOfTwo;
+        const EscrowArbiter arbiter = configured_escrow_arbiter();
+        const std::string id = order_id.toStdString();
+        const int64_t created_at = std::time(nullptr);
+        return submitEscrow(order_id, [=](EscrowController& c) {
+            return c.offer(id, amount, mode, seller_id, arbiter, created_at);
+        });
+    } catch (const std::exception&) {
+        return "The saved order is damaged, so escrow was not opened. Place a new order.";
+    }
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::confirmOrder(const QString& order_id) {
+    if (!_user) return false;
+    const std::string id = order_id.toStdString(), user_id = _user->get_id();
+    db::Sqlite3 * database = neroshop::get_client_database();
+    return confirm_order(database, id, user_id) && confirmed_orders(database->get_handle(), user_id).count(id);
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowAccept(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.accept(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowDecline(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.decline(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowApproveRelease(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.approve_release(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowRequestRefund(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.request_refund(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowOpenDispute(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.open_dispute(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowConfirmRuling(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.confirm_ruling(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowCancelAttempt(const QString& order_id) {
+    return submitEscrow(order_id, [id = order_id.toStdString()](EscrowController& c) { return c.cancel_attempt(id); });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowBackup(const QString& order_id) {
+    return submitEscrow(order_id, [this, order_id](EscrowController& c) {
+        std::string seed;
+        const std::string error = c.backup_seed(order_id.toStdString(), seed);
+        if(error.empty()) QMetaObject::invokeMethod(this, [this, order_id, text = QString::fromStdString(seed)] { emit escrowBackupReady(order_id, text); }, Qt::QueuedConnection);
+        return error;
+    });
+}
+//----------------------------------------------------------------
+QString neroshop::UserManager::escrowRuleDispute(const QString& order_id, bool buyer_wins) {
+    const EscrowRole winner = buyer_wins ? EscrowRole::Buyer : EscrowRole::Seller;
+    return submitEscrow(order_id, [id = order_id.toStdString(), winner](EscrowController& c) { return c.rule_dispute(id, winner); });
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const {
+    return is_signed_by(*_user->get_wallet()->get_monero_wallet(), monero_utils::is_valid_address, message, address, signature);
+}
+//----------------------------------------------------------------
+neroshop::PaymentChoice neroshop::UserManager::paymentChoice() const {
+    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    const EscrowArbiter arbiter = configured_escrow_arbiter();
+    return Order::get_payment_choice(*_user->get_cart(), [this](const std::string& message, const std::string& address, const std::string& signature) {
+        return verifySpendKey(message, address, signature);
+    }, !arbiter.id.empty() && !arbiter.fee_address.empty());
+}
+//----------------------------------------------------------------
+QVariantMap neroshop::UserManager::getPaymentChoice() const {
+    const PaymentChoice choice = paymentChoice();
+    QVariantMap refused, object;
+    for (const auto& [option, reason] : choice.refused) refused.insert(QString::fromStdString(get_payment_option_as_string(option)), QString::fromStdString(reason));
+    object.insert("refused", refused);
+    object.insert("problem", QString::fromStdString(choice.problem));
+    return object;
+}
+//----------------------------------------------------------------
+Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) {
+    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+    if (_user->get_cart()->is_empty()) return "Your cart is empty.";
+    const auto option = static_cast<PaymentOption>(payment_option);
+    if (!experimental_escrow_enabled() && option != PaymentOption::Finalize)
+        return "Enable escrow in Settings, then sign in again.";
+    const PaymentChoice choice = paymentChoice(); // Check the listings again in case the page is stale.
+    if (!choice.problem.empty()) return QString::fromStdString(choice.problem);
+    if (!choice.allows(option)) return "A seller in your cart does not accept this payment option. Choose another one.";
+    _user->create_order(shipping_address.toStdString(), option, choice.listings);
     emit cartQuantityChanged();
+    return _user->get_cart()->is_empty() ? "" : "The order could not be placed completely. Look at your orders before you try again.";
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -775,7 +1109,9 @@ QVariantList neroshop::UserManager::getMessages() const {
                 message_object.insert("recipient_id", QString::fromStdString(value_obj["recipient_id"].get<std::string>()));
                 message_object.insert("timestamp", QString::fromStdString(value_obj["timestamp"].get<std::string>()));
                 std::string signature = value_obj["signature"].get<std::string>();
-                auto verified = _user->get_wallet()->get_monero_wallet()->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
+                const auto * wallet = _user->get_wallet()->get_monero_wallet();
+                const bool verified = monero_utils::is_valid_address(message_decrypted.second, wallet->get_network_type())
+                    && wallet->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
                 message_object.insert("verified", verified);
             }
             if(message_object.isEmpty()) continue; // the answer had no value
