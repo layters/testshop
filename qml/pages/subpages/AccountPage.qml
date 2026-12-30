@@ -7,6 +7,8 @@ import Qt.labs.platform 1.1 as Platform // FileDialog, StandardPaths
 
 import FontAwesome 1.0
 
+import neroshop.ListingsModel 1.0
+
 import "../../components" as NeroshopComponents
 
 Page {
@@ -15,13 +17,19 @@ Page {
         color: "transparent"
     }
     property string userId: User.logged ? User.getId() : ""
-    property var userModel: User.logged ? Backend.getUser(userId) : ({}) // empty if the account can't be found on the network
-    property var ratingsModel: User.logged ? Backend.getSellerRatings(userId) : []
+    property var userModel: ({}) // empty until the account is found on the network
+    readonly property var ratingsModel: seller.ratings
     property int ratingsCount: Backend.getSellerRatingsCount(ratingsModel)
     property date createdAt: new Date(userModel.hasOwnProperty("created_at") ? userModel.created_at : NaN)
     property int accountAge: isNaN(createdAt.getTime()) ? -1 : Math.max(0, Backend.getAccountAge(userModel)) // in days
 
     property var reviews: User.logged ? User.getWrittenRatings() : []
+
+    SellerProfile { // loads the account and its ratings in the background
+        id: seller
+        sellerId: accountPage.userId
+        onUserChanged: if (user.key) accountPage.userModel = user
+    }
 
     property string textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
     property string secondaryTextColor: (NeroshopComponents.Style.darkTheme) ? "#d0d0d0" : "#464646"
@@ -39,7 +47,7 @@ Page {
     }
     function openProduct(listing) {
         navBar.uncheckAllButtons()
-        pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": listing, "starModel": Backend.getProductRatings(listing.listing_uuid) })
+        pageStack.pushPageWithProperties("qrc:/qml/pages/ProductPage.qml", { "model": listing })
     }
     function openUser(id) {
         navBar.uncheckAllButtons()
@@ -58,8 +66,9 @@ Page {
     }
     function savePicture() {
         const removed = picture.newSource == ""
-        if (!Backend.changeAvatar(User, Backend.urlToLocalFile(picture.newSource))) return showMessage(qsTr("The picture could not be saved. Please try again"))
-        userModel = Backend.getUser(userId)
+        const changed = Backend.changeAvatar(User, userModel, Backend.urlToLocalFile(picture.newSource))
+        if (!changed.key) return showMessage(qsTr("The picture could not be saved. Please try again"))
+        userModel = changed
         picture.changed = false
         toast.showNotification(removed ? qsTr("Picture removed") : qsTr("Picture saved"))
     }
@@ -271,7 +280,7 @@ Page {
                             property url broken: "" // could not be loaded
                             property string identicon: accountPage.userId ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(accountPage.userId) : ""
                             anchors.fill: parent
-                            property url savedSource: !accountPage.userModel.hasOwnProperty("avatar") ? identicon : "image://avatar?id=%1&image_id=%2".arg(accountPage.userModel.key).arg(accountPage.userModel.avatar.name)
+                            property url savedSource: !accountPage.userModel.key ? "" : !accountPage.userModel.hasOwnProperty("avatar") ? identicon : "image://avatar?id=%1&image_id=%2".arg(accountPage.userModel.key).arg(accountPage.userModel.avatar.name)
                             source: changed && newSource != "" ? newSource : (changed || savedSource == broken) ? identicon : savedSource
                             fillMode: Image.PreserveAspectCrop
                             mipmap: true
@@ -294,7 +303,7 @@ Page {
                             Accessible.name: text
                             property bool hasName: accountPage.userModel.hasOwnProperty("display_name") && accountPage.userModel.display_name.length > 0
                             Layout.fillWidth: true
-                            text: hasName ? accountPage.userModel.display_name : qsTr("No display name")
+                            text: hasName ? accountPage.userModel.display_name : accountPage.userModel.key ? qsTr("No display name") : ""
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.pixelSize: 24

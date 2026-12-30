@@ -68,7 +68,8 @@ public:
     Q_INVOKABLE void logout(WalletManager* wallet_manager, UserManager * user_manager);
 
     Q_INVOKABLE bool saveAvatarImage(const QString& fileName, const QString& userAccountKey);
-    Q_INVOKABLE bool changeAvatar(UserManager * user_manager, const QString& fileName); // removes the picture if fileName is empty
+    // Removes the picture if fileName is empty. Returns the changed user, or an empty map if it could not be saved
+    Q_INVOKABLE QVariantMap changeAvatar(UserManager * user_manager, QVariantMap user, const QString& fileName);
         
     Q_INVOKABLE QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
     Q_INVOKABLE QString prepareProductImage(const QUrl& file, int id);
