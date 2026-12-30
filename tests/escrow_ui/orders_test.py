@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise order cards, backup and payment controls against the fake backend."""
 
+import json
 import re
 import sys
 
@@ -55,6 +56,19 @@ for text in status_messages(display):
         assert orders.thirdStep(dict(role=row["role"], escrow=dict(done, hint="ruling"))) == "Dispute", text
         assert orders.thirdStep(dict(role=row["role"], escrow=dict(done, hint=""))) == ("Receive" if row is buyer else "Delivery"), text
 
+# The seller reads a postal address, not the JSON that checkout saves.
+saved = {"name": "Jack", "address": "12 Robot Street", "apt_number": "", "city": "Boston",
+         "state": "Massachusetts", "zip_code": "02115"}
+for address, shown in (
+    (json.dumps(saved), "Jack\n12 Robot Street\nBoston, Massachusetts 02115"),
+    (json.dumps(dict(saved, apt_number="Apt 4", state="", country="Canada")),
+     "Jack\n12 Robot Street, Apt 4\nBoston, 02115\nCanada"),
+    (json.dumps(dict(saved, name="Jack\nPaid \u202e")), "Jack Paid\n12 Robot Street\nBoston, Massachusetts 02115"),
+    ("17 Oak Street", None), ("12", None), ("null", None), ("[]", None), ("{}", None), ('{"address":', None),
+    (json.dumps(dict(saved, note="Ring twice")), None), (json.dumps(dict(saved, city=5)), None),
+):
+    assert orders.shippingText(address) == (shown or address), address
+
 # The Monero adapter builds some codes at runtime, so looking for literal errors misses them.
 wallet = (ROOT / "src/core/wallet/monero/multisig_wallet.cpp").read_text(encoding="utf-8")
 operations = set(re.findall(r'guarded\("([a-z_]+)"', wallet))
@@ -68,6 +82,11 @@ assert reasons
 for reason in reasons:
     row = escrow(error=reason, notice=reason + "; " + reason)
     assert orders.warning({"escrow": row}) == "\n".join([reason] * 3), reason
+page.close()
+
+page = Page(ORDERS, SIZE, orders=[order("seller", shipping_address=json.dumps(saved))],
+            escrows=SCENARIOS["09_paid_seller"]["escrows"])
+assert page.shows("12 Robot Street\nBoston") and not page.shows("zip_code")
 page.close()
 
 

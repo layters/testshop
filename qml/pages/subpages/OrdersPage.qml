@@ -494,6 +494,21 @@ Page {
         const raw = c.order && c.order.created_at ? String(c.order.created_at) : ""
         return raw.length >= 10 ? raw.slice(0, 10) : raw
     }
+    // Checkout saves the address as JSON. Show anything unexpected exactly as it was sent.
+    function shippingText(raw) {
+        const known = ["name", "address", "apt_number", "city", "state", "zip_code", "country"]
+        let a = null
+        try { a = JSON.parse(raw) } catch (_) { return raw }
+        if (!a || typeof a !== "object" || Array.isArray(a)) return raw
+        for (const key of Object.keys(a)) {
+            if (known.indexOf(key) < 0 || typeof a[key] !== "string") return raw
+            a[key] = a[key].replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ").trim()
+        }
+        if (!a.address) return raw
+        const join = function(parts, gap) { return parts.filter(Boolean).join(gap) }
+        return join([a.name, join([a.address, a.apt_number], ", "),
+                     join([a.city, join([a.state, a.zip_code], " ")], ", "), a.country], "\n")
+    }
     function cardItems(c) {
         const items = c.order && c.order.items
         if (!Array.isArray(items)) return []
@@ -1101,7 +1116,7 @@ Page {
                     : (escrow.role === "buyer" && escrow.phase === "awaiting_deposit" ? escrow.amount : "")
                 hasShipping: shipping
                 autoShowShipping: autoShip
-                shippingAddress: order && order.shipping_address ? order.shipping_address : ""
+                shippingAddress: shipping ? ordersPage.shippingText(order.shipping_address) : ""
                 actionList: row ? row.actions : []
                 detailItems: row ? ordersPage.cardItems(row) : []
                 detailLines: row ? ordersPage.details(row) : []
