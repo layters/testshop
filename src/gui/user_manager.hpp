@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QFutureWatcher>
 #include <map>
+#include <tuple>
 #include <QString>
 #include <QVariant>
 #endif
@@ -146,8 +147,9 @@ private:
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
     void startEscrow(EscrowSnapshot previous = {}); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
-    using OrderNames = std::map<std::pair<std::string, std::string>, std::string>;
-    static OrderNames readOrderNames(const std::string& path, OrderNames names);
+    // Listing, seller, buyer and order. Sales only use the listing cache.
+    using OrderNames = std::map<std::tuple<std::string, std::string, std::string, std::string>, std::string>;
+    static OrderNames readOrderNames(const std::string& directory, OrderNames names);
     mutable OrderNames order_names;
     mutable QFutureWatcher<OrderNames> name_reader;
     mutable bool reading_names = false;

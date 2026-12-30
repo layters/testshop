@@ -125,7 +125,7 @@ int main(int, char ** argv) {
     if(step == "confirm") { neroshop::confirm_order(&db, id, "buyer"); return 0; }
 #endif
     mode = argv[3];
-    const bool ok = send_order({ id }, "key", "value of " + id);
+    const bool ok = send_order({ id }, "key", "value of " + id, "names");
     if(mode == "killed_after_answer") raise(SIGKILL);
     std::printf("ok=%d\n", ok);
 }
@@ -183,6 +183,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert columns == ["order_id", "user_id", "value"]
     assert old.execute("SELECT value FROM my_order WHERE order_id = 'old'").fetchone() == ("old value",)
     assert old.execute("SELECT COUNT(*) FROM my_order WHERE order_id = 'refused'").fetchone() == (0,)
+    names = {row[0] for row in old.execute("SELECT order_id FROM my_order_names")}
+    assert "silent" in names and "refused" not in names, "the names go with the order"
     assert old.execute("SELECT COUNT(*) FROM my_order_sent WHERE order_id IN ('nobody', 'refused')").fetchone() == (0,)
     old.close()
 print("order_confirm_test: ok")

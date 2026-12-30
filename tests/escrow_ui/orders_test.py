@@ -245,7 +245,7 @@ for status in ("Processing", "Shipped", "Delivered", "Cancelled", "Expired", "Di
     page.close()
 
 # Malformed rows cannot hide valid neighbours or turn the product title into markup.
-name = "<b>Tea</b>" + "x" * 300
+name = "<b>Tea</b>\n\x7f\x85\u2028\u2029\u202e\u2066" + "x" * 300
 page = Page(ORDERS, (420, 900), orders=[order(items=[
     None, {"key": "a", "quantity": "<b>1</b>"}, {"key": "b", "quantity": 2**40},
     {"key": "c", "name": name, "quantity": 3}, {"key": "d", "quantity": 1}])])
@@ -255,6 +255,7 @@ assert page.shows("Qty 4") and page.shows("×3") and page.shows("Item d (unavail
 labels = [i for i in page.items() if str(i.property("text")).startswith("<b>Tea")]
 assert len(labels) == 2 and all(i.property("textFormat") == Qt.PlainText and
                                 len(i.property("text")) <= 172 for i in labels)
+assert all(i.property("text").startswith("<b>Tea</b>" + " " * 7 + "x" * 142 + "…") for i in labels)
 page.close()
 
 # Updating a live card must destroy the old QR and both copy buttons.

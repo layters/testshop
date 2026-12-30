@@ -16,7 +16,9 @@ program = r'''
 #include <map>
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
-using OrderNames = std::map<std::pair<std::string, std::string>, std::string>;
+#include <tuple>
+using OrderNames = std::map<std::tuple<std::string, std::string, std::string, std::string>, std::string>;
+constexpr auto NEROSHOP_DATABASE_FILENAME = "cache", NEROSHOP_USERDATA_FILENAME = "client";
 using QVariantMap = nlohmann::json;
 struct QVariantList : std::vector<QVariantMap> { void append(QVariantMap r) { push_back(r); } };
 struct QString { static std::string fromStdString(const std::string& s) { return s; } };
@@ -25,6 +27,8 @@ int reads = 0;
 struct Cart { static int get_max_items() { return 10; } static int get_max_quantity() { return 100; } };
 ''' + reader.replace("neroshop::UserManager::", "") + r'''
 int main() {
+    struct { bool purchase; } view{false};
+    std::string customer_id;
     OrderNames order_names, retained, missing;
     auto read = [&](std::string seller_id, const nlohmann::json& order) {
 ''' + items.replace('row.insert("name", ', 'row["name"] = (') + r'''
@@ -43,10 +47,10 @@ int main() {
     sqlite3 * writer = nullptr;
     assert(sqlite3_open("cache", &writer) == SQLITE_OK);
     assert(sqlite3_exec(writer, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK);
-    for(const auto& row : readOrderNames("cache", missing)) assert(row.second.empty());
+    for(const auto& row : readOrderNames(".", missing)) assert(row.second.empty());
     sqlite3_close(writer);
     reads = 0;
-    order_names.merge(readOrderNames("cache", std::move(missing)));
+    order_names.merge(readOrderNames(".", std::move(missing)));
     assert(reads == 4);
     missing.clear();
     const auto rows = read("seller", order);

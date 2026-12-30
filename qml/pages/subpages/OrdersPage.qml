@@ -495,7 +495,7 @@ Page {
             const qty = item.quantity
             if (typeof qty !== "number" || qty !== Math.floor(qty) || qty < 1 || qty > 100) continue
             let name = typeof item.name === "string"
-                ? item.name.slice(0, 161).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, " ").trim() : ""
+                ? item.name.slice(0, 161).replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, " ").trim() : ""
             if (name.length > 160) name = name.slice(0, 159).replace(/[\ud800-\udbff]$/, "") + "…"
             out.push({ name: name || qsTr("Item %1 (unavailable)").arg(item.key.slice(0, 12)),
                        quantity: qty, quantityText: qsTr("×%1").arg(String(qty)) })

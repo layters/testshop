@@ -278,26 +278,42 @@ int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
 //void removeFromCart(const QString& listing_key, int quantity) {}
 //----------------------------------------------------------------
 //----------------------------------------------------------------
-// Only the background task opens the listing cache. No GUI or wallet objects cross threads.
-neroshop::UserManager::OrderNames neroshop::UserManager::readOrderNames(const std::string& path, OrderNames names) {
-    sqlite3 * db = nullptr;
-    sqlite3_stmt * stmt = nullptr;
-    const char * sql = "SELECT substr(json_extract(value, '$.product.name'), 1, 161) FROM hash_table "
-        "WHERE key = ?1 AND json_valid(value) AND json_extract(value, '$.metadata') = 'listing' "
-        "AND json_extract(value, '$.seller_id') = ?2 AND json_type(value, '$.product.name') = 'text'";
-    if(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK &&
-       sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        for(auto& [key, name] : names) {
-            sqlite3_bind_text(stmt, 1, key.first.data(), key.first.size(), SQLITE_STATIC);
-            sqlite3_bind_text(stmt, 2, key.second.data(), key.second.size(), SQLITE_STATIC);
-            if(sqlite3_step(stmt) == SQLITE_ROW) {
-                if(const auto * text = sqlite3_column_text(stmt, 0)) name = reinterpret_cast<const char *>(text);
+// Both connections belong to this background task. A missing or unreadable
+// snapshot leaves the original listing lookup available for older purchases.
+neroshop::UserManager::OrderNames neroshop::UserManager::readOrderNames(const std::string& directory, OrderNames names) {
+    const auto lookup = [&](const char * file, const char * sql, bool purchases) {
+        sqlite3 * db = nullptr;
+        sqlite3_stmt * stmt = nullptr;
+        const auto path = directory + "/" + file;
+        if(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK &&
+           sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+            for(auto& [key, name] : names) {
+                const auto& [listing, seller, buyer, order] = key;
+                if(!name.empty() || (purchases && buyer.empty())) continue;
+                sqlite3_bind_text(stmt, 1, listing.data(), listing.size(), SQLITE_STATIC);
+                sqlite3_bind_text(stmt, 2, seller.data(), seller.size(), SQLITE_STATIC);
+                if(purchases) {
+                    sqlite3_bind_text(stmt, 3, buyer.data(), buyer.size(), SQLITE_STATIC);
+                    sqlite3_bind_text(stmt, 4, order.data(), order.size(), SQLITE_STATIC);
+                }
+                if(sqlite3_step(stmt) == SQLITE_ROW) {
+                    if(const auto * text = sqlite3_column_text(stmt, 0)) name = reinterpret_cast<const char *>(text);
+                }
+                sqlite3_reset(stmt);
             }
-            sqlite3_reset(stmt);
         }
-    }
-    sqlite3_finalize(stmt);
-    sqlite3_close(db);
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+    };
+    lookup(NEROSHOP_USERDATA_FILENAME,
+        "SELECT substr(json_extract(item.value, '$.name'), 1, 161) FROM my_order_names, json_each(names) AS item "
+        "WHERE user_id = ?3 AND order_id = ?4 AND json_valid(names) "
+        "AND json_extract(item.value, '$.key') = ?1 AND json_extract(item.value, '$.seller') = ?2 "
+        "AND json_type(item.value, '$.name') = 'text'", true);
+    lookup(NEROSHOP_DATABASE_FILENAME,
+        "SELECT substr(json_extract(value, '$.product.name'), 1, 161) FROM hash_table "
+        "WHERE key = ?1 AND json_valid(value) AND json_extract(value, '$.metadata') = 'listing' "
+        "AND json_extract(value, '$.seller_id') = ?2 AND json_type(value, '$.product.name') = 'text'", false);
     return names;
 }
 //----------------------------------------------------------------
@@ -373,7 +389,12 @@ QVariantList neroshop::UserManager::getOrders() const {
                 const auto& id = key->get_ref<const std::string&>();
                 if(id.empty() || id.size() > 128) continue;
                 QVariantMap row{{"key", QString::fromStdString(id)}, {"quantity", qty->get<int>()}};
-                const auto listing = std::make_pair(id, seller_id);
+                if(item.contains("seller_id") && item["seller_id"] != seller_id) {
+                    items.append(row);
+                    continue;
+                }
+                const auto listing = std::make_tuple(id, seller_id, view.purchase ? customer_id : std::string(),
+                    view.purchase ? order.at("id").get<std::string>() : std::string());
                 const auto cached = order_names.find(listing);
                 if(cached == order_names.end()) missing.try_emplace(listing);
                 else {
@@ -391,7 +412,7 @@ QVariantList neroshop::UserManager::getOrders() const {
     order_names.swap(retained);
     if(!reading_names && !missing.empty()) {
         reading_names = true;
-        const auto path = get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
+        const auto path = get_default_database_path();
         name_reader.setFuture(QtConcurrent::run(readOrderNames, path, std::move(missing)));
     }
     return orders;
