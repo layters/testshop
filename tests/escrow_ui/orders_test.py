@@ -4,8 +4,9 @@
 import re
 import sys
 
-from PyQt5.QtCore import QPointF, Qt
+from PyQt5.QtCore import QMetaObject, QPointF, Qt, QUrl
 from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtQml import QQmlComponent
 
 from render import ORDERS, ROOT, Page, wait
 from scenarios import ADDRESS, BUYER, ENABLED, MONEY_BUTTONS, ORDER_ID, PAY_AMOUNT, SCENARIOS, SELLER, escrow, order
@@ -470,5 +471,38 @@ for change in ("same", "insert", "message"):
     page.user.escrowsChanged.emit()
     wait(180)
     assert page.window.activeFocusItem() == button and button.mapToItem(view, QPointF()).y() == y, change
+page.close()
+
+# Leaving the page and coming back keeps the old copy alive underneath (StackView).
+def shown_page(page):
+    return next(i for i in page.items() if i.metaObject().indexOfProperty("backedUp") >= 0)
+
+
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+component = QQmlComponent(page.engine, QUrl.fromLocalFile(str(ORDERS)))
+covered = component.create()
+assert covered, component.errorString()
+covered.setParentItem(page.window.contentItem())
+covered.setWidth(SIZE[0])
+covered.setHeight(SIZE[1])
+covered.setVisible(False)
+page.click("Back up to see the address")
+page.click("I saved it")
+assert not page.button("I saved it") and page.shows(ADDRESS)
+covered.deleteLater()
+page.close()
+
+# The seed must not open over whatever page the user went to before it arrived.
+page = Page(ORDERS, SIZE, **SCENARIOS["06_ready_to_pay"])
+button, left = page.button("Back up to see the address"), shown_page(page)
+QMetaObject.invokeMethod(button, "clicked")  # does not process the queued answer yet
+left.setVisible(False)
+wait(120)
+assert not page.button("I saved it")
+left.setVisible(True)
+wait(120)
+assert not page.button("I saved it")
+page.click("Back up to see the address")
+assert page.button("I saved it")
 page.close()
 print("orders_test: ok")

@@ -31,6 +31,7 @@ Page {
     Component.onCompleted: syncListModel()
 
     property var backedUp: ({})
+    property string backupRequest: ""
     Connections {
         target: User
         function onEscrowsChanged() {
@@ -39,7 +40,11 @@ Page {
             if (backupDialog.visible && !ordersPage.canBackUp(backupDialog.order)) backupDialog.close()
         }
         function onEscrowBackupReady(order_id, seed) {
-            if (!ordersPage.canBackUp(order_id)) return
+            // Covered pages stay alive in the StackView and hear this too. Show the seed only
+            // on the page that asked for it, and only while the user is still looking at it.
+            if (order_id !== ordersPage.backupRequest) return
+            ordersPage.backupRequest = ""
+            if (!ordersPage.visible || !ordersPage.canBackUp(order_id)) return
             backupDialog.order = order_id
             backupText.text = seed
             backupDialog.open()
@@ -527,7 +532,11 @@ Page {
         return false
     }
     function perform(c, verb) {
-        if (verb === "backup") return run(User.escrowBackup(c.ref))
+        if (verb === "backup") {
+            const reason = User.escrowBackup(c.ref)
+            backupRequest = reason ? "" : c.ref
+            return run(reason)
+        }
         pendingAction = verb
         pendingOrder = c.ref
         pendingCard = c.key
