@@ -19,7 +19,8 @@ Rectangle {
     readonly property string resolvedSource: (primarySource && !primaryFailed) ? primarySource
         : (listingKey && fallbackToThumbnail && imageName !== "thumbnail.jpg" && !fallbackFailed
             ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(listingKey) : "")
-    readonly property bool isBroken: !resolvedSource && (primaryFailed || fallbackFailed)
+    // Where a missing photo is normal, errorText equals emptyText and no warning is shown.
+    readonly property bool isBroken: !resolvedSource && (primaryFailed || fallbackFailed) && errorText !== emptyText
     readonly property bool isLoading: resolvedSource.length > 0 && img.status === Image.Loading
     onPrimarySourceChanged: {
         primaryFailed = false
