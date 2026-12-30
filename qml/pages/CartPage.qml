@@ -31,13 +31,13 @@ Page {
 
     Connections {
         target: User
-        onCartQuantityChanged: cartPage.refreshCart()
-        onUserLogged: cartPage.handleUserChange()
-        onUserChanged: cartPage.handleUserChange()
+        function onCartQuantityChanged() { cartPage.refreshCart() }
+        function onUserLogged() { cartPage.handleUserChange() }
+        function onUserChanged() { cartPage.handleUserChange() }
     }
     Connections {
         target: CurrencyExchangeRatesProvider
-        onRatesUpdated: cartPage.syncModel()
+        function onRatesUpdated() { cartPage.syncModel() }
     }
     Component.onCompleted: handleUserChange()
     StackView.onDeactivated: {

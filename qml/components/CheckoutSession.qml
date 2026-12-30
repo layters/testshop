@@ -17,7 +17,7 @@ QtObject {
 
     property Connections account: Connections {
         target: User
-        onUserChanged: reset()
-        onUserLogged: reset()
+        function onUserChanged() { reset() }
+        function onUserLogged() { reset() }
     }
 }

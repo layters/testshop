@@ -51,14 +51,14 @@ Page {
     }
     Connections {
         target: C.CheckoutSession
-        onGenerationChanged: {
+        function onGenerationChanged() {
             page.reset()
             page.refresh()
         }
     }
     Connections {
         target: User
-        onCartQuantityChanged: {
+        function onCartQuantityChanged() {
             // A change before dispatch invalidates the review. The synchronous
             // checkout itself also emits this signal before returning its result.
             if (send.running) {
