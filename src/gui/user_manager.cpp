@@ -20,6 +20,7 @@
 #include "../core/protocol/transport/client.hpp"
 #include "../core/tools/logger.hpp"
 #include "enum_wrapper.hpp"
+#include "listings_model.hpp"
 #include "../core/protocol/rpc/protobuf.hpp"
 
 neroshop::UserManager::UserManager(QObject *parent) : QObject(parent)
@@ -732,11 +733,13 @@ void neroshop::UserManager::rateSeller(const QString& seller_id, int score, cons
 void neroshop::UserManager::addToFavorites(const QString& listing_key) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     _user->add_to_favorites(listing_key.toStdString());
+    emit favoritesChanged();
 }
 //----------------------------------------------------------------
 void neroshop::UserManager::removeFromFavorites(const QString& listing_key) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     _user->remove_from_favorites(listing_key.toStdString());
+    emit favoritesChanged();
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::hasFavorited(const QString& listing_key) {
@@ -744,12 +747,94 @@ bool neroshop::UserManager::hasFavorited(const QString& listing_key) {
     return _user->has_favorited(listing_key.toStdString());
 }
 //----------------------------------------------------------------
-//----------------------------------------------------------------
-void neroshop::UserManager::uploadAvatar(const QString& filename) {
-    if (!_user)
-        throw std::runtime_error("neroshop::User is not initialized");
-    _user->upload_avatar(filename.toStdString());
+void neroshop::UserManager::loadFavorites() {
+    if (!_user) return;
+    auto * loader = ListingsLoader::instance();
+    connect(loader, &ListingsLoader::loaded, this, &UserManager::onFavoriteLoaded, Qt::UniqueConnection);
+    for(const auto& favorite : _user->get_favorites()) {
+        const QString key = QString::fromStdString(favorite);
+        if(favorites_loading.contains(key)) continue;
+        favorites_loading.insert(key);
+        loader->load(key); // onFavoriteLoaded() follows in any case
+    }
+    emit favoritesChanged();
 }
+//----------------------------------------------------------------
+void neroshop::UserManager::onFavoriteLoaded(const QString& key, const QByteArray& value, bool lost) {
+    if(!favorites_loading.remove(key)) return;
+    ListingsLoader::instance()->cancel(key);
+    QVariantMap listing;
+    if(!value.isEmpty() && parseListing(key, value, listing)) favorite_listings[key] = listing;
+    else if(lost) favorite_listings.remove(key);
+    emit favoritesChanged();
+}
+//----------------------------------------------------------------
+QVariantList neroshop::UserManager::getFavorites() const {
+    if (!_user) return {};
+    QVariantList favorites;
+    for(const auto& favorite : _user->get_favorites()) {
+        const QString key = QString::fromStdString(favorite);
+        QVariantMap listing = favorite_listings.value(key).toMap();
+        if(listing.isEmpty()) listing = { { "key", key }, { "loading", favorites_loading.contains(key) } };
+        favorites.append(listing);
+    }
+    return favorites;
+}
+//----------------------------------------------------------------
+QVariantList neroshop::UserManager::getWrittenRatings() const {
+    if (!_user) return {};
+    db::Sqlite3 * database = neroshop::get_database();
+    if(!database->table_exists("hash_table")) return {};
+    // The mappings only lead from the rated product or seller to a rating, so look for the author in the ratings themselves
+    std::string command = "SELECT key, value FROM hash_table WHERE value LIKE '%\"rater_id\":\"' || ?1 || '\"%'";
+    sqlite3_stmt * stmt = nullptr;
+    if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        neroshop::log_error("sqlite3_prepare_v2: " + std::string(sqlite3_errmsg(database->get_handle())));
+        return {};
+    }
+    const std::string user_id = _user->get_id();
+    sqlite3_bind_text(stmt, 1, user_id.c_str(), user_id.length(), SQLITE_STATIC);
+    
+    QVariantList ratings;
+    while(sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto * key = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+        const auto * value = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
+        if(!key || !value) continue;
+        try {
+            const nlohmann::json value_obj = nlohmann::json::parse(value);
+            const std::string metadata = value_obj.at("metadata").get<std::string>();
+            if((metadata != "product_rating" && metadata != "seller_rating") || value_obj.at("rater_id").get<std::string>() != user_id) continue;
+            QVariantMap rating;
+            rating.insert("key", QString::fromUtf8(key));
+            rating.insert("comments", QString::fromStdString(value_obj.at("comments").get<std::string>()));
+            rating.insert("date", QString::fromStdString(value_obj.value("last_updated", value_obj.value("timestamp", ""))));
+            if(metadata == "seller_rating") {
+                rating.insert("seller_id", QString::fromStdString(value_obj.at("seller_id").get<std::string>()));
+                rating.insert("score", value_obj.at("score").get<int>());
+            } else {
+                const std::string product_id = value_obj.at("product_id").get<std::string>();
+                rating.insert("product_id", QString::fromStdString(product_id));
+                rating.insert("stars", value_obj.at("stars").get<int>());
+                // Add the listing if our node still has it
+                std::string listing_key = database->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'listing' LIMIT 1", { product_id });
+                if(listing_key.empty()) listing_key = product_id;
+                const std::string listing_value = database->get_text_params("SELECT value FROM hash_table WHERE key = ?1", { listing_key });
+                QVariantMap listing;
+                if(!listing_value.empty() && parseListing(QString::fromStdString(listing_key), QByteArray::fromStdString(listing_value), listing)) rating.insert("listing", listing);
+            }
+            ratings.append(rating);
+        } catch (const nlohmann::json::exception& e) {
+            neroshop::log_error("Invalid rating " + std::string(key) + ": " + e.what());
+        }
+    }
+    sqlite3_finalize(stmt);
+    
+    std::sort(ratings.begin(), ratings.end(), [](const QVariant& a, const QVariant& b) {
+        return a.toMap()["date"].toString() > b.toMap()["date"].toString(); // All dates are in UTC and have the same format
+    });
+    return ratings;
+}
+//----------------------------------------------------------------
 //----------------------------------------------------------------
 void neroshop::UserManager::sendMessage(const QString& recipient_id, const QString& content, 
     const QString& public_key) {

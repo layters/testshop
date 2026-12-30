@@ -8,6 +8,7 @@
 #include <QFutureWatcher>
 #include <map>
 #include <tuple>
+#include <QSet>
 #include <QString>
 #include <QVariant>
 #endif
@@ -31,6 +32,7 @@ public:
     Q_PROPERTY(int productsCount READ getProductsCount NOTIFY productsCountChanged);
     Q_PROPERTY(int cartQuantity READ getCartQuantity NOTIFY cartQuantityChanged);
     Q_PROPERTY(int messagesCount READ getMessagesCount NOTIFY messagesCountChanged);
+    Q_PROPERTY(QVariantList favorites READ getFavorites NOTIFY favoritesChanged);
 
     Q_PROPERTY(QVariantList inventory READ getInventory NOTIFY inventoryChanged);
     //Q_PROPERTY(QVariantList cart READ getCart NOTIFY cartQuantityChanged);
@@ -99,6 +101,9 @@ public:
     Q_INVOKABLE void addToFavorites(const QString& listing_key);
     Q_INVOKABLE void removeFromFavorites(const QString& listing_key);
     Q_INVOKABLE bool hasFavorited(const QString& listing_key);
+    Q_INVOKABLE void loadFavorites(); // Loads their listings in the background. favorites changes as they arrive
+    QVariantList getFavorites() const; // Listings. Those that were not found only have a "key", and "loading" until that is known
+    Q_INVOKABLE QVariantList getWrittenRatings() const; // The product and seller ratings by this user that our node has, newest first
     
     //Q_INVOKABLE void exportCartData();
     //Q_INVOKABLE void exportFavoritesData();
@@ -106,8 +111,6 @@ public:
     //Q_INVOKABLE void setID(const QString& id);
     //Q_INVOKABLE void setWallet(neroshop::WalletManager * wallet); // get the actual wallet from the controller then set it as the wallet
     Q_INVOKABLE void setStockQuantity(const QString& listing_key, int quantity);
-    
-    Q_INVOKABLE void uploadAvatar(const QString& filename);
     
     Q_INVOKABLE void sendMessage(const QString& recipient_id, const QString& content, const QString& recipient_public_key);
     Q_INVOKABLE QVariantMap decryptMessage(const QString& content_encoded, const QString& sender_encoded);
@@ -140,7 +143,12 @@ signals:
     void messagesCountChanged();
     void escrowsChanged();
     void escrowBackupReady(const QString& order_id, const QString& seed); // secret
+    void favoritesChanged();
 private:
+    void onFavoriteLoaded(const QString& key, const QByteArray& value, bool lost);
+
+    QSet<QString> favorites_loading;
+    QVariantMap favorite_listings; // By key
     std::unique_ptr<neroshop::User> _user;
     bool escrow_active = false;
     PaymentChoice paymentChoice() const;

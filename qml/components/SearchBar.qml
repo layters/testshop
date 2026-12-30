@@ -22,6 +22,7 @@ Item {
         onTriggered: searchBar.searchTerm = searchField.text
     }
     property alias searchButton: searchButton
+    property alias searchField: searchField
     TextField {
         id: searchField
         color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"// textColor

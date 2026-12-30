@@ -17,6 +17,7 @@
         <file>qml/components/InventoryFilter.qml</file>
         <file>qml/components/InventoryTable.qml</file>
         <file>qml/components/ListingThumbnail.qml</file>
+        <file>qml/components/LinkButton.qml</file>
         <file>qml/components/MessageBox.qml</file>
         <file>qml/components/NavigationalBar.qml</file>
         <file>qml/components/NodeList.qml</file>
@@ -35,6 +36,7 @@
         <file>qml/components/TabBar.qml</file>
         <file>qml/components/TagField.qml</file>
         <file>qml/components/ThemeSwitch.qml</file>
+        <file>qml/components/TextButton.qml</file>
         <file>qml/components/Toast.qml</file>
         <file>qml/components/Triangle.qml</file>
         <file>qml/components/VariationWizard.qml</file>

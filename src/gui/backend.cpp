@@ -3,6 +3,7 @@
 #include <QtConcurrent>
 
 #include <QClipboard>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -363,6 +364,36 @@ bool neroshop::Backend::saveAvatarImage(const QString& fileName, const QString& 
     return false;
 }
 //----------------------------------------------------------------
+QVariantMap neroshop::Backend::changeAvatar(UserManager * user_manager, QVariantMap user, const QString& fileName) {
+    if(user["key"].toString().isEmpty() || user["monero_address"].toString() != user_manager->getId()) return {};
+    const QDir folder(QString::fromStdString(neroshop::get_default_config_path() + "/" + NEROSHOP_DATA_FOLDER_NAME + "/" + NEROSHOP_AVATAR_FOLDER_NAME) + "/" + user["key"].toString());
+    QString name;
+    if(fileName.isEmpty()) {
+        if(!user_manager->_user->delete_avatar()) return {};
+    } else {
+        const QVariantMap map = uploadImageToObject(fileName, 0);
+        const QByteArray data = map["data"].toByteArray();
+        if(data.isEmpty()) return {};
+        // Named after its content, since another picture may have the same file name
+        name = QString::fromStdString(neroshop::crypto::sha3_256(data.toStdString())) + "." + QFileInfo(fileName).suffix().toLower();
+        QFile file(folder.filePath(name));
+        if(!folder.mkpath(".") || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.flush()) return {};
+        
+        Image image;
+        image.name = name.toStdString();
+        image.size = data.size();
+        image.piece_size = map["piece_size"].toInt();
+        for(const QString& piece : map["pieces"].toStringList()) image.pieces.push_back(piece.toStdString());
+        if(!user_manager->_user->upload_avatar(image)) return {};
+    }
+    // The old picture is not needed anymore
+    const QString oldName = QFileInfo(user["avatar"].toMap()["name"].toString()).fileName();
+    if(!oldName.isEmpty() && oldName != name) QFile::remove(folder.filePath(oldName));
+    if(name.isEmpty()) user.remove("avatar");
+    else user["avatar"] = QVariantMap{ { "name", name } };
+    return user;
+}
+//----------------------------------------------------------------
 //----------------------------------------------------------------
 QString neroshop::Backend::prepareProductImage(const QUrl& file, int id) {
     const QString token = QUuid::createUuid().toString();
@@ -708,18 +739,14 @@ int neroshop::Backend::getAccountAge(const QVariantMap& userMap) {
             }
             //------------------------------------------------------
             auto account_creation_time = std::chrono::system_clock::from_time_t(std::mktime(&t));
-            auto now = std::chrono::system_clock::now();
+            // The timestamp is in UTC but mktime() reads it as local time, so read the current UTC time the same way
+            const std::time_t current_time = std::time(nullptr);
+            auto now = std::chrono::system_clock::from_time_t(std::mktime(std::gmtime(&current_time)));
 
             auto duration = now - account_creation_time;
 
             using std_chrono_days = std::chrono::duration<int, std::ratio<86400>>;
-            auto days = std::chrono::duration_cast<std_chrono_days>(duration).count();
-            auto years = days / 365;
-            days %= 365;
-            auto months = days / 30;
-            days %= 30;
-
-            return days;
+            return std::chrono::duration_cast<std_chrono_days>(duration).count();
         }
     }
     return -1;
@@ -1235,6 +1262,21 @@ int neroshop::Backend::loginWithKeys(WalletManager* wallet_manager, UserManager 
 //----------------------------------------------------------------
 int neroshop::Backend::loginWithHW(WalletManager* wallet_manager, UserManager * user_manager) {
     return false;
+}
+//----------------------------------------------------------------
+void neroshop::Backend::logout(WalletManager* wallet_manager, UserManager * user_manager) {
+    user_manager->_user.reset();
+    emit user_manager->userChanged();
+    emit user_manager->userLogged();
+    if(!wallet_manager->isOpened()) return;
+    // A wallet that was restored from a seed has no file
+    const bool has_file = !wallet_manager->getWallet()->get_path().empty();
+    try {
+        wallet_manager->close(has_file);
+    } catch (const std::exception& e) {
+        neroshop::log_error("Failed to save the wallet: " + std::string(e.what()));
+        wallet_manager->close(false);
+    }
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------

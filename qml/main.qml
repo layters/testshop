@@ -82,7 +82,7 @@ ApplicationWindow {
     StackView {
         id: pageStack
         anchors.fill: parent
-        initialItem: MainPage {}
+        initialItem: "qrc:/qml/pages/MainPage.qml"
         property bool canGoBack: (depth > 1)
         property var lastPushedSource: ""
         property var lastPushedProperties: {}
@@ -145,6 +145,17 @@ ApplicationWindow {
             }
         }
         
+        // Not in AccountPage, since that page is gone after replace()
+        function logout() {
+            navBar.uncheckAllButtons()
+            navBar.messageCounterText = 0
+            searchBar.searchField.text = ""
+            lastPushedSource = ""
+            lastPushedProperties = null
+            pageStack.replace(null, "qrc:/qml/pages/MainPage.qml", StackView.Immediate) // a new one, so nothing typed there is left
+            Backend.logout(Wallet, User)
+        }
+
         function goToMain() {
             pageStack.pop(null); // unwinding
         }
