@@ -6,6 +6,10 @@ endif()
 
 project(neroshop_external)
 
+if(WIN32) # monero headers include windows.h, which must not pull in the old winsock.h
+    add_definitions(-DWIN32_LEAN_AND_MEAN -DNOMINMAX)
+endif()
+
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ../build)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ../build)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ../build)
@@ -48,10 +52,12 @@ target_compile_definitions(${sqlite3} PUBLIC SQLITE_THREADSAFE=1) # 1=serialized
 # -----------------------------------------------------------------------------
 # linenoise
 # -----------------------------------------------------------------------------
+if(NOT WIN32) # needs termios.h. Only neroshop-console uses it
 set(linenoise_target "linenoise")
 set(linenoise_srcs linenoise/linenoise.c)
 add_library(${linenoise_target} STATIC ${linenoise_srcs})
 target_include_directories(${linenoise_target} PUBLIC linenoise/)
+endif()
 
 # -----------------------------------------------------------------------------
 # lua

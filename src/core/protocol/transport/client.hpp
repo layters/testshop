@@ -3,23 +3,7 @@
 #ifndef CLIENT_HPP_NEROSHOP
 #define CLIENT_HPP_NEROSHOP
 
-#if defined(_WIN32)
-#include <winsock2.h> // core header for Winsock2
-#include <ws2tcpip.h> // header for TCP/IP protocols
-#include <iphlpapi.h> // header for IP helper functions
-#endif
-
-#if defined(__gnu_linux__)
-#include <sys/socket.h> // for sockaddr_storage, AF_INET, AF_INET6
-#include <netinet/in.h>
-#include <arpa/inet.h> // for inet_pton
-#include <netdb.h>
-#include <unistd.h>
-#include <fcntl.h>
-//#include <ifaddrs.h>
-#include <errno.h>
-#include <poll.h>
-#endif
+#include "../../network/socket_compat.hpp"
 
 #if defined(NEROSHOP_USE_LIBZMQ)
 #include <zmq.h>
@@ -63,7 +47,7 @@ inline size_t get_message_size(const std::vector<uint8_t>& data) {
 class Client {
 public:
     Client();
-    Client(int sockfd, struct sockaddr_in client_addr);
+    Client(sockets::Handle sockfd, struct sockaddr_in client_addr);
 	Client(std::string address, uint16_t port);
 	~Client();
 	void create(); // creates a new socket
@@ -91,11 +75,11 @@ public:
     static Client * get_main_client();
     bool is_connected() const;
     
-    int get_socket() const;
+    sockets::Handle get_socket() const;
     int get_max_buffer_recv_size() const;
 
 private:
-	int sockfd;
+	sockets::Handle sockfd;
 	struct sockaddr_in addr;
 	struct sockaddr_in6 addr6;
 	SocketType socket_type;

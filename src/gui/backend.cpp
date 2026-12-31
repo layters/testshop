@@ -27,6 +27,9 @@
 #include <QImageWriter>
 
 #include "../neroshop_config.hpp"
+#ifdef Q_OS_WIN
+#include "../core/tools/device.hpp"
+#endif
 #include "../core/version.hpp"
 #include "../core/protocol/p2p/serializer.hpp"
 #include "daemon_manager.hpp"
@@ -832,17 +835,16 @@ bool neroshop::Backend::isWalletDaemonRunning() const {
     return true;*/
     
     #ifdef Q_OS_WIN
-    QString program = "monerod.exe";
+    return device::is_process_running(L"monerod.exe");
     #else
     QString program = "monerod";
-    #endif
-    
     QProcess process;
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
     process.waitForFinished();
 
     if(process.exitCode() == 0) std::cout << "\033[1;90;49m" << program.toStdString() << " was already running in the background\033[0m" << std::endl;
     return process.exitCode() == 0;
+    #endif
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
