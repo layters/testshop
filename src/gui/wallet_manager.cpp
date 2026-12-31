@@ -22,6 +22,7 @@ neroshop::Wallet * neroshop::WalletManager::getWallet() const {
 int neroshop::WalletManager::createRandomWallet(const QString& password, const QString& confirm_pwd, const QString& path) {
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
+    emit walletAboutToChange();
     auto error = _wallet->create_random(password.toStdString(),
                                         confirm_pwd.toStdString(),
                                         path.toStdString());
@@ -33,6 +34,7 @@ int neroshop::WalletManager::createRandomWallet(const QString& password, const Q
 int neroshop::WalletManager::restoreFromSeed(const QString& seed, unsigned int restore_height) {
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
+    emit walletAboutToChange();
     auto error = _wallet->restore_from_seed(seed.toStdString(), restore_height);
     emit walletChanged();
     if(error == static_cast<int>(WalletError::Ok)) emit isOpenedChanged();
@@ -42,6 +44,7 @@ int neroshop::WalletManager::restoreFromSeed(const QString& seed, unsigned int r
 int neroshop::WalletManager::restoreFromKeys(const QString& primary_address, const QString& private_view_key, const QString& private_spend_key) {
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
+    emit walletAboutToChange();
     auto error = _wallet->restore_from_keys(primary_address.toStdString(),
                                                private_view_key.toStdString(),
                                                private_spend_key.toStdString());
@@ -53,6 +56,7 @@ int neroshop::WalletManager::restoreFromKeys(const QString& primary_address, con
 int neroshop::WalletManager::open(const QString& path, const QString& password) {
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
+    emit walletAboutToChange();
     auto error = _wallet->open(path.toStdString(), password.toStdString());
     emit walletChanged();
     if(error == static_cast<int>(WalletError::Ok)) emit isOpenedChanged();
@@ -62,6 +66,7 @@ int neroshop::WalletManager::open(const QString& path, const QString& password) 
 void neroshop::WalletManager::close(bool save) {
     if (!_wallet)
         throw std::runtime_error("neroshop::Wallet is not initialized");
+    emit walletAboutToChange();
     _wallet->close(save);
     // set monero_wallet to nullptr so that we know it has been deleted
     _wallet->monero_wallet_obj.reset();

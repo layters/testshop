@@ -452,6 +452,7 @@ set(neroshop_crypto_src
     ${NEROSHOP_CORE_SRC_DIR}/crypto/rsa.cpp
     ${NEROSHOP_CORE_SRC_DIR}/crypto/sha256.cpp
     ${NEROSHOP_CORE_SRC_DIR}/crypto/sha3.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/order_seal.cpp
 )
 
 set(neroshop_database_src 
@@ -462,6 +463,12 @@ set(neroshop_database_src
 set(neroshop_market_src 
     ${NEROSHOP_CORE_SRC_DIR}/market/cart.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/escrow.cpp 
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_controller.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_envelope.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_adapter.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_session_factory.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/market/escrow_worker.cpp
     ${NEROSHOP_CORE_SRC_DIR}/market/listing.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/order.cpp 
     ${NEROSHOP_CORE_SRC_DIR}/market/product.cpp 
@@ -514,6 +521,8 @@ set(neroshop_tools_src
 set(neroshop_wallet_src 
     ${NEROSHOP_CORE_SRC_DIR}/wallet/wallet.cpp 
     #[[${NEROSHOP_CORE_SRC_DIR}/wallet/monero/monero.cpp]]
+    ${NEROSHOP_CORE_SRC_DIR}/wallet/monero/multisig_file.cpp
+    ${NEROSHOP_CORE_SRC_DIR}/wallet/monero/multisig_wallet.cpp
 )
 
 set(neroshop_client_src ${neroshop_crypto_src} ${neroshop_database_src} ${neroshop_market_src} #[[${neroshop_network_src}]] ${neroshop_price_src} ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/file_piece_hasher.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/p2p/serializer.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/rpc/json_rpc.cpp ${NEROSHOP_CORE_SRC_DIR}/protocol/transport/client.cpp ${neroshop_tools_src} ${neroshop_wallet_src} ${NEROSHOP_CORE_SRC_DIR}/settings.cpp)
@@ -570,7 +579,7 @@ if(NEROSHOP_BUILD_GUI)
     add_executable(${neroshop_gui})
     target_sources(${neroshop_gui} PRIVATE src/gui/catalog_page_model.hpp)
     install(TARGETS ${neroshop_gui} DESTINATION bin)
-    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp src/gui/listings_model.cpp src/gui/value_loader.cpp ${neroshop_client_src})
+    target_sources(${neroshop_gui} PRIVATE ${neroshop_res} ${neroshop_proto_src} src/gui/main.cpp src/gui/settings_manager.cpp src/gui/wallet_manager.cpp src/gui/user_manager.cpp src/gui/escrow_dht.cpp src/gui/image_loader.cpp src/gui/image_provider.cpp src/gui/wallet_qr_provider.cpp src/gui/currency_rate_provider.cpp src/gui/daemon_manager.cpp src/gui/enum_wrapper.cpp src/gui/proxy_manager.cpp src/gui/notification_manager.cpp src/gui/wallet_node_provider.cpp src/gui/backend.cpp src/gui/listings_model.cpp src/gui/value_loader.cpp ${neroshop_client_src})
     if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
         target_compile_definitions(${neroshop_gui} PRIVATE NEROSHOP_DEBUG)
     endif()

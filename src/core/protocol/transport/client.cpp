@@ -85,6 +85,7 @@ bool Client::connect(uint16_t port, std::string address) {
         std::lock_guard<std::mutex> lock(mutex);
         inbox.clear();
         awaiting_reply = false;
+        late_values.clear();
         connection_lost = false;
         return true;  // Return true immediately after a successful connection
     }
@@ -246,30 +247,37 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
     if (connection_lost) return;
 
     std::vector<uint8_t> response;
+    // Asked for the same again: the daemon still works on it, so only go on waiting
+    const bool is_repeated = awaiting_reply && method == last_method && args == last_args;
     // Never have two requests in flight: an older daemon reads two that are queued as one.
-    // So first take the late answer to a request that timed out, and throw it away.
-    if (awaiting_reply) {
+    // So first take the late answer to a request that timed out. Nobody waits for it anymore.
+    if (awaiting_reply && !is_repeated) {
         if (receive(response, busy_timeout_ms) < 0) return;
         awaiting_reply = false;
+        if (last_method == "get") keep_late_value(last_args.front().second, response);
     }
 
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query(method);
-    query.set_tid(std::to_string(++last_tid));
-    for (const auto& [name, value] : args) {
-        (*query.mutable_args())[name] = value;
+    if (!is_repeated) {
+        neroshop::Query query;
+        query.set_version(NEROSHOP_DHT_VERSION);
+        query.set_query(method);
+        query.set_tid(std::to_string(++last_tid));
+        for (const auto& [name, value] : args) {
+            (*query.mutable_args())[name] = value;
+        }
+        last_method = method;
+        last_args = args;
+
+        neroshop::DhtMessage msg;
+        *msg.mutable_query() = query;
+
+        // Serialize to bytes
+        std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+        msg.SerializeToArray(packed_data.data(), packed_data.size());
+
+        // Send the message
+        send(packed_data);
     }
-
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
 
     // Receive response
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -279,13 +287,14 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
             awaiting_reply = !connection_lost;
             return;
         }
+        awaiting_reply = false;
 
         // Parse the response
         neroshop::DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
         // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
         // at a time, an error read here can only be the answer to this request
-        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != query.tid()) continue;
+        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != std::to_string(last_tid)) continue;
         reply = response;
         return;
     }
@@ -294,8 +303,41 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
 
 //-----------------------------------------------------------------------------
 
+// The daemon does not keep what it gets from other nodes, so a value that took longer than the timeout
+// would never arrive, no matter how often it is asked for
+void Client::keep_late_value(const std::string& key, const std::vector<uint8_t>& response) {
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    neroshop::DhtMessage message;
+    if (response.size() > 1000000 || !message.ParseFromArray(response.data(), static_cast<int>(response.size())) || message.has_error()) return;
+    const auto& data = message.response().response().data();
+    const auto it = data.find("value");
+    if (it == data.end()) return;
+    if (late_values.size() >= 100) late_values.clear();
+    late_values[key] = it->second;
+    #endif
+}
+
+//-----------------------------------------------------------------------------
+
+std::string Client::take_late_value(const std::string& key) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto it = late_values.find(key);
+    if (it == late_values.end()) return "";
+    const std::string value = std::move(it->second);
+    late_values.erase(it);
+    return value;
+}
+
+//-----------------------------------------------------------------------------
+
 void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
     request("put", {{"key", key}, {"value", value}}, reply, 60000);
+}
+
+//-----------------------------------------------------------------------------
+
+void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply, int timeout_ms) {
+    request("put", {{"key", key}, {"value", value}}, reply, timeout_ms, timeout_ms);
 }
 
 //-----------------------------------------------------------------------------

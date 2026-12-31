@@ -91,6 +91,7 @@ public:
     void on_output_spent (const monero_output_wallet &output);
 public slots:
 signals:
+    void walletAboutToChange(); // the wallet object is about to be replaced or closed, stop using it
     void walletChanged();
     void isOpenedChanged();
     void balanceChanged();
