@@ -18,6 +18,8 @@ void EscrowController::set_direct(DirectWallet& wallet, OrderSource source) {
     // Each party keeps the last snapshot it sent or accepted. Amounts can exceed SQLite's signed range.
     execute("CREATE TABLE IF NOT EXISTS direct_receipt(user_id TEXT, hash TEXT, address TEXT, seq INTEGER, received TEXT, locked TEXT, "
         "PRIMARY KEY(user_id,hash,address));");
+    execute("CREATE TABLE IF NOT EXISTS order_shipping(user_id TEXT, hash TEXT, seq INTEGER DEFAULT 0, "
+        "tracking TEXT DEFAULT '', completed INTEGER DEFAULT 0, peer_key TEXT, sale TEXT, PRIMARY KEY(user_id,hash));");
     direct = &wallet;
     order_source = std::move(source);
 }
@@ -255,6 +257,9 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
         values.push_back({false, std::move(row[0])});
         stored.push_back({row[1], row[2], row[3], std::stoull(row[4])});
     }
+    // Keep the signed escrow sale with its shipment if the DHT order expires.
+    for(auto& row : query("SELECT sale FROM order_shipping WHERE user_id=?1 AND sale IS NOT NULL;", {me}))
+        values.push_back({false, std::move(row[0])});
     const auto verify = [this](const auto& text, const auto& id, const auto& sig) { return identity.verify(text, id, sig); };
     std::set<std::pair<bool, std::string>> seen;
     struct Sale {
@@ -262,6 +267,7 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
         std::string id, buyer, hash;
         uint64_t amount;
     };
+    std::map<std::string, size_t> references;
     std::vector<Sale> sales;
     std::vector<OrderView> next;
     for(const auto& value : values) {
@@ -278,7 +284,21 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
             if(!seen.emplace(value.purchase, hash).second) continue;
             next.push_back({value, status == order_seal::Status::Signed});
             auto& view = next.back();
-            if(o.at("payment_option") != "Finalize") continue;
+            view.content_id = escrow_hash(view.value);
+            if(view.signed_order) {
+                // Two signed versions under one reference cannot share a payment.
+                const auto [it, unique] = references.emplace(ref_of(id, buyer), next.size() - 1);
+                if(!unique) next[it->second].order_hash.clear();
+                else if(!buyer.empty() && !seller.empty() && buyer != seller && o.at("total_piconero") != 0
+                        && (o.value("status", "") == "New" || o.value("status", "") == "Pending")
+                        && std::all_of(o["items"].begin(), o["items"].end(), [&](const auto& item) {
+                            return item.contains("seller_id") && item["seller_id"] == seller;
+                        })) view.order_hash = hash;
+            }
+            if(o.at("payment_option") != "Finalize") {
+                view.escrow_ref = ref_of(id, buyer);
+                continue;
+            }
             view.direct = "legacy";
             if(!view.signed_order || buyer.empty() || !requests_subaddress(o, seller)) continue;
             const auto amount = o.at("total_piconero").get<uint64_t>();
@@ -353,6 +373,7 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
                     if(!view.received) view.direct = "missing";
                     continue;
                 }
+                view.address = address; // verified against the seller's wallet
                 if(rows[0][2] != "0") {
                     if(!window.scanned || view.direct == "waiting") continue;
                     const auto last = query("SELECT seq,received,locked FROM direct_receipt WHERE user_id=?1 AND hash=?2 AND address=?3;",
@@ -400,6 +421,7 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
                 execute("INSERT INTO direct_sale(seller,buyer,id,hash,address,value,minor) VALUES(?1,?2,?3,?4,?5,?6,?7);",
                     {me,buyer,id,hash,address,view.value,std::to_string(window.indices.at(address))});
                 window.registered.insert(address);
+                view.address = address;
                 if(window.scanned) receipts(view, window.payments[address], amount);
             }
             EscrowEnvelope e;
@@ -416,6 +438,9 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
             e.message.payload = payload.dump();
             e.sender_key = identity.public_key();
             transaction([&] {
+                // The verified key also lets the seller ship while the buyer is offline.
+                execute("INSERT INTO order_shipping(user_id,hash,peer_key) VALUES(?1,?2,?3) "
+                    "ON CONFLICT(user_id,hash) DO UPDATE SET peer_key=excluded.peer_key;", {me,sale.hash,*key->second});
                 if(sequence) {
                     const auto slot = "receipt:" + sale.hash;
                     execute("DELETE FROM escrow_outbox WHERE user_id=?1 AND slot=?2;", {me,slot});
@@ -433,6 +458,15 @@ bool EscrowController::read_orders(const std::function<bool()>& interrupted) {
     if(window.loaded) resume_sale = std::move(deferred);
     views = std::move(next);
     return true;
+}
+
+void EscrowController::acknowledge_order(const EscrowEnvelope& e, const std::string& digest) {
+    EscrowEnvelope ack;
+    ack.recipient_id = e.message.sender_id;
+    ack.message.type = "ack";
+    ack.message.order_id = e.message.order_id;
+    ack.message.payload = digest;
+    queue_envelope("direct-ack:" + digest, e.sender_key, ack);
 }
 
 // Only reached after the envelope signature and recipient have been checked.
@@ -482,12 +516,7 @@ bool EscrowController::receive_direct(const EscrowEnvelope& e, const std::string
             view.address = conflict ? "" : address;
         }
         if(!view.address.empty()) buyer_payment(view, msg.terms_hash, payload["amount"].get<uint64_t>());
-        EscrowEnvelope ack;
-        ack.recipient_id = msg.sender_id;
-        ack.message.type = "ack";
-        ack.message.order_id = msg.order_id;
-        ack.message.payload = digest;
-        if(!e.sender_key.empty()) transaction([&] { queue_envelope("direct-ack:" + digest, e.sender_key, ack); });
+        if(!e.sender_key.empty()) transaction([&] { acknowledge_order(e, digest); });
         return true;
     }
     // Checkout may have committed after the snapshot. Keep unknown orders in the bounded inbox.

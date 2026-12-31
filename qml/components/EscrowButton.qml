@@ -8,6 +8,16 @@ Button {
     property bool danger: false
     hoverEnabled: true
     Accessible.name: text
+    function pressKey(event) {
+        if (event.isAutoRepeat) return
+        if (checkable) {
+            toggle()
+            toggled()
+        }
+        clicked()
+    }
+    Keys.onReturnPressed: pressKey(event)
+    Keys.onEnterPressed: pressKey(event) // keypad
     horizontalPadding: compact ? 9 : 12
     implicitHeight: compact ? Math.max(28, implicitContentHeight + 8) : Math.max(36, implicitContentHeight + 14)
     font.pixelSize: compact ? 13 : 14

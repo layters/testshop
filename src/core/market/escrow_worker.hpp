@@ -64,7 +64,8 @@ private:
     EscrowSchedule schedule;
     mutable std::mutex mutex;
     std::condition_variable wake;
-    std::deque<std::pair<std::string, Action>> actions;
+    struct Request { std::string id, escrow_ref; Action apply; };
+    std::deque<Request> actions;
     bool refresh_requested = false;
     std::chrono::steady_clock::time_point refresh_after{};
     EscrowSnapshot current;
