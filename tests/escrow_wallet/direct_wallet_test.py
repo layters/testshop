@@ -33,6 +33,14 @@ struct Transfer {
     virtual ~Transfer() = default;
     std::shared_ptr<monero_tx_wallet> m_tx = std::make_shared<monero_tx_wallet>();
 };
+struct Destination {
+    std::optional<std::string> m_address;
+    std::optional<uint64_t> m_amount;
+};
+struct monero_outgoing_transfer : Transfer {
+    std::optional<unsigned> m_account_index = 0;
+    std::vector<std::shared_ptr<Destination>> m_destinations;
+};
 struct monero_incoming_transfer : Transfer {
     std::optional<unsigned> m_account_index = 0;
     std::optional<std::string> m_address = "sub";
@@ -40,19 +48,20 @@ struct monero_incoming_transfer : Transfer {
 };
 }
 struct Wallet {
-    bool connected = false, caught_up = false, open = true;
+    bool connected = false, caught_up = false, open = true, synced = true;
     bool is_opened() { return open; }
     bool is_connected_to_daemon() { return connected; }
     bool is_daemon_synced() { assert(connected); return caught_up; }
-    bool is_synced() { assert(connected && caught_up); return true; }
+    bool is_synced() { assert(connected && caught_up); return synced; }
     std::string get_primary_address() { return "seller"; }
     WalletNetworkType net = WalletNetworkType::Mainnet;
     WalletNetworkType get_wallet_network_type() { return net; }
     std::vector<std::shared_ptr<monero::Transfer>> history;
     Wallet * get_wallet() { return this; }
     Wallet * get_monero_wallet() { return this; }
+    bool incoming = true;
     auto get_transfers(monero::monero_transfer_query q) {
-        assert(q.m_is_incoming && q.m_account_index == 0);
+        assert(q.m_is_incoming == incoming && q.m_account_index == 0);
         return history;
     }
 };
@@ -69,6 +78,7 @@ struct UserEscrowIdentity {
     bool ready();
     bool valid(const std::string&);
     std::vector<DirectTransfer> incoming();
+    std::vector<DirectTransfer> outgoing();
 };
 // main.cpp calls pauseEscrow before another wallet is opened and resumeEscrow after,
 // for a file, a seed or a new wallet alike.
@@ -156,6 +166,37 @@ int main() {
     tx->m_is_failed = false;
     in->m_account_index = 1;
     assert(who.incoming().empty());
+
+    who.user.incoming = false;
+    auto out = std::make_shared<monero::monero_outgoing_transfer>();
+    who.user.history.push_back(out);
+    out->m_tx->m_in_tx_pool = true;
+    auto destination = [](const std::string& address, uint64_t amount) {
+        return std::make_shared<monero::Destination>(monero::Destination{address, amount});
+    };
+    out->m_destinations = {nullptr, destination("", 12), destination("other", 17), destination("sub", 9007199254740993ULL)};
+    assert(who.outgoing().empty()); // different wallet
+    who.user_id = "seller";
+    who.user.connected = false;
+    assert(who.outgoing().size() == 2); // offline, the saved history still counts
+    who.user.connected = true;
+    who.user.synced = false; // asking now would wait for the whole sync
+    try { who.outgoing(); assert(false); } catch(const std::runtime_error&) {}
+    who.user.synced = true;
+    auto sent = who.outgoing();
+    assert(sent.size() == 2 && sent[0].address == "other" && sent[0].amount == 17);
+    assert(sent[1].address == "sub" && sent[1].amount == 9007199254740993ULL && !sent[1].confirmed);
+    out->m_tx->m_in_tx_pool = false;
+    assert(who.outgoing().empty()); // no evidence of broadcast
+    out->m_tx->m_is_confirmed = true;
+    assert(who.outgoing().at(1).confirmed && !who.outgoing().at(1).unlocked);
+    out->m_tx->m_is_locked = false;
+    assert(who.outgoing().at(1).unlocked);
+    out->m_tx->m_is_failed = true;
+    assert(who.outgoing().empty());
+    out->m_tx->m_is_failed = false;
+    out->m_destinations.clear(); // seed restore
+    assert(who.outgoing().empty());
 }
 '''
 with tempfile.TemporaryDirectory() as folder:

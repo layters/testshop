@@ -32,6 +32,7 @@ public:
     void set_label(unsigned index, const std::string& label) override;
     void save() override;
     std::vector<DirectTransfer> incoming() override;
+    std::vector<DirectTransfer> outgoing() override;
 private:
     bool behind = false;
     const User& user;

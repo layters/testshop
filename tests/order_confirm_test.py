@@ -35,6 +35,7 @@ program = r'''
 #include <map>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include "core/market/order_store.hpp"
 
@@ -87,19 +88,32 @@ struct QString { static std::string fromStdString(const std::string& text) { ret
 struct QVariant { std::string text; QVariant(const std::string& s) : text(s) {} QVariant(bool b) : text(b ? "yes" : "no") {} };
 struct Wallet { static bool is_valid_monero_address(const std::string&) { return true; } };
 namespace order_seal { std::string format_piconero(uint64_t n) { return std::to_string(n); } }
-struct Json { std::string id; const Json& at(const char *) const { return *this; } template<class T> T get() const { return id; } };
+struct Json {
+    std::string id;
+    const Json& at(const char *) const { return *this; }
+    template<class T> T get() const {
+        if constexpr(std::is_same_v<T,uint64_t>) return 9007199254740993ULL;
+        else return id;
+    }
+};
 static void show(const std::string& id, const std::string& role) {
     using namespace neroshop;
     auto * client_database = &db;
     const std::string user_id = "buyer", payment_option = "Finalize", seller_id = "seller", total = "1.5";
     struct View { std::string direct, address; uint64_t received=0, extra=0, locked=0; };
-    const View view{id == "old" ? "legacy" : "ready", "subaddress"};
+    const View view{id == "old" ? "legacy" : id == "partial" || id == "paid" ? id : "ready", "subaddress",
+        id == "partial" ? 9007199254740992ULL : 0};
     const Json order { id };
 ''' + (loaded.group() if loaded else "") + r'''
     struct Object { std::map<std::string, std::string> fields; void insert(const std::string& k, const QVariant& v) { fields[k] = v.text; } } object;
     [&] {
 ''' + payment + r'''
     }();
+    if(id == "partial" || id == "paid") {
+        std::printf("%s/%s/%s/%s", object.fields["received"].c_str(), object.fields["pay_amount"].c_str(),
+            object.fields["pay_address"].c_str(), object.fields["payment_address"].c_str());
+        return;
+    }
     std::printf("address=%d amount=%d unconfirmed=%d\n", (int)object.fields.count("pay_address"),
         (int)object.fields.count("pay_amount"), (int)object.fields.count("unconfirmed"));
 }
@@ -150,6 +164,10 @@ with tempfile.TemporaryDirectory() as temp:
         assert buyer(id) == hidden, mode
     assert run("send", "good", "sent") == "ok=1"
     assert buyer("good") == shown, "still confirmed after a restart"
+    run("send", "partial", "sent")
+    assert buyer("partial") == "9007199254740992/1/subaddress/"
+    run("send", "paid", "sent")
+    assert buyer("paid") == "///subaddress"
     # The seller never needs the mark: the order reached them
     assert run("show", "silent", "seller") == "address=0 amount=0 unconfirmed=0"
     # A second try does not make the first one look sent

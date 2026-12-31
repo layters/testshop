@@ -100,6 +100,38 @@ std::vector<DirectTransfer> UserEscrowIdentity::incoming() {
     return result;
 }
 
+std::vector<DirectTransfer> UserEscrowIdentity::outgoing() {
+    const auto opened = user.get_wallet();
+    // A query waits for a sync that's still running, and would hold up signing out.
+    if(!opened || !opened->is_opened() || (opened->is_connected_to_daemon() && !opened->is_synced()))
+        throw std::runtime_error("The wallet is still syncing");
+    const auto wallet = opened->get_monero_wallet();
+    if(wallet->get_primary_address() != user_id) return {};
+    monero::monero_transfer_query query;
+    query.m_is_incoming = false;
+    query.m_account_index = 0;
+    std::vector<DirectTransfer> result;
+    std::set<std::shared_ptr<monero::monero_tx_wallet>> transactions;
+    for(const auto& transfer : wallet->get_transfers(query)) {
+        if(!transfer || !transfer->m_tx) continue;
+        const auto tx = transfer->m_tx;
+        transactions.insert(tx);
+        const auto out = std::dynamic_pointer_cast<monero::monero_outgoing_transfer>(transfer);
+        if(!out || !out->m_account_index || *out->m_account_index != 0 || (tx->m_is_failed && *tx->m_is_failed)) continue;
+        const bool pool = tx->m_in_tx_pool && *tx->m_in_tx_pool;
+        const bool confirmed = !pool && tx->m_is_confirmed && *tx->m_is_confirmed;
+        if(!confirmed && !pool) continue;
+        const bool unlocked = confirmed && tx->m_is_locked && !*tx->m_is_locked;
+        // A seed restore can recover a spend without its destinations. Never use the transfer total.
+        for(const auto& dest : out->m_destinations) {
+            if(dest && dest->m_address && !dest->m_address->empty() && dest->m_amount && *dest->m_amount)
+                result.push_back({*dest->m_address, *dest->m_amount, unlocked, confirmed});
+        }
+    }
+    for(const auto& tx : transactions) monero_utils::free(std::static_pointer_cast<monero::monero_tx>(tx));
+    return result;
+}
+
 DhtEscrowTransport::DhtEscrowTransport() {
     const std::string path = neroshop::get_default_database_path() + "/" + NEROSHOP_DATABASE_FILENAME;
     if(sqlite3_open_v2(path.c_str(), &mappings, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {

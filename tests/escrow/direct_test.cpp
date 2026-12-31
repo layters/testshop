@@ -14,7 +14,11 @@ struct Wallet : DirectWallet {
     std::string prefix = "sub-";
     std::set<unsigned> used;
     std::vector<DirectAddress> addresses{{0, "primary", ""}};
-    std::vector<DirectTransfer> transfers;
+    std::vector<DirectTransfer> transfers, sent;
+    std::vector<DirectTransfer> outgoing() override {
+        if(fail_scan) throw std::runtime_error("not synced");
+        return sent;
+    }
     bool ready() override {
         if(fail_ready) throw std::runtime_error("node went away");
         return synced && !behind;
@@ -349,6 +353,162 @@ int main() {
     restart();
     buyer.escrow->poll();
     CHECK(buyer.escrow->orders()[0].address == "sub-1");
+    constexpr uint64_t total = order_seal::PICONERO_PER_XMR;
+    const auto card = [&] { return buyer.escrow->orders().at(0); };
+    const auto refresh = [&] { buyer.escrow->poll(); return card(); };
+    // Old sellers only send an address. Count each destination, including pool spends.
+    bw.sent = {{"sub-other", total, false}, {"sub-1", total-1, false}};
+    CHECK(refresh().direct == "sent-partial" && card().received == total-1);
+    bw.sent.push_back({"sub-1", 1, false});
+    CHECK(refresh().direct == "sent");
+    restart();
+    CHECK(refresh().direct == "sent" && card().address == "sub-1");
+    for(auto& tx : bw.sent) tx.confirmed = true;
+    CHECK(refresh().direct == "sent"); // one block isn't final yet
+    bw.fail_scan = true; // syncing again, so keep the last known payments
+    CHECK(refresh().direct == "sent");
+    bw.fail_scan = false;
+    for(auto& tx : bw.sent) tx.unlocked = true;
+    CHECK(refresh().direct == "paid");
+    bw.sent.clear();
+    CHECK(refresh().direct == "ready");
+
+    // Even a valid signature from another account cannot attest to this sale.
+    auto receipt = good;
+    receipt.message.type = "direct-receipt-v1";
+    auto payload = json::parse(good.message.payload);
+    payload.update({{"received",total},{"locked",0},{"seq",99}});
+    receipt.message.payload = payload.dump();
+    send(receipt); // address signature doesn't cover the receipt
+    CHECK(card().direct == "ready");
+    auto forged = receipt;
+    forged.message.sender_id = "stranger";
+    send(forged, &stranger);
+    CHECK(card().direct == "ready");
+    auto future = receipt;
+    future.message.type = "direct-receipt-v2";
+    send(future, seller.identity.get());
+    CHECK(card().direct == "ready" && buyer.escrow->list().empty());
+    const json invalid{{"address","sub-wrong"},{"amount",1},{"network","mainnet"},
+                       {"seq",0},{"locked",total+1},{"received",1.5}};
+    for(const auto& field : invalid.items()) {
+        auto wrong = payload;
+        wrong[field.key()] = field.value();
+        auto message = receipt;
+        message.message.payload = wrong.dump();
+        send(message, seller.identity.get());
+        CHECK(card().direct == "ready");
+    }
+
+    // A receipt can arrive first, but cannot assign an address itself.
+    auto early = receipt;
+    early.message.order_id = "b";
+    early.message.terms_hash = escrow_hash(order_seal::signed_text(b));
+    payload["address"] = "sub-2";
+    early.message.payload = payload.dump();
+    send(early, seller.identity.get());
+    CHECK(buyer.escrow->orders()[1].direct == "waiting" && buyer.escrow->orders()[1].address.empty());
+    auto second = change("address", "sub-2");
+    second.message.order_id = "b";
+    second.message.terms_hash = early.message.terms_hash;
+    send(second, seller.identity.get());
+    CHECK(buyer.escrow->orders()[1].direct == "paid");
+    // Another order's address would make this one look paid.
+    const auto c = order("c");
+    purchases.push_back({true, c.dump()});
+    auto reused = good;
+    reused.message.order_id = "c";
+    reused.message.terms_hash = escrow_hash(order_seal::signed_text(c));
+    send(reused, seller.identity.get());
+    CHECK(buyer.escrow->orders()[2].direct == "conflict" && buyer.escrow->orders()[2].address.empty());
+    send(good); // the order that had it first keeps it
+    CHECK(card().direct == "ready" && card().address == "sub-1");
+    purchases.pop_back();
+    seller.escrow->poll();
+
+    // First installment lost. Retry the same encrypted snapshot, even after a restart.
+    sw.transfers = {{"sub-1", total-1, true}};
+    dht.said.clear();
+    dht.drop_percent = 100;
+    seller.transport.late = 1; // the daemon did not answer either
+    seller.escrow->poll();
+    const auto lost = dht.said;
+    CHECK(!lost.empty());
+    seller.transport.late = 0;
+    dht.said.clear();
+    seller.escrow->poll();
+    CHECK(dht.said.empty());
+    dht.wait(60);
+    seller.escrow->poll(); // published, but still lost
+    CHECK(dht.said == lost);
+    dht.drop_percent = 0;
+    dht.said.clear();
+    seller.escrow->poll();
+    CHECK(dht.said.empty());
+    restart();
+    dht.wait(120);
+    seller.escrow->poll();
+    CHECK(dht.said == lost);
+    EscrowReassembler parts;
+    for(const auto& [k,v] : lost) {
+        CHECK(v.find("sub-1") == std::string::npos);
+        parts.add(k,v);
+    }
+    const auto sealed = parts.complete().at(0).first;
+    CHECK(!escrow_open(stranger.private_key(), "buyer", sealed));
+    const auto opened = escrow_open(buyer.identity->private_key(), "buyer", sealed);
+    CHECK(opened);
+    const auto first_receipt = escrow_envelope_from_json(json::parse(*opened));
+    CHECK(first_receipt.message.type == "direct-receipt-v1");
+    CHECK(refresh().direct == "partial" && card().received == total-1);
+    bw.sent = sw.transfers;
+    CHECK(refresh().direct == "partial" && card().received == total-1); // same money
+    bw.sent.push_back({"sub-1", 1, false});
+    CHECK(refresh().direct == "sent");
+    bw.sent.clear();
+    seller.escrow->poll(); // read the acknowledgement
+    restart();
+    dht.said.clear();
+    dht.wait(7200);
+    seller.escrow->poll();
+    CHECK(dht.said.empty() && refresh().direct == "partial");
+    // The seller lost what it had sent. New receipts must still count as newer.
+    CHECK(sqlite3_exec(seller.database, "DELETE FROM direct_receipt;", nullptr, nullptr, nullptr) == SQLITE_OK);
+
+    sw.transfers.push_back({"sub-1", 1, false});
+    seller.escrow->poll();
+    CHECK(refresh().direct == "pending" && card().received == total && card().locked == 1);
+    bw.sent = {{"sub-1", total, false}};
+    CHECK(refresh().direct == "pending"); // the seller already has all of it
+    bw.sent.clear();
+    sw.transfers.back().unlocked = sw.transfers.back().confirmed = true;
+    seller.escrow->poll();
+    CHECK(refresh().direct == "paid" && card().locked == 0);
+    seller.escrow->poll();
+    dht.said.clear();
+    sw.transfers.push_back({"sub-1", 7, true});
+    seller.escrow->poll();
+    CHECK(dht.said.empty());
+    CHECK(refresh().direct == "paid" && card().received == total); // nothing to add once it's paid
+    restart();
+    bw.fail_scan = true; // no local history available on login
+    CHECK(refresh().direct == "paid");
+    send(first_receipt); // different ciphertext, older signed sequence
+    CHECK(card().direct == "paid" && card().received == total);
+    send(good); // replaying the address cannot bring back a pay button either
+    CHECK(card().direct == "paid");
+    bw.fail_scan = false;
+    sw.fail_scan = true;
+    seller.escrow->poll();
+    CHECK(refresh().direct == "paid");
+    sw.fail_scan = false;
+    sw.transfers.clear(); // a newer snapshot can legitimately decrease
+    bw.sent = {{"sub-1", total, false}};
+    seller.escrow->poll();
+    CHECK(refresh().direct == "sent");
+    bw.sent.clear();
+    CHECK(refresh().direct == "ready");
+
     send(change("address", "sub-other"), seller.identity.get());
     restart();
     send(good);
@@ -359,15 +519,26 @@ int main() {
     CHECK(sqlite3_step(first) == SQLITE_ROW && std::string(reinterpret_cast<const char *>(sqlite3_column_text(first, 0))) == "sub-1");
     sqlite3_finalize(first);
 
+    // A receipt for the first sale mustn't hold up the address for the second one.
     sales = {{false, a.dump()}, {false, b.dump()}};
+    sw.transfers = {{"sub-1", 5, false}};
+    dht.posted.clear();
     seller.escrow->poll();
-    CHECK(sw.addresses.size() == 3);
+    CHECK(sw.addresses.size() == 3 && dht.posted.size() >= 2);
+    EscrowReassembler order_of;
+    for(const auto& v : dht.posted) {
+        order_of.add(escrow_hash(v),v);
+        const auto done = order_of.complete();
+        if(done.empty()) continue;
+        const auto opened_first = escrow_open(buyer.identity->private_key(), "buyer", done.at(0).first);
+        CHECK(opened_first && escrow_envelope_from_json(json::parse(*opened_first)).message.type == "direct-address-v1");
+        break;
+    }
     const auto status = [&] {
         seller.escrow->poll();
         for(auto& row : seller.escrow->orders()) if(json::parse(row.value)["id"] == "a") return row;
         throw std::runtime_error("missing sale");
     };
-    constexpr uint64_t total = order_seal::PICONERO_PER_XMR;
     sw.transfers = {{"sub-2", total, true}, {"primary", total, true}};
     CHECK(status().direct == "unpaid");
     sw.transfers.push_back({"sub-1", total-1, true});

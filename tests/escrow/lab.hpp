@@ -43,6 +43,7 @@ struct Dht {
     std::map<std::string, std::vector<std::string>> mail; // mailbox -> keys
     std::map<std::string, std::string> values, public_keys, secrets;
     std::map<std::string, std::string> said; // everything that was ever published, also what got lost: others may have seen it
+    std::vector<std::string> posted; // the same, in the order it went out
     std::map<std::string, std::vector<EscrowOrderInfo>> orders;
     std::mt19937 random { 1 };
     int lost = 0, doubled = 0, drop_percent = 0; // of all messages
@@ -57,6 +58,7 @@ struct Dht {
     }
     void put(const std::string& value) {
         said.emplace(escrow_hash(value), value);
+        posted.push_back(value);
         if(chance(drop_percent)) { ++lost; return; }
         store(value);
         if(chance(drop_percent)) { // the same chunk under another key
