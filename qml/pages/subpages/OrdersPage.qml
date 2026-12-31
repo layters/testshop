@@ -14,6 +14,7 @@ Page {
         color: "transparent"
     }
     property var orders: User.logged ? User.getOrders() : []
+    property bool ordersFailed: User.logged && User.ordersFailed()
     property bool escrowEnabled: User.logged && User.isEscrowActive()
     property var escrows: escrowEnabled ? User.getEscrows() : []
     property string escrowMessage: ""
@@ -24,7 +25,9 @@ Page {
     Connections {
         target: User
         function onEscrowsChanged() {
-            ordersPage.escrows = User.getEscrows()
+            ordersPage.ordersFailed = User.ordersFailed()
+            ordersPage.orders = User.getOrders()
+            ordersPage.escrows = ordersPage.escrowEnabled ? User.getEscrows() : []
             if (ordersPage.pendingOrder) ordersPage.currentDecision()
             if (backupDialog.visible && !ordersPage.canBackUp(backupDialog.order)) backupDialog.close()
         }
@@ -50,12 +53,13 @@ Page {
 
     // The seller's reference includes the buyer. An arbiter need not have an order at all.
     readonly property var cards: {
+        if (ordersFailed) return []
         const byRef = Object.create(null)
         const result = []
         for (const order of orders) {
             const ref = order.role === "buyer" ? order.id : order.id + "@" + order.customer_id
             const card = { order: order, escrow: null, ref: ref, role: order.role }
-            byRef[order.role + ":" + ref] = card
+            if (order.payment_option !== "Finalize") byRef[order.role + ":" + ref] = card
             result.push(card)
         }
         for (const e of escrows) {
@@ -67,13 +71,13 @@ Page {
     }
 
     function refresh(retryEscrow) {
-        if (retryEscrow && escrowEnabled) User.refreshEscrows()
+        if (retryEscrow) User.refreshEscrows()
+        ordersFailed = User.ordersFailed()
         orders = User.getOrders()
         run("")
     }
     function run(reason) {
         escrowMessage = reason
-        // An escrow action doesn't change the orders. Reloading them would block on the network.
         escrows = escrowEnabled ? User.getEscrows() : []
     }
     function amount(value) {
@@ -115,11 +119,30 @@ Page {
         if (e && e.alarm) return qsTr("Do not pay or sign anything.")
         if (busy(c)) return qsTr("Processing your request…")
         if (!e) {
+            if (o.payment_option === "Finalize") {
+                if (!o.signed || o.direct === "legacy")
+                    return c.role === "buyer" ? qsTr("You may have already paid. Do not pay again. Ask the seller.")
+                                              : qsTr("Older order. Check your wallet and ask the buyer before shipping.")
+                if (o.direct === "conflict") return c.role === "buyer"
+                    ? qsTr("Conflicting addresses. Do not pay. Check with the seller.")
+                    : qsTr("Conflicting orders. Check with the buyer before shipping.")
+                if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
+                if (c.role === "buyer") return payable(o) ? qsTr("Check with the seller before you pay.")
+                    : qsTr("Wait for the seller’s payment address. Do not pay yet.")
+                if (o.direct === "node") return qsTr("The wallet’s node is still syncing. New addresses are paused. Do not ship yet.")
+                if (o.direct === "missing") return qsTr("Cannot restore the saved payment addresses. Check the wallet and database backups. Do not ship.")
+                if (o.direct === "limit") return qsTr("Too many unpaid addresses. No address sent.")
+                if (o.direct === "reserved") return qsTr("The remaining addresses are reserved for other buyers. No address sent.")
+                if (o.direct === "history") return qsTr("Cannot read payment history. No address sent. Check wallet sync.")
+                if (o.direct === "key") return qsTr("Waiting for the buyer’s signed key. No address sent.")
+                if (o.direct === "unpaid") return qsTr("No payment received.")
+                if (o.direct === "partial") return qsTr("Partial payment received.")
+                if (o.direct === "pending") return qsTr("Full amount received. Waiting for confirmation or unlock.")
+                if (o.direct === "paid" && o.locked) return qsTr("The order amount is unlocked. Another payment is pending.")
+                if (o.direct === "paid") return qsTr("Paid in full and unlocked.")
+                return qsTr("Waiting for the wallet and its node to connect and sync. Do not ship yet.")
+            }
             if (!o.signed) return qsTr("This older order is unsigned.")
-            if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
-            if (o.pay_amount) return c.role === "buyer"
-                ? qsTr("Check with the seller before you pay.")
-                : qsTr("Before shipping, check your wallet for %1 XMR.").arg(amount(o.pay_amount))
             // Without it the seller never sees the offer, so don't tell them to wait for one.
             if (!escrowEnabled || !User.isEscrowEnabled()) return qsTr("Enable escrow in Settings, then sign in again.")
             return c.role === "seller" ? qsTr("Wait for the buyer to open escrow.") : qsTr("Open escrow to get started.")
@@ -149,14 +172,29 @@ Page {
             ? qsTr("A refund is in progress. Do not ship.") : qsTr("Wait for the refund to finish.")
         return e.state || qsTr("Waiting for escrow to start. Do not pay yet.")
     }
+    function payable(o) {
+        return o.role === "buyer" && o.signed && !o.unconfirmed && o.direct === "ready"
+            && !!o.pay_amount && !!o.pay_address && o.pay_address !== o.seller_id
+    }
     function note(c) {
         const e = c.escrow
         const o = c.order
         if (!e) {
             if (o.unconfirmed) return qsTr("Ask the seller if they have this order. Do not order it again yet.")
-            if (o.pay_amount) return c.role === "buyer"
-                ? qsTr("Send exactly %1 XMR once. Direct payments are unprotected and aren’t tracked.").arg(amount(o.pay_amount))
-                : qsTr("The buyer pays your main address directly. Payments aren’t tracked.")
+            if (payable(o)) return qsTr("Send exactly %1 XMR once. There is no escrow protection.").arg(amount(o.pay_amount))
+            if (c.role === "buyer" && o.direct === "waiting")
+                return qsTr("Ask the seller to come online or update the app. Too many unpaid orders can delay replies. If your signed key is missing, restore your account keys and sign in again.")
+            if (c.role === "seller" && o.direct === "limit")
+                return qsTr("New addresses will be available after a payment confirms on a newer address.")
+            if (c.role === "seller" && o.direct === "reserved")
+                return qsTr("This buyer already has an unpaid order. Wait for a payment to confirm.")
+            if (c.role === "seller" && o.direct === "key")
+                return qsTr("Ask the buyer to check their account keys and sign in again.")
+            if (c.role === "seller" && o.received && ["partial", "pending", "paid"].indexOf(o.direct) >= 0)
+                return (o.locked ? qsTr("%1 XMR unlocked.").arg(amount(o.unlocked))
+                                 : qsTr("Received %1 XMR.").arg(amount(o.received)))
+                    + (o.extra ? " " + qsTr("Overpaid by %1 XMR.").arg(amount(o.extra)) : "")
+                    + (o.locked ? "\n" + qsTr("%1 XMR unconfirmed or locked. Do not refund until confirmed and unlocked.").arg(amount(o.locked)) : "")
             if (o.payment_option === "Multisig") return qsTr("Both people must sign. If either stops responding, the funds can stay locked forever.")
             return ""
         }
@@ -564,7 +602,8 @@ Page {
                 height: text ? implicitHeight + 12 : 0
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: ordersPage.escrowMessage
+                text: ordersPage.ordersFailed ? qsTr("Could not load orders. Check the wallet and database, then refresh. Do not pay or ship.")
+                                              : ordersPage.escrowMessage
                 color: ordersPage.warnColor
             }
             footer: Label {
@@ -573,7 +612,7 @@ Page {
                 verticalAlignment: Text.AlignBottom
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignHCenter
-                text: cardList.count ? "" : qsTr("No orders yet.")
+                text: cardList.count || ordersPage.ordersFailed ? "" : qsTr("No orders yet.")
                 color: ordersPage.subColor
             }
             delegate: Rectangle {
@@ -724,7 +763,7 @@ Page {
                     }
                     Column {
                         width: parent.width
-                        visible: card.shipping && (detailsButton.checked || !!card.order.pay_amount
+                        visible: card.shipping && (detailsButton.checked || card.order.direct === "paid"
                             || ordersPage.canShip(card.escrow))
                         spacing: 3
                         Label {
@@ -747,7 +786,7 @@ Page {
                     }
                     Loader {
                         width: parent.width
-                        active: card.escrow ? ordersPage.addressShown(card.escrow) : !!card.order.pay_address
+                        active: card.escrow ? ordersPage.addressShown(card.escrow) : ordersPage.payable(card.order)
                         visible: active
                         sourceComponent: NeroshopComponents.EscrowPayment {
                             address: card.escrow ? card.escrow.address : card.order.pay_address

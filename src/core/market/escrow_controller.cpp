@@ -194,7 +194,7 @@ void EscrowController::save(const Row& row) {
 std::string EscrowController::payout_address(const EscrowTerms& terms) {
     const auto stored = query("SELECT address FROM escrow_payout WHERE order_id = ?1 AND buyer_id = ?2 AND user_id = ?3;", { terms.order_id, terms.buyer_id, identity.id() });
     if(!stored.empty()) return stored[0][0];
-    std::string address = identity.payout_address(), last;
+    std::string address = direct ? direct_payout_address() : identity.payout_address(), last;
     // A wallet that was never saved hands out the same addresses again
     while(address != last && !query("SELECT 1 FROM escrow_payout WHERE user_id = ?1 AND address = ?2;", { identity.id(), address }).empty()) {
         last = address;
@@ -313,6 +313,14 @@ void EscrowController::renew() {
     }
 }
 
+void EscrowController::queue_envelope(const std::string& slot, const std::string& key, EscrowEnvelope& envelope, const std::string& secret) {
+    envelope.message.sender_id = identity.id();
+    envelope.signature = identity.sign(escrow_signing_text(envelope));
+    if(envelope.signature.empty()) throw std::runtime_error("Cannot sign payment message");
+    seal(slot, envelope.recipient_id, nlohmann::json{ {"key", key}, {"secret", secret}, {"envelope", escrow_envelope_to_json(envelope).dump()} }.dump(),
+        envelope.message.type == TYPE_ACK ? 0 : limits.republish, 0);
+}
+
 // Signs, encrypts and stores the message for every recipient; flush() sends it
 void EscrowController::queue(const Row& row, const EscrowMessage& message, const std::string& only_recipient) {
     for(const auto& recipient : participants(row.terms)) {
@@ -328,15 +336,12 @@ void EscrowController::queue(const Row& row, const EscrowMessage& message, const
         }
         EscrowEnvelope envelope;
         envelope.message = message;
-        envelope.message.sender_id = identity.id();
         envelope.message.order_id = row.terms.order_id;
         if(envelope.message.terms_hash.empty()) envelope.message.terms_hash = escrow_negotiation_hash(row.terms);
         envelope.recipient_id = recipient;
         // Only these introduce a participant, and the key is longer than most messages
         if(message.type == TYPE_OFFER || message.type == TYPE_ACCEPT || message.type == TYPE_JOIN) envelope.sender_key = identity.public_key();
-        envelope.signature = identity.sign(escrow_signing_text(envelope));
-        seal(slot, recipient, nlohmann::json{ {"key", key}, {"secret", escrow_secret(row.terms)}, {"envelope", escrow_envelope_to_json(envelope).dump()} }.dump(),
-            ack ? 0 : limits.republish, 0);
+        queue_envelope(slot, key, envelope, escrow_secret(row.terms));
     }
 }
 
@@ -775,6 +780,11 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         mark_read(keys);
         return true;
     }
+    if(type == "direct-address-v1") {
+        if(!direct || !receive_direct(e, digest)) return false;
+        mark_read(keys);
+        return true;
+    }
     if(negotiation) {
         bool consumed = false;
         std::string error;
@@ -889,7 +899,11 @@ bool EscrowController::fetch(const std::function<bool()>& interrupted) {
 }
 
 bool EscrowController::poll(const std::function<bool()>& interrupted) {
-    if(!factory) return true;
+    if(!factory && !direct) return true;
+    if(direct) {
+        if(!read_orders(interrupted)) return false;
+        have_orders = true;
+    }
     const std::string now = std::to_string(clock()), old = std::to_string(clock() - limits.message_ttl);
     renew();
     transaction([&] {

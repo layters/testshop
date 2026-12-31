@@ -37,6 +37,9 @@ def status_messages(display):
 page = Page(ORDERS, SIZE)
 orders, = [item for item in page.items() if hasattr(item, "headline")]
 display = (ROOT / "src/core/market/escrow_text.hpp").read_text(encoding="utf-8")
+waiting = {"order": order(option="Finalize", direct="waiting"), "role": "buyer"}
+assert "Do not pay" in orders.headline(waiting)
+assert "come online" in orders.note(waiting) and "signed key" in orders.note(waiting)
 for text in status_messages(display):
     buyer = escrow("buyer", state=text, phase="funded", hint="release")
     seller = escrow("seller", state=text, phase="funded", hint="ship")
@@ -165,15 +168,79 @@ page.click("Yes, do it")
 assert page.user.calls == [["escrowRequestRefund", ORDER_ID + "@" + BUYER]]
 page.close()
 
+page = Page(ORDERS, SIZE, enabled=False)
+page.user.orders_failed = True
+page.user.escrowsChanged.emit()
+wait(300)
+assert page.shows("Could not load orders") and not page.shows("No orders yet")
+page.user.orders_failed = False
+page.user.escrowsChanged.emit()
+wait(300)
+assert page.shows("No orders yet") and not page.shows("Could not load orders")
+page.close()
+
+page = Page(ORDERS, SIZE, enabled=False, **SCENARIOS["39_pending_excess"])
+assert page.shows("1.25 XMR unlocked") and page.shows("2 XMR unconfirmed or locked")
+assert page.shows("Do not refund") and not page.shows("Overpaid") and not page.shows("Paid in full")
+hidden_payment(page)
+page.close()
+
+page = Page(ORDERS, SIZE, enabled=False, orders=[order("seller", option="Finalize", direct="waiting")])
+assert page.shows("wallet and its node") and not page.shows("signed key")
+page.close()
+
+page = Page(ORDERS, SIZE, enabled=False, orders=[order("seller", option="Finalize", direct="node")])
+assert page.shows("node is still syncing") and page.shows("Do not ship")
+page.close()
+
+for state, message in (("limit", "unpaid addresses"), ("reserved", "reserved"),
+                       ("key", "signed key"), ("history", "payment history")):
+    page = Page(ORDERS, SIZE, enabled=False, orders=[order("seller", option="Finalize", direct=state)])
+    assert page.shows(message) and page.shows("No address sent"), state
+    hidden_payment(page)
+    page.close()
+
+for state, message in (("waiting", "Wait for the seller"), ("conflict", "Conflicting addresses"),
+                       ("legacy", "already paid")):
+    page = Page(ORDERS, SIZE, enabled=False, orders=[order(option="Finalize", direct=state)])
+    assert page.shows(message) and page.shows("Do not pay") and not page.shows(SELLER), state
+    if state == "waiting":
+        assert page.shows("come online") and page.shows("update")
+        assert page.shows("signed key") and page.shows("sign in again") and page.shows("unpaid")
+    hidden_payment(page)
+    page.close()
+
+for state, message in (("unpaid", "No payment"), ("partial", "Partial payment"),
+                       ("pending", "confirmation or unlock"), ("paid", "Paid in full")):
+    page = Page(ORDERS, SIZE, enabled=False, orders=[order("seller", option="Finalize", direct=state,
+                received="1.250000000001", extra="0.000000000001" if state == "paid" else "")])
+    assert page.shows(message), state
+    if state == "paid":
+        assert page.shows("Overpaid by 0.000000000001 XMR")
+    hidden_payment(page)
+    page.close()
+
 page = Page(ORDERS, SIZE, dark=False, **SCENARIOS["31_direct_buyer"])
-check_payment(page, SELLER, PAY_AMOUNT)
+check_payment(page, ADDRESS, PAY_AMOUNT)
+page.qr.requests.clear()
+page.user.orders[0] = dict(page.user.orders[0], direct="conflict")  # stale pay fields must not keep the QR on screen
+page.user.escrowsChanged.emit()
+wait(300)
+assert page.shows("Conflicting addresses")
+hidden_payment(page)
+page.close()
+
+old = dict(SCENARIOS["31_direct_buyer"]["orders"][0], pay_address=SELLER)
+page = Page(ORDERS, SIZE, orders=[old], enabled=False)
+hidden_payment(page)
+assert not page.shows(SELLER)
 page.close()
 
 raw = "1.250000000000"
 direct = dict(SCENARIOS["31_direct_buyer"]["orders"][0], total=raw, pay_amount=raw)
 page = Page(ORDERS, SIZE, orders=[direct])
 assert page.shows("1.25 XMR") and not page.shows(raw)
-check_payment(page, SELLER, raw)
+check_payment(page, ADDRESS, raw)
 page.close()
 
 # A seller with escrow turned off never gets the offer, so the card must not tell them to wait for it.

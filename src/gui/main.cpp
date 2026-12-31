@@ -177,7 +177,9 @@ int main(int argc, char *argv[])
     // Register user
     UserManager * userManager = new UserManager(&engine);
     // Direct: the login opens the next wallet on another thread and the escrow thread has to be gone before
-    QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::stopEscrow, Qt::DirectConnection);
+    QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::pauseEscrow, Qt::DirectConnection);
+    // Queued: a login that worked starts its own first
+    QObject::connect(wallet, &WalletManager::walletChanged, userManager, &UserManager::resumeEscrow, Qt::QueuedConnection);
     engine.rootContext()->setContextProperty("User", userManager);
     qRegisterMetaType<UserManager *>();
     // Register all enums within the "neroshop" namespace

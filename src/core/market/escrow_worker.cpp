@@ -5,13 +5,19 @@
 
 namespace neroshop {
 
-EscrowWorker::EscrowWorker(Build build, std::function<void()> changed, const EscrowSchedule& schedule)
-    : build(std::move(build)), changed(std::move(changed)), schedule(schedule), thread([this] { run(); }) {}
+EscrowWorker::EscrowWorker(Build build, std::function<void()> changed, const EscrowSchedule& schedule,
+    EscrowSnapshot previous)
+    : build(std::move(build)), changed(std::move(changed)), schedule(schedule) {
+    current.records = std::move(previous.records);
+    current.orders = std::move(previous.orders);
+    thread = std::thread([this] { run(); });
+}
 
 void EscrowWorker::stop() {
     {
         std::lock_guard<std::mutex> lock(mutex);
         stopping = true;
+        if(active) active->cancel_network();
     }
     wake.notify_all();
     if(thread.joinable()) thread.join();
@@ -54,12 +60,21 @@ void EscrowWorker::publish(EscrowController& controller) {
         for(const auto& action : r.status.actions) print += std::to_string(action.size()) + ":" + action;
         print += '|';
     }
+    // Keep the cards of the last worker until the first read is complete, also after a click cut it short
+    auto orders = controller.orders_loaded() ? controller.orders() : current.orders;
+    for(const auto& o : orders) {
+        print += o.purchase ? "buy" : "sell";
+        print += std::to_string(o.value.size()) + ":" + o.value + ":" + o.direct + ":" + o.address
+            + ":" + std::to_string(o.received) + ":" + std::to_string(o.extra) + ":" + std::to_string(o.locked);
+    }
     bool differs = false;
     {
         std::lock_guard<std::mutex> lock(mutex);
-        differs = print != fingerprint;
+        differs = current.orders_failed || print != fingerprint;
+        current.orders_failed = false;
         fingerprint = print;
         current.records = std::move(records);
+        current.orders = std::move(orders);
     }
     if(differs) changed(); // do not rebuild the page for nothing
 }
@@ -114,8 +129,14 @@ void EscrowWorker::run() {
             if(!controller) {
                 controller = build();
                 if(controller) {
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        active = controller.get();
+                        if(stopping) active->cancel_network();
+                    }
                     controller->set_interrupt([this] { return stopping.load(); });
-                    publish(*controller);
+                    if(current.orders.empty() && current.records.empty()) publish(*controller);
+                    else fingerprint = "restored"; // keep cards until the first poll completes
                 }
             }
             if(!controller) throw std::runtime_error("Escrow is still starting, so nothing was sent. Try again in a moment.");
@@ -135,6 +156,15 @@ void EscrowWorker::run() {
         }
         try {
             if(controller) publish(*controller);
+            else {
+                bool notify;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    notify = !current.orders_failed;
+                    current.orders_failed = true;
+                }
+                if(notify) changed();
+            }
         } catch(const std::exception&) {}
         if(action.second) {
             {
@@ -144,6 +174,10 @@ void EscrowWorker::run() {
             }
             changed();
         }
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        active = nullptr;
     }
     controller.reset(); // wallets and database close on this thread
 }

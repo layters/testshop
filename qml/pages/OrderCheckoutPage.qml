@@ -224,7 +224,7 @@ Page {
                 wrapMode: Text.Wrap
                 color: checkoutPage.textColor
                 text: checkoutPage.option === 2
-                    ? qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
+                    ? qsTr("Wait for the seller’s payment address in Orders. The seller may need to come online or update the app. Do not pay yet.")
                     : qsTr("Open escrow in Orders. Wait for the payment address before you pay.")
             }
             NeroshopComponents.EscrowButton {

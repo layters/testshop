@@ -247,7 +247,7 @@ Escrow is off by default. **Use test funds only.** Monero multisig is experiment
 
 The arbiter can copy their primary address from **Wallet** to use as their ID. The fee address can be a standard address or a subaddress on the same Monero network. Integrated addresses aren't supported.
 
-If an older `neroshopd` is still running, quit it. It accepts only one connection and escrow needs its own.
+If an older `neroshopd` is still running, quit it. It accepts only one connection. Orders and escrow now use separate background connections.
 
 These settings are stored in `settings.json`. The `escrow_arbiter` entry is optional.
 
@@ -265,7 +265,23 @@ With escrow on, choose a payment option at checkout. Every listing in your cart 
 
 - **Escrow with an arbiter** (*Escrow* on the listing). Choose an arbiter you trust to settle disputes. Any two of the three participants can move the funds (2-of-3).
 - **Escrow without an arbiter** (*Multisig* on the listing). Both buyer and seller must sign (2-of-2). If either disappears, refuses or loses their wallet, the funds can stay locked forever. There's no timeout.
-- **Pay the seller directly** (*Finalize* on the listing). There's no escrow protection. Ask the seller to confirm the order before paying. Find the address and amount in **Orders**. The seller needs to check their wallet before shipping.
+- **Pay the seller directly** (*Finalize* on the listing). There's no escrow protection. Wait for the seller’s signed subaddress in **Orders**, even with escrow off. Check with the seller and pay the exact amount once. Never substitute the seller’s profile address. If two addresses arrive for one order, stop and contact the seller.
+
+For a new direct order, the seller’s synced wallet creates a subaddress labelled with the order number and a buyer identifier. The seller’s order card shows incoming transfers to that address, including partial and excess payments. Wait for the full price to be confirmed and unlocked before shipping. Only unlocked funds count as overpayment. Never refund an unconfirmed or locked transfer. Spending the proceeds does not erase the receipt. Check the wallet as well, especially after a disconnect or reorganization.
+
+### Known limits
+- Update both clients and the daemon. An old seller won't send a subaddress. A new buyer keeps waiting. An old buyer may still see the seller's primary address. Orders without the signed `subaddress-v1` marker get no new address, even if signed or confirmed as sent. Check the old wallet history with the other party before doing anything. Don't pay again or reopen new orders in an older client.
+- The seller checks the buyer’s Monero spend signature on the RSA public key or the whole account record before creating an address. A signature on the account ID alone is insufficient. If the seller can’t verify your key, check that your original account key files are present and sign in again with the daemon online. Login can renew an old ID-only record. Keep the matching private key to read the reply. Publishing a record doesn’t guarantee delivery.
+
+### Direct payment addresses and recovery
+
+Account 0 can have **96 indices beyond the highest confirmed receipt**, starting from index 0. A positive payment on a higher index moves the window, even if partial or still locked. Pool transactions can appear on the card but cannot advance the window. Manual and escrow addresses count too. The seller checks wallet history again each round and pauses new allocations if history is unavailable or a saved address doesn’t match the wallet.
+
+The last 16 places are reserved for buyers without another direct address in that gap. This keeps one buyer from filling the window. Many accounts can still fill it. If full, existing orders keep their addresses. New orders wait for a payment to confirm at a higher index. **Never reuse an address**, even after an order expires. Time passing doesn’t help a wallet find funds during a seed restore.
+
+Monero wallet2 normally looks ahead 50 accounts and 200 subaddresses per account (see the wallet2 constructor and `expand_subaddresses` in `src/wallet/wallet2.cpp`). Two gaps of 96 fit inside 200, leaving room if one recent receipt disappears. Custom lookahead, larger gaps from other uses and chain reorganizations can affect recovery. Restore from before the first payment with sufficient lookahead for all gaps. Use one installation per wallet and back up the wallet files, account keys and databases together. The seed alone cannot restore labels or order mappings.
+
+If the wallet cache is missing, for example after signing in with the seed, the seller’s app rebuilds account 0 up to the highest saved order in `escrow.db`. An address has to match its saved index before it’s added back. If one doesn’t match, new addresses stop and the other orders still show their payments. If both the cache and the database are lost, restore backups before accepting orders. Otherwise the wallet could issue a previous payment address again.
 
 ### Using an escrow
 Open the order in **Orders** and follow the next step on its card. Expand **Details** to check the fees.

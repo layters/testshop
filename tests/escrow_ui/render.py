@@ -197,7 +197,8 @@ def large_fonts(record):
         return QRectF(item.mapToScene(QPointF()), item.size())
 
     orders = ("06_ready_to_pay", "13_dispute_arbiter", "26_money_stays_behind",
-              "31_direct_buyer", "34_settled_ruling")
+              "31_direct_buyer", "34_settled_ruling", "35_direct_wait", "36_direct_limit",
+              "37_direct_key", "38_direct_reserved", "39_pending_excess")
     cases = {"orders_" + name: (ORDERS, SCENARIOS[name]) for name in orders}
     cases["checkout"] = (CHECKOUT, {})
     for width, scale, dark, name in product((420, 540), (125, 150), (True, False), cases):
@@ -400,14 +401,15 @@ def main():
         report["checkout_failed" + suffix].update(should_show=["The order could not"], missing=[] if page.shows("The order could not") else ["the reason"])
         page.close()
 
-        for name, texts in {"31_direct_buyer": [SELLER, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR", "Direct"],
-                            "32_direct_seller": [PAY_AMOUNT, "check your wallet"],
+        for name, texts in {"31_direct_buyer": [ADDRESS, "Send exactly " + PAY_AMOUNT, PAY_AMOUNT + " XMR", "Direct"],
+                            "32_direct_seller": [PAY_AMOUNT, "Partial payment received.", "Received 0.5 XMR."],
                             "33_fee_only_for_rulings": ["After a ruling", "receives 1.25 XMR"],
                             "03_seller_has_offer": ["receives 1.24375 XMR", "0.00625 XMR even without a dispute"],
                             "07_deposit_too_small": ["With the exact deposit", "Short deposits pay no arbiter fee"],
                             "13_dispute_arbiter": ["With the exact deposit", "0.001 XMR or more", "Smaller amounts and late payments can be lost", "network fee"]}.items():
             page = Page(ORDERS, size, **SCENARIOS[name])
             if name[:2] in ("31", "32"):
+                assert not page.shows(SELLER)
                 assert any(i.objectName() == "orderAmount" and i.property("text") == PAY_AMOUNT + " XMR" for i in page.items())
             else:
                 assert not page.shows("With the exact deposit")

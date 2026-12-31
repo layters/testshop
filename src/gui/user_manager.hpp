@@ -12,7 +12,6 @@
 
 #include "wallet_manager.hpp"
 #include "escrow_dht.hpp"
-#include "../core/market/order_inbox.hpp"
 
 #include "../core/market/seller.hpp"////"../core/market/user.hpp"
 
@@ -68,7 +67,10 @@ public:
     Q_INVOKABLE QVariantMap getPaymentChoice() const;
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
 
+    Q_INVOKABLE bool ordersFailed() const;
     void stopEscrow(); // before the user or the wallet goes away
+    void pauseEscrow(); // before another wallet is opened
+    void resumeEscrow(); // if that failed and the user's wallet is still open
     // Experimental escrow. The action methods return an empty string or the reason for the failure
     Q_INVOKABLE bool isEscrowEnabled() const; // new escrows can be opened
     Q_INVOKABLE bool isEscrowActive() const;  // enabled, or escrows from before have to be finished
@@ -137,11 +139,12 @@ signals:
     void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
-    mutable OrderInbox order_inbox; // of getOrders()
+    bool escrow_active = false;
     PaymentChoice paymentChoice() const;
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
-    void startEscrow(); // after login
+    void startEscrow(EscrowSnapshot previous = {}); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
+    EscrowSnapshot paused_escrow;
     std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };
