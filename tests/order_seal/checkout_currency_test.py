@@ -7,7 +7,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 source = (root / "src/core/market/order.cpp").read_text()
 constructors = source[source.index("Order::Order()"):source.index("static nlohmann::json get_listing_object(")]
-checkout = source[source.index("void Order::create_order("):source.index("void Order::create_order_batch(")]
+checkout = source[source.index("static std::string display_name_prefix("):source.index("void Order::create_order_batch(")]
 
 # Keep the actual checkout, including everything it does after sending. Stub the
 # network, signing, exchange rates and storage so no Qt or wallet is needed.
@@ -40,9 +40,10 @@ std::string load_json() { return settings; }
 nlohmann::json get_listing_object(const std::string&) { return nullptr; }
 void Order::create_order_batch(const Cart&, const std::string&, PaymentOption, const OrderListings&) {}
 std::pair<std::string, std::string> seal_order(const Order&, const order_seal::Signer&, const order_seal::Verifier&, bool) { return {"key","value"}; }
+std::vector<OrderItem> Order::get_items() const { return items; }
 bool delivered;
 int sends;
-bool send_order(const Order&, const std::string&, const std::string&) { ++sends; return delivered; }
+bool send_order(const Order&, const std::string&, const std::string&, const std::string&) { ++sends; return delivered; }
 ''' + constructors + checkout + r'''
 }
 int main() {

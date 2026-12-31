@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[2]
 source = (root / "src/core/market/order.cpp").read_text()
 constructors = source[source.index("Order::Order()"):source.index("static nlohmann::json get_listing_object(")]
 getters = "".join(re.search(rf"^[^\n]*Order::{name}\(\) const \{{.*?^\}}\n", source, re.M | re.S)[0] for name in ("get_subtotal", "get_total", "get_items"))
-checkout = source[source.index("void Order::create_order("):source.index("PaymentChoice Order::get_payment_choice(")]
+checkout = source[source.index("static std::string display_name_prefix("):source.index("PaymentChoice Order::get_payment_choice(")]
 
 # Stub the network, signing, exchange rates and storage so no Qt or wallet is needed.
 program = r'''
@@ -44,7 +44,18 @@ std::string load_json() { return "{}"; }
 nlohmann::json get_listing_object(const std::string&) { return nullptr; }
 std::pair<std::string, std::string> seal_order(const Order&, const order_seal::Signer&, const order_seal::Verifier&, bool) { return {"key","value"}; }
 std::map<std::string, double> totals; // by seller
-bool send_order(const Order& order, const std::string&, const std::string&) {
+bool send_order(const Order& order, const std::string&, const std::string& value, const std::string& saved_names) {
+    assert(value == "value");
+    auto names = nlohmann::json::parse(saved_names);
+    size_t expected = 0;
+    for(const auto& item : order.get_items()) {
+        // The last case deliberately reuses seller a's USD key for seller b.
+        if(item.seller_id == "b" && item.key == "usd") continue;
+        const auto& row = names.at(expected++);
+        assert(row.at("seller") == item.seller_id && row.at("key") == item.key);
+        assert(row.at("name") == (item.key == "usd" ? "USD" : item.key == "eur" ? "EUR" : "XMR"));
+    }
+    assert(names.size() == expected);
     if(order.get_subtotal() != order.get_total()) std::cerr << "subtotal and total differ\n";
     totals[order.get_items().front().seller_id] = order.get_total();
     return true;
@@ -56,7 +67,7 @@ int main() {
     auto listing = [](const char* currency, double price) {
         return nlohmann::json{{"metadata","listing"}, {"product",{{"name",currency}}}, {"currency",currency}, {"price",price}, {"quantity",9}};
     };
-    const OrderListings listings {{"usd", listing("USD", 100)}, {"eur", listing("EUR", 40)}, {"xmr", listing("XMR", 0.5)}};
+    OrderListings listings {{"usd", listing("USD", 100)}, {"eur", listing("EUR", 40)}, {"xmr", listing("XMR", 0.5)}};
     struct Case { const char* name; std::vector<OrderItem> items; std::map<std::string, double> expected; };
     const std::vector<Case> cases {
         {"one currency", {{"usd",2,"a"}}, {{"a",1.0}}},
@@ -70,6 +81,8 @@ int main() {
     for(const auto& test : cases) {
         Cart cart;
         cart.contents = test.items;
+        for(const auto& item : cart.contents)
+            listings.at(item.key)["seller_id"] = item.key == "usd" ? "a" : item.seller_id;
         totals.clear();
         try { Order().create_order(cart, "shipping", PaymentOption::Multisig, listings); }
         catch(const std::exception& e) { std::cerr << e.what() << '\n'; }

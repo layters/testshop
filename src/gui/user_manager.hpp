@@ -5,6 +5,9 @@
 
 #if defined(NEROSHOP_USE_QT)
 #include <QObject>
+#include <QFutureWatcher>
+#include <map>
+#include <tuple>
 #include <QString>
 #include <QVariant>
 #endif
@@ -144,6 +147,19 @@ private:
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
     void startEscrow(EscrowSnapshot previous = {}); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
+    struct OrderNames {
+        struct Item {
+            std::string name, image;
+            bool imageKnown = false; // Older snapshots have no image field.
+        };
+        // Listing, seller, buyer and order. Sales only use the listing cache.
+        std::map<std::tuple<std::string, std::string, std::string, std::string>, Item> items;
+        std::map<std::string, std::string> users;
+    };
+    static OrderNames readOrderNames(const std::string& directory, OrderNames names);
+    mutable OrderNames order_names;
+    mutable QFutureWatcher<OrderNames> name_reader;
+    mutable bool reading_names = false;
     EscrowSnapshot paused_escrow;
     std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;

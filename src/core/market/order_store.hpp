@@ -6,16 +6,28 @@
 
 namespace neroshop {
 
+// The item names the buyer saw, for the order list on this computer only. They are not part of
+// the order, so failing to save them must not stop it.
+template<class Database>
+void save_order_names(Database * database, const std::string& order_id, const std::string& user_id, const std::string& names) {
+    if(names.empty() || database->execute("CREATE TABLE IF NOT EXISTS my_order_names("
+            "order_id TEXT NOT NULL, user_id TEXT NOT NULL, names TEXT NOT NULL, PRIMARY KEY(order_id, user_id));") != SQLITE_OK)
+        return;
+    database->execute_params("INSERT OR REPLACE INTO my_order_names(order_id, user_id, names) VALUES(?1, ?2, ?3);",
+        { order_id, user_id, names });
+}
+
 // Buyers look up purchases locally. Never publish an order they could not save.
 template<class Database, class Publish>
 bool store_and_publish_order(Database * database, const std::string& order_id,
-    const std::string& user_id, const std::string& value, Publish publish) {
+    const std::string& user_id, const std::string& value, Publish publish, const std::string& names = {}) {
     if(!database || database->execute("CREATE TABLE IF NOT EXISTS my_order("
             "order_id TEXT NOT NULL, user_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(order_id, user_id));") != SQLITE_OK)
         return false;
     if(database->execute_params("INSERT OR REPLACE INTO my_order(order_id, user_id, value) VALUES(?1, ?2, ?3);",
             { order_id, user_id, value }) != SQLITE_OK)
         return false;
+    save_order_names(database, order_id, user_id, names);
     return publish();
 }
 
