@@ -263,6 +263,8 @@ void neroshop::ProxyManager::onTorLogChanged()
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return;
 
+    if (file.size() < torLogPosition)
+        torLogPosition = 0;
     file.seek(torLogPosition);
 
     while (!file.atEnd()) {
@@ -271,10 +273,6 @@ void neroshop::ProxyManager::onTorLogChanged()
     }
 
     torLogPosition = file.pos();
-
-    // Re-add watch if needed
-    if (!logWatcher->files().contains(torLogPath))
-        logWatcher->addPath(torLogPath);
 }
 
 void neroshop::ProxyManager::watchTorLog()
@@ -293,11 +291,22 @@ void neroshop::ProxyManager::watchTorLog()
 
     if (!logWatcher) {
         logWatcher = new QFileSystemWatcher(this);
-        logWatcher->addPath(torLogPath);
-        connect(logWatcher,
-                &QFileSystemWatcher::fileChanged,
-                this,
-                &ProxyManager::onTorLogChanged);
+        connect(logWatcher, &QFileSystemWatcher::fileChanged, this, [this]() {
+            if (logWatcher->files().contains(torLogPath)) {
+                onTorLogChanged();
+            } else if (!m_torReady) {
+                // Tor removed or replaced the log. Reopen it from the start.
+                m_watchingTorLog = false;
+                watchTorLog();
+            }
+        });
+    }
+    if (!logWatcher->addPath(torLogPath)) {
+        // Keep reading progress until ready even without file notifications.
+        auto *poll = new QTimer(logWatcher);
+        connect(poll, &QTimer::timeout, this, &ProxyManager::onTorLogChanged);
+        connect(this, &ProxyManager::torReady, poll, &QTimer::stop);
+        poll->start(1000);
     }
 
     // Replay only the latest bootstrap line from the current session.
