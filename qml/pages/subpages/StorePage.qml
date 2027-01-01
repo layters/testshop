@@ -47,13 +47,13 @@ Page {
         for (const o of orders) {
             if (o.role !== "seller") continue
             const ref = o.id + "@" + o.customer_id // the same reference as on the orders page
-            result.push(Object.assign({}, o, { ref: ref, tracked: !!byRef[ref] }, orderStatus(saleStatuses[ref] || o.status, byRef[ref])))
+            result.push(Object.assign({}, o, { ref: ref, tracked: !!byRef[ref] }, orderStatus(saleStatuses[ref], byRef[ref], o)))
             delete byRef[ref]
         }
         for (const ref in byRef) { // the order itself could not be downloaded
             const parts = ref.split("@")
             result.push(Object.assign({ ref: ref, tracked: true, id: parts[0], customer_id: parts[1] || "", created_at: "", total: byRef[ref].amount, items: [] },
-                                      orderStatus("", byRef[ref])))
+                                      orderStatus("", byRef[ref], {})))
         }
         return result.sort(function(a, b) { return time(b.created_at) - time(a.created_at) })
     }
@@ -147,11 +147,27 @@ Page {
                  most: bars.reduce(function(most, b) { return Math.max(most, b.orders) }, 0) }
     }
 
-    function orderStatus(status, e) {
+    // What buyer and seller told each other about the delivery. It goes before what only the seller noted
+    function delivery(o) {
+        return { shipped: "Shipped", completed: "Completed", refunded: "Refunded" }[o.shippingStatus] || ""
+    }
+    function orderStatus(saved, e, o) {
         function result(text, color, group) { return { statusText: text, statusColor: color, group: group || "open" } }
-        if (!e) { // nobody reports the payment of a direct order, so the seller sets the status
-            const known = saleStatusChoices.find(function(choice) { return choice.status === status })
-            return known ? result(known.text, known.color, known.group) : result(status, accentColor)
+        function choice(status) { return saleStatusChoices.find(function(c) { return c.status === status }) }
+        if (!e) {
+            let known = choice(saved)
+            if (delivery(o) && (!known || known.group === "open")) known = choice(delivery(o))
+            if (known) return result(known.text, known.color, known.group)
+            switch (o.direct) { // from the wallet
+            case "unpaid": return result(qsTr("Awaiting payment"), subColor)
+            case "partial": return result(qsTr("Partly paid"), subColor)
+            case "pending": return result(qsTr("Payment pending"), subColor)
+            case "paid": return result(qsTr("Paid"), goodColor)
+            case "conflict":
+            case "missing": return result(qsTr("Needs attention"), warnColor)
+            }
+            known = choice(o.status)
+            return known ? result(known.text, known.color, known.group) : result(o.status, accentColor)
         }
         // The state says who got the money, also once the escrow wallet is closed
         const refunded = /\((Refund to|Ruling for) the buyer\)/.test(e.state)
@@ -159,6 +175,7 @@ Page {
         if (e.alarm) return result(qsTr("Stopped"), warnColor, "cancelled")
         if (e.error || e.needs_confirmation) return result(qsTr("Needs attention"), warnColor)
         if (e.stage === "offered") return result(qsTr("Escrow offered"), accentColor)
+        if (delivery(o) === "Shipped" && (e.phase === "funded" || e.phase === "releasing")) return result(qsTr("Shipped"), goodColor)
         if (e.hint === "ship") return result(qsTr("Ready to ship"), goodColor)
         switch (e.phase) {
         case "awaiting_deposit": return result(qsTr("Awaiting payment"), subColor)
@@ -204,7 +221,7 @@ Page {
         productsLoaded = true
     }
     function refresh() {
-        if (User.isEscrowActive()) User.refreshEscrows()
+        User.refreshEscrows()
         loader.step = 0
         reviewsLoaded = false
     }
@@ -261,7 +278,7 @@ Page {
     }
     Connections {
         target: User
-        function onEscrowsChanged() { sellerHub.keepPlace(function() { sellerHub.escrows = User.getEscrows() }) }
+        function onEscrowsChanged() { sellerHub.keepPlace(sellerHub.loadOrders) }
         function onInventoryChanged() { if (sellerHub.productsLoaded) Qt.callLater(sellerHub.loadProducts) }
     }
         
@@ -624,7 +641,7 @@ Page {
                             anchors.bottom: parent.bottom; anchors.bottomMargin: 12
                             anchors.left: salesHeader.left
                             anchors.right: salesHeader.right
-                            text: qsTr("By order date, without cancelled and refunded orders. Direct payments aren't tracked, so check your wallet for what was paid.")
+                            text: qsTr("By order date, without cancelled and refunded orders. The value is what was ordered. See Orders for what was paid.")
                             wrapMode: Text.Wrap
                             font.pixelSize: 12
                             color: sellerHub.subColor
@@ -1020,6 +1037,7 @@ Page {
                 id: statusPopup
                 property string ref: ""
                 property string current: ""
+                property string delivered: "" // an earlier status would not be shown anymore
                 width: 230
                 padding: 8
                 margins: 10
@@ -1033,7 +1051,9 @@ Page {
                 contentItem: Column {
                     spacing: 4
                     Repeater {
-                        model: sellerHub.saleStatusChoices
+                        model: sellerHub.saleStatusChoices.filter(function(c) {
+                            return !statusPopup.delivered || c.group !== "open" || c.status === statusPopup.delivered
+                        })
                         NeroshopComponents.EscrowButton {
                             width: statusPopup.availableWidth
                             text: modelData.text
@@ -1253,6 +1273,7 @@ Page {
                                             const at = mapToItem(customerOrdersTab, width, height + 4)
                                             statusPopup.ref = modelData.ref
                                             statusPopup.current = modelData.statusText
+                                            statusPopup.delivered = sellerHub.delivery(modelData)
                                             statusPopup.x = at.x - statusPopup.width
                                             statusPopup.y = at.y
                                             statusPopup.open()
