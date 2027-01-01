@@ -1,5 +1,6 @@
 #include "daemon_manager.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 
 #include <iostream>
@@ -12,6 +13,9 @@
 #endif
 
 #include "../neroshop_config.hpp"
+#ifdef Q_OS_WIN
+#include "../core/tools/device.hpp"
+#endif
 #include "../core/protocol/transport/client.hpp"
 
 neroshop::DaemonManager::DaemonManager(QObject *parent)
@@ -85,7 +89,7 @@ void neroshop::DaemonManager::startDaemonProcess()
         return;
 
     #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
+    QString program = QCoreApplication::applicationDirPath() + "/neroshopd.exe";
     #else
     QString program;
     if (QFile::exists("neroshopd.AppImage")) {
@@ -119,7 +123,7 @@ void neroshop::DaemonManager::startDaemonProcessDetached() {
         return;
 
     #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
+    QString program = QCoreApplication::applicationDirPath() + "/neroshopd.exe";
     #else
     QString program;
     if (QFile::exists("neroshopd.AppImage")) {
@@ -150,7 +154,20 @@ void neroshop::DaemonManager::startDaemonProcessDetached() {
     }
 
     // Note: If the calling process exits, the detached process will continue to run unaffected.
+    #ifdef Q_OS_WIN
+    // Without this flag the daemon gets a console window of its own, and closing that window kills it
+    QProcess process;
+    process.setProgram(program);
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags &= ~CREATE_NEW_CONSOLE;
+        args->flags |= CREATE_NO_WINDOW;
+    });
+    bool success = process.startDetached(&pid);
+    #else
     bool success = QProcess::startDetached(program, {}, QString(), &pid);
+    #endif
     if(!success) {
         throw std::runtime_error("neroshop daemon process could not be started");
     }
@@ -269,20 +286,19 @@ bool neroshop::DaemonManager::isDaemonRunning() const
 bool neroshop::DaemonManager::isDaemonRunningAlready()
 {
     #ifdef Q_OS_WIN
-    QString program = "neroshopd.exe";
+    return device::is_process_running(L"neroshopd.exe");
     #else
     QString program = "neroshopd"; // will work with AppImage as well
-    #endif
-    
     QProcess process;
     process.start("pgrep", QStringList() << program); // specific to Linux-based systems
     process.waitForFinished();
 
     return process.exitCode() == 0;
+    #endif
 }
 
 bool neroshop::DaemonManager::isDaemonServerBound() {
-    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd == -1) {
         std::cerr << "Failed to create socket\n";
         return false;
@@ -290,15 +306,15 @@ bool neroshop::DaemonManager::isDaemonServerBound() {
 
     struct sockaddr_in serverAddress{};
     serverAddress.sin_family = AF_INET;
-    #ifdef Q_OS_MACOS
+    #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     #else
     serverAddress.sin_addr.s_addr = INADDR_ANY;
     #endif
     serverAddress.sin_port = htons(NEROSHOP_IPC_DEFAULT_PORT);
 
-    int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
+    sockets::close(sockfd);
 
     return (result == -1); // If bind fails, daemon is already bound to port
 }
@@ -308,7 +324,7 @@ bool neroshop::DaemonManager::isDaemonConnected() const {
 }
 
 bool neroshop::DaemonManager::isDaemonDHTServerBound() {
-    int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+    sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd == -1) {
         std::cerr << "Failed to create socket\n";
         return false;
@@ -319,8 +335,8 @@ bool neroshop::DaemonManager::isDaemonDHTServerBound() {
     serverAddress.sin_addr.s_addr = INADDR_ANY;
     serverAddress.sin_port = htons(NEROSHOP_P2P_DEFAULT_PORT);
 
-    int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
+    sockets::close(sockfd);
 
     return (result == -1);
 }
@@ -328,7 +344,7 @@ bool neroshop::DaemonManager::isDaemonDHTServerBound() {
 bool neroshop::DaemonManager::isSAMBridgePortBound() {
     constexpr int SAM_BRIDGE_PORT = 7656;  // Default SAM bridge port
 
-    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd == -1) {
         std::cerr << "Failed to create socket for SAM bridge port check\n";
         return false; // Assume not bound if socket can't be created
@@ -340,8 +356,8 @@ bool neroshop::DaemonManager::isSAMBridgePortBound() {
     serverAddress.sin_port = htons(SAM_BRIDGE_PORT);
 
     // Try to bind the port
-    int result = bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
-    close(sockfd);
+    int result = sockets::bind(sockfd, (struct sockaddr*) &serverAddress, sizeof(serverAddress));
+    sockets::close(sockfd);
 
     // If bind fails (returns -1), port is already bound => SAM bridge likely running
     return (result == -1);

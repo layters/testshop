@@ -61,7 +61,7 @@ namespace filesystem {
     
     static std::string current_directory() {    
         #if defined(__cplusplus) && (__cplusplus >= 201703L)
-        return std::filesystem::current_path();
+        return std::filesystem::current_path().string();
         #endif
         #ifdef _WIN32
         char buffer[1024/*MAX_PATH*/];

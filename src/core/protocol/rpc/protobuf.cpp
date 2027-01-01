@@ -1,6 +1,7 @@
 #include "protobuf.hpp"
 
 #if defined(NEROSHOP_USE_PROTOBUF)
+#include "image_rpc.hpp"
 #include "../../version.hpp"
 #include "../p2p/dht_rescode.hpp"
 #include "../p2p/node.hpp"
@@ -22,69 +23,48 @@ namespace rpc {
 
 //-----------------------------------------------------------------------------
 
-std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode) {
+std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node& node, bool ipc_mode,
+                                      const std::function<bool()>& cancelled) {
     neroshop::DhtMessage request_msg;
     neroshop::DhtMessage response_msg;
-    std::vector<uint8_t> response;
-    
-    // Parse request protobuf message
+    std::string tid;
+    auto serialize = [&]() {
+        std::vector<uint8_t> bytes(response_msg.ByteSizeLong());
+        response_msg.SerializeToArray(bytes.data(), bytes.size());
+        return bytes;
+    };
+    auto error_reply = [&](DhtResultCode code, const std::string& message) {
+        auto* error = response_msg.mutable_error();
+        error->set_code(static_cast<int>(code));
+        error->set_message(message);
+        error->set_tid(tid);
+        return serialize();
+    };
+
     if (!request_msg.ParseFromArray(request.data(), static_cast<int>(request.size()))) {
-        // Parsing error response
-        auto* error = response_msg.mutable_error();
-        error->set_code(static_cast<int>(DhtResultCode::ParseError));
-        error->set_message("Parse error");
-        // Optionally put error data (no exception info here)
-        response_msg.mutable_response()->set_version(std::string(NEROSHOP_DHT_VERSION));
-        // Serialize (error) response
-        int size = response_msg.ByteSizeLong();
-        response.resize(size);
-        response_msg.SerializeToArray(response.data(), size);
-        return response;
+        return error_reply(DhtResultCode::ParseError, "Parse error");
     }
-    
-    // Initialize response's version
-    std::string version = std::string(NEROSHOP_DHT_VERSION);
-
-    // Validate query exists and fields
     if (!request_msg.has_query()) {
-        // Invalid request - no query message
-        auto* error = response_msg.mutable_error();
-        error->set_code(static_cast<int>(DhtResultCode::ParseError));
-        error->set_message("No query message");
-        response_msg.mutable_response()->set_version(version);
-        int size = response_msg.ByteSizeLong();
-        response.resize(size);
-        response_msg.SerializeToArray(response.data(), size);
-        return response;
+        return error_reply(DhtResultCode::ParseError, "No query message");
     }
 
-    const auto& query = request_msg.query(); // we're only reading here so no mutable_query()
+    const auto& query = request_msg.query();
+    tid = query.tid();
+    std::string version = NEROSHOP_DHT_VERSION;
     if (query.version() != version) {
-        auto* error = response_msg.mutable_error();
-        error->set_code(static_cast<int>(DhtResultCode::ParseError));
-        error->set_message("Version mismatch");
-        response_msg.mutable_response()->set_version(version);
-        int size = response_msg.ByteSizeLong();
-        response.resize(size);
-        response_msg.SerializeToArray(response.data(), size);
-        return response;
+        return error_reply(DhtResultCode::ParseError, "Version mismatch");
     }
 
     std::string method = query.query();
     const auto& args_map = query.args();
+    const auto key_arg = args_map.find("key");
+    const bool image_request = method == "get_image" || (method == "get" && key_arg != args_map.end() &&
+        key_arg->second.compare(0, 6, "image:") == 0);
     std::string requester_node_id;
     if (!ipc_mode) {
         auto it = args_map.find("id");
         if (it == args_map.end()) {
-            // No id supplied in args
-            auto* error = response_msg.mutable_error();
-            error->set_code(static_cast<int>(DhtResultCode::ParseError));
-            error->set_message("Missing id in args");
-            response_msg.mutable_response()->set_version(version);
-            int size = response_msg.ByteSizeLong();
-            response.resize(size);
-            response_msg.SerializeToArray(response.data(), size);
-            return response;
+            return error_reply(DhtResultCode::ParseError, "Missing id in args");
         }
         requester_node_id = it->second;
     }
@@ -92,15 +72,11 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         requester_node_id = node.get_id();
     }
 
-    // Transaction ID from query (optional, when in IPC mode)
-    std::string tid = query.tid();
-
-    int code = static_cast<int>(DhtResultCode::Success);
+    auto code = DhtResultCode::Success;
 
     // Display request message for debug purposes
     #ifdef NEROSHOP_DEBUG
-    std::string debug_str = request_msg.query().DebugString();
-    std::cout << "\033[33m" << debug_str << "\033[0m\n";
+    if (!image_request) std::cout << "\033[33m" << request_msg.query().DebugString() << "\033[0m\n";
     #endif
     //---------------------------------------------------------------
     // [START response]
@@ -121,7 +97,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
     else if (method == "find_node") {
         auto it = args_map.find("target");
         if (it == args_map.end()) {
-            code = static_cast<int>(DhtResultCode::ParseError);
+            code = DhtResultCode::ParseError;
         } else {
             std::string target = it->second;
             auto nodes = node.find_node(target, NEROSHOP_DHT_MAX_CLOSEST_NODES);
@@ -140,7 +116,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
     else if (method == "get_providers") {
         auto it = args_map.find("key");
         if (it == args_map.end()) {
-            code = static_cast<int>(DhtResultCode::ParseError);
+            code = DhtResultCode::ParseError;
         } else {
             std::string key = it->second;
             auto peers = node.get_providers(key);
@@ -155,10 +131,21 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
             }
         }
     }
+    else if (image_request) {
+        try {
+            const auto listings = std::filesystem::path(get_default_database_path()) / NEROSHOP_CATALOG_FOLDER_NAME;
+            auto image = images::dispatch(node, method, args_map, ipc_mode, listings, cancelled);
+            if (!image.empty()) (*data_map)["value"] = std::move(image);
+        } catch (const std::exception&) {
+            // An unavailable file or a closed database is also a miss.
+        }
+        // Keep empty responses for photo misses on the peer protocol.
+        if (ipc_mode && !data_map->count("value")) code = DhtResultCode::RetrieveFailed;
+    }
     else if (method == "get") {
         auto it = args_map.find("key");
         if (it == args_map.end()) {
-            code = static_cast<int>(DhtResultCode::ParseError);
+            code = DhtResultCode::ParseError;
         } else {
             std::string key = it->second;
             if (!ipc_mode || args_map.count("local") > 0) { // Only what this node has, without asking other nodes
@@ -171,13 +158,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                     value = node.get(key);
                 }
                 if (value.empty()) {
-                    code = static_cast<int>(DhtResultCode::RetrieveFailed);
-                    auto* error = response_msg.mutable_error();
-                    error->set_code(code);
-                    error->set_message("Key not found");
-                    error->set_data("");
-                    response_msg.mutable_response()->set_version(version);
-                    response_msg.mutable_error()->set_code(code);
+                    return error_reply(DhtResultCode::RetrieveFailed, "Key not found");
                 } else {
                     (*data_map)["value"] = value;
                 }
@@ -212,12 +193,7 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 } else {
                     std::string value = node.send_get(key);
                     if (value.empty()) {
-                        code = static_cast<int>(DhtResultCode::RetrieveFailed);
-                        auto* error = response_msg.mutable_error();
-                        error->set_code(code);
-                        error->set_message("Key not found");
-                        error->set_data("");
-                        response_msg.mutable_response()->set_version(version);
+                        return error_reply(DhtResultCode::RetrieveFailed, "Key not found");
                     } else {
                         (*data_map)["value"] = value;
                     }
@@ -229,45 +205,27 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
         auto it_key = args_map.find("key");
         auto it_val = args_map.find("value");
         if (it_key == args_map.end() || it_val == args_map.end()) {
-            code = static_cast<int>(DhtResultCode::ParseError);
+            code = DhtResultCode::ParseError;
         } else {
             std::string key = it_key->second;
             std::string value = it_val->second;
             if (!ipc_mode) {
-                bool success = node.store(key, value);
-                code = success ? static_cast<int>(DhtResultCode::Success) : static_cast<int>(DhtResultCode::StoreFailed);
-                if (code != static_cast<int>(DhtResultCode::Success)) {
-                    auto* error = response_msg.mutable_error();
-                    error->set_code(code);
-                    error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-                    response_msg.mutable_response()->set_version(version);
-                } else {
-                    // ...
-                }
+                if (!node.store(key, value)) code = DhtResultCode::StoreFailed;
             } else {
                 // Save here first. A peer must not get a record that this node failed to keep.
                 if (!node.store(key, value) || !node.cache(key, value)) {
-                    code = static_cast<int>(DhtResultCode::StoreFailed);
+                    code = DhtResultCode::StoreFailed;
                 } else {
                     node.map(key, value);
                     int peers_sent = node.send_put(key, value);
                     if (peers_sent <= 0) {
-                        code = static_cast<int>(DhtResultCode::StoreToSelf);
+                        code = DhtResultCode::StoreToSelf;
                     } else if (peers_sent < NEROSHOP_DHT_REPLICATION_FACTOR) {
-                        code = static_cast<int>(DhtResultCode::StorePartial);
+                        code = DhtResultCode::StorePartial;
                     }
                     if (!Node::is_value_publishable(value)) {
-                        code = static_cast<int>(DhtResultCode::Success);
+                        code = DhtResultCode::Success;
                     }
-                }
-
-                if (code == static_cast<int>(DhtResultCode::Success) || code == static_cast<int>(DhtResultCode::StorePartial)) {
-                    // ...
-                } else {
-                    auto* error = response_msg.mutable_error();
-                    error->set_code(code);
-                    error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-                    response_msg.mutable_response()->set_version(version);
                 }
             }
         }
@@ -282,82 +240,44 @@ std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>& request, Node&
                 node.map(key, value);
             }
         } else {
-            code = static_cast<int>(DhtResultCode::ParseError);
+            code = DhtResultCode::ParseError;
         }
     }
     else if (method == "remove" && ipc_mode) {
         auto it_key = args_map.find("key");
         if (it_key == args_map.end()) {
-            code = static_cast<int>(DhtResultCode::ParseError);
+            code = DhtResultCode::ParseError;
         } else {
             std::string key = it_key->second;
             if (node.has_key(key)) {
-                code = (node.remove(key)) ? static_cast<int>(DhtResultCode::Success) : static_cast<int>(DhtResultCode::RemoveFailed);
+                code = (node.remove(key)) ? DhtResultCode::Success : DhtResultCode::RemoveFailed;
             }
 
             db::Sqlite3* database = neroshop::get_database();
             if (!database) throw std::runtime_error("database is not opened");
             if (database->get_integer_params("SELECT EXISTS(SELECT key FROM hash_table WHERE key = ?1)", {key}) == 1) {
                 code = (database->execute_params("DELETE FROM hash_table WHERE key = ?1", {key}) == SQLITE_OK)
-                       ? static_cast<int>(DhtResultCode::Success)
-                       : static_cast<int>(DhtResultCode::RemoveFailed);
+                       ? DhtResultCode::Success
+                       : DhtResultCode::RemoveFailed;
             }
             if (database->get_integer_params("SELECT EXISTS(SELECT key FROM mappings WHERE key = ?1)", {key}) == 1) {
                 code = (database->execute_params("DELETE FROM mappings WHERE key = ?1", {key}) == SQLITE_OK)
-                       ? static_cast<int>(DhtResultCode::Success)
-                       : static_cast<int>(DhtResultCode::RemoveFailed);
-            }
-
-            if (code != static_cast<int>(DhtResultCode::Success)) {
-                auto* error = response_msg.mutable_error();
-                error->set_code(code);
-                error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-                response_msg.mutable_response()->set_version(version);
-            } else {
-                // ...
+                       ? DhtResultCode::Success
+                       : DhtResultCode::RemoveFailed;
             }
         }
     }
     else if (method == "clear" && ipc_mode) {
-        code = (node.remove_all()) ? static_cast<int>(DhtResultCode::Success) : static_cast<int>(DhtResultCode::RemoveFailed);
-        if (code != static_cast<int>(DhtResultCode::Success)) {
-            auto* error = response_msg.mutable_error();
-            error->set_code(code);
-            error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
-            response_msg.mutable_response()->set_version(version);
-        } else {
-            // ...
-        }
+        code = (node.remove_all()) ? DhtResultCode::Success : DhtResultCode::RemoveFailed;
     }
     else {
-        // Unknown method error
-        code = static_cast<int>(DhtResultCode::ParseError);
-        auto* error = response_msg.mutable_error();
-        error->set_code(code);
-        error->set_message("Unknown method");
-        response_msg.mutable_response()->set_version(version);
+        return error_reply(DhtResultCode::ParseError, "Unknown method");
     }
 
-    if (code != static_cast<int>(DhtResultCode::Success)) {
-        auto* error = response_msg.mutable_error();
-        error->set_code(code);
-        if (error->message().empty()) error->set_message(get_dht_result_code_as_string(static_cast<DhtResultCode>(code)));
+    if (code != DhtResultCode::Success) {
+        return error_reply(code, get_dht_result_code_as_string(code));
     }
-
-    // Set version in response or error if not set
-    if (!response_msg.has_response() && !response_msg.has_error()) {
-        response_msg.mutable_response()->set_version(version);
-    }
-
-    // After building response_msg...
-    
-    int size = response_msg.ByteSizeLong();
-    response.resize(size);
-    response_msg.SerializeToArray(response.data(), size);
-    
-    //---------------------------------------------------------------
-    
-    return response;
+    return serialize();
     // [END response]
 }
 

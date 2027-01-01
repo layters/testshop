@@ -34,7 +34,7 @@ inline constexpr uint16_t RETICULUM_UDP_PORT        = 4242;
 inline constexpr const char* NEROSHOP_LOOPBACK_ADDRESS = "127.0.0.1";
 inline constexpr const char* NEROSHOP_ANY_ADDRESS      = "0.0.0.0";
 
-inline constexpr int NEROSHOP_IPC_MAX_CONNECTIONS      = 16; // The GUI uses several connections to load listings at once
+inline constexpr int NEROSHOP_IPC_MAX_CONNECTIONS      = 21; // 13 listing workers, 5 photo workers, main client, peer count and one spare
 
 // Buffer size
 inline constexpr size_t NEROSHOP_RECV_BUFFER_SIZE      = 4096;//8192// no IP packet can be above 64000 (64 KB), not even with fragmentation, thus recv on an UDP socket can at most return 64 KB (and what is not returned is discarded for the current packet!)
@@ -113,6 +113,8 @@ inline std::string get_default_config_path() {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation).toStdString(); // or (QStandardPaths::AppLocalDataLocation).toStdString();
     #else // #if !defined(NEROSHOP_USE_QT)
     #if defined(_WIN32)
+    const char* local_app_data = std::getenv("LOCALAPPDATA"); // The profile folder is not always named after the user. Must be the folder that Qt returns above
+    if (local_app_data && *local_app_data) return std::string(local_app_data) + "/neroshop";
     return "C:/Users/" + neroshop::device::get_user() + "/AppData/Local/neroshop"; // or "C:/ProgramData/neroshop";
     #endif
     #if defined(__linux__) && !defined(__ANDROID__)

@@ -21,6 +21,7 @@ NeroShop is a decentralized peer-to-peer marketplace for trading goods and servi
   - [Using Tor (default)](#using-tor-default)
   - [Using i2p](#using-i2p)
   - [Using Reticulum](#using-reticulum)
+- [Escrow (experimental)](#escrow-experimental)
 - [Contributing](#contributing) <!-- - [Bug Bounty Program]-->
 - [License](#license)
 - [Donations](#donations)
@@ -234,6 +235,99 @@ java -jar i2pinstall_<version>.jar
 ```bash
 ./neroshop
 ```
+
+
+## Escrow (experimental)
+Escrow is off by default. **Use test funds only.** Monero multisig is experimental. Funds can get stuck or a participant could steal them.
+
+### Switching it on
+1. Go to **Settings → Escrow** and turn on **Escrow (experimental)**. The switch saves automatically.
+2. For escrow with an arbiter, enter the **Arbiter ID** and **Fee address**, then choose **Save arbiter**. The buyer, seller and arbiter must all use the same details. The arbiter also needs to turn on escrow and accept each order before the buyer pays.
+3. Sign out and sign in again before using the new settings.
+
+The arbiter can copy their primary address from **Wallet** to use as their ID. The fee address can be a standard address or a subaddress on the same Monero network. Integrated addresses aren't supported.
+
+If an older `neroshopd` is still running, quit it. It accepts only one connection. Orders and escrow now use separate background connections.
+
+These settings are stored in `settings.json`. The `escrow_arbiter` entry is optional.
+
+- Linux: `~/.config/neroshop/settings.json`
+- macOS: `~/Library/Preferences/neroshop/settings.json`
+- Windows: `%LOCALAPPDATA%\neroshop\settings.json`
+
+```json
+"experimental_escrow": true,
+"escrow_arbiter": { "id": "<user id>", "fee_address": "<Monero address>" }
+```
+
+### Payment options
+With escrow on, choose a payment option at checkout. Every listing in your cart must accept it. Sellers choose which options to accept when they list a product.
+
+- **Escrow with an arbiter** (*Escrow* on the listing). Choose an arbiter you trust to settle disputes. Any two of the three participants can move the funds (2-of-3).
+- **Escrow without an arbiter** (*Multisig* on the listing). Both buyer and seller must sign (2-of-2). If either disappears, refuses or loses their wallet, the funds can stay locked forever. There's no timeout.
+- **Pay the seller directly** (*Finalize* on the listing). There's no escrow protection. Wait for the seller’s signed subaddress in **Orders**, even with escrow off. Check with the seller and pay the exact amount once. Never substitute the seller’s profile address. If two addresses arrive for one order, stop and contact the seller.
+
+For a new direct order, the seller’s synced wallet creates a subaddress labelled with the order number and a buyer identifier. The seller’s order card shows incoming transfers to that address, including partial and excess payments. Wait for the full price to be confirmed and unlocked before shipping. Only unlocked funds count as overpayment. Never refund an unconfirmed or locked transfer. Spending the proceeds does not erase the receipt. Check the wallet as well, especially after a disconnect or reorganization.
+
+### Known limits
+- Update both clients and the daemon. An old seller won't send a subaddress. A new buyer keeps waiting. An old buyer may still see the seller's primary address. Orders without the signed `subaddress-v1` marker get no new address, even if signed or confirmed as sent. Check the old wallet history with the other party before doing anything. Don't pay again or reopen new orders in an older client.
+- The seller checks the buyer’s Monero spend signature on the RSA public key or the whole account record before creating an address. A signature on the account ID alone is insufficient. If the seller can’t verify your key, check that your original account key files are present and sign in again with the daemon online. Login can renew an old ID-only record. Keep the matching private key to read the reply. Publishing a record doesn’t guarantee delivery.
+
+### Direct payment addresses and recovery
+
+Account 0 can have **96 indices beyond the highest confirmed receipt**, starting from index 0. A positive payment on a higher index moves the window, even if partial or still locked. Pool transactions can appear on the card but cannot advance the window. Manual and escrow addresses count too. The seller checks wallet history again each round and pauses new allocations if history is unavailable or a saved address doesn’t match the wallet.
+
+The last 16 places are reserved for buyers without another direct address in that gap. This keeps one buyer from filling the window. Many accounts can still fill it. If full, existing orders keep their addresses. New orders wait for a payment to confirm at a higher index. **Never reuse an address**, even after an order expires. Time passing doesn’t help a wallet find funds during a seed restore.
+
+Monero wallet2 normally looks ahead 50 accounts and 200 subaddresses per account (see the wallet2 constructor and `expand_subaddresses` in `src/wallet/wallet2.cpp`). Two gaps of 96 fit inside 200, leaving room if one recent receipt disappears. Custom lookahead, larger gaps from other uses and chain reorganizations can affect recovery. Restore from before the first payment with sufficient lookahead for all gaps. Use one installation per wallet and back up the wallet files, account keys and databases together. The seed alone cannot restore labels or order mappings.
+
+If the wallet cache is missing, for example after signing in with the seed, the seller’s app rebuilds account 0 up to the highest saved order in `escrow.db`. An address has to match its saved index before it’s added back. If one doesn’t match, new addresses stop and the other orders still show their payments. If both the cache and the database are lost, restore backups before accepting orders. Otherwise the wallet could issue a previous payment address again.
+
+### Using an escrow
+Open the order in **Orders** and follow the next step on its card. Expand **Details** to check the fees.
+
+- **Back up the escrow wallet.** Write down its seed and restore height before you view the payment address. Keep them private. Your main wallet seed can't restore this wallet. There's no restore screen yet. Never restore an older wallet file. Signing twice from the same state can expose a key.
+- **Send the exact amount once.** Only pay while the card shows the address. If you paid too little, check your wallet first and send only the missing part. Funds sent after settlement can't be recovered.
+- **Wait for delivery before releasing funds.** Releases, refunds and rulings can't be undone. Both sides need to come online from time to time. There's no automatic payout. Turning escrow off stops new escrows. You can still finish existing ones.
+- A payout can disappear before it has 10 confirmations. Neroshop tries again. If the network still refuses it, the recipient can cancel the attempt and ask the other side to sign a new payout. Without an arbiter, this depends on both sides cooperating.
+
+### Fees and extra payments
+- The network fee comes out of the payout or refund. On a fully paid order with an arbiter, the arbiter also gets 0.5% of the **order price**, even on a refund or when there's no dispute. Check **Details** on older orders. Some charge this fee only after a ruling.
+- If the buyer paid too little, the only possible payout is a refund. There's no arbiter fee. The deposit still needs to cover the network fee.
+- If the unlocked balance exceeds the order price by **0.001 XMR or more** when the payout is prepared, the extra goes back to the buyer with the payout. Smaller amounts stay in escrow for good.
+- The payout excludes funds that are still locked when it's prepared or arrive later. Once the order is settled, those funds can't be recovered.
+- While **0.001 XMR or more** is still arriving, the buyer can't release the funds. If a refund or a ruling for the buyer would leave that much behind, neroshop asks the buyer to confirm. A ruling for the seller goes ahead without waiting for those funds or asking the buyer.
+
+### Changes that apply even when escrow is off
+- Orders are signed by the buyer, and nodes reject an order whose signature does not verify. Orders in the old format are still shown, marked as unsigned.
+- The shipping address is encrypted for the seller. Older versions cannot read it, so buyers and sellers should update together.
+- Nodes only store an order or a message under the hash of its content.
+- An order can only be placed if the seller's public key is found on the network, because the address is never sent unencrypted.
+- New accounts sign the public key in their user record, and the newest signed record wins. If only unsigned records exist and their keys differ, no order can be placed with that seller. Accounts from older versions get the signature when they are registered again. That replaces the local keys, so finish open orders first.
+- The Orders page lists your purchases and sales.
+
+### Tests
+None of these touch stagenet or mainnet. From a fresh clone, with a C++17 compiler, CMake 3.16 or newer and the OpenSSL and SQLite development files (on Debian or Ubuntu: `build-essential cmake libssl-dev libsqlite3-dev`). `external/json` and `external/fmt` are part of the repository, no submodule is needed:
+
+    cmake -S tests/escrow -B build-escrow -D CMAKE_CXX_FLAGS=-O1
+    cmake --build build-escrow -j4
+    ctest --test-dir build-escrow -j4 --output-on-failure
+
+    cmake -S tests/order_seal -B build-order
+    cmake --build build-order
+    ctest --test-dir build-order --output-on-failure
+
+On Linux, with `libprotobuf-dev protobuf-compiler` too, the connection between neroshop and neroshopd:
+
+    cmake -S tests/ipc -B build-ipc
+    cmake --build build-ipc
+    ctest --test-dir build-ipc --output-on-failure
+
+Four more checkout and linking tests are Python scripts that compile what they need (Python 3):
+
+    for t in crypto_link cart_checkout checkout_currency mixed_currency; do python3 tests/order_seal/${t}_test.py || break; done
+
+The tests with real wallets on a private regtest chain need the `external/monero-cpp` submodule and are described in [tests/escrow_wallet](tests/escrow_wallet/README.md).
 
 
 ## Contributing

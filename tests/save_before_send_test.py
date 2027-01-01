@@ -5,9 +5,8 @@ import tempfile
 
 source = Path("src/core/protocol/rpc/protobuf.cpp").read_text().replace("\r\n", "\n")
 start = source.index("std::string value = it_val->second;\n            if (!ipc_mode) {")
-start = source.index("} else {\n", source.index("// ...", start)) + len("} else {\n")
-start = source.index("} else {\n", start - len("} else {\n")) + len("} else {\n")
-end = source.index("if (code == static_cast<int>(DhtResultCode::Success) || code ==", start)
+start = source.index("} else {", start) + len("} else {")
+end = source.index("\n            }\n        }\n    }", start)
 
 program = r"""
 #include <cassert>
@@ -28,9 +27,9 @@ struct Node {
 };
 DhtResultCode put(Node& node) {
     const std::string key = "key", value = "value";
-    int code = 0;
+    auto code = DhtResultCode::Success;
 """ + source[start:end] + r"""
-    return static_cast<DhtResultCode>(code);
+    return code;
 }
 int main() {
     const std::vector<std::string> order = {"store", "save", "send"};
