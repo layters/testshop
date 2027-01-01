@@ -15,6 +15,7 @@ import "." as NeroshopComponents
 
 Popup {
     id: settingsDialog
+    width: Overlay.overlay ? Math.min(700, Overlay.overlay.width - 16) : 700
     visible: false
     focus: true
     modal: true//clip: true
@@ -42,8 +43,6 @@ Popup {
     property alias hideNsfwProducts: hideNsfwProductsSwitch.checked
     // Monero tab properties
     property alias moneroNodeType: nodeTypeStackLayout.currentIndex//nodeTypeGroup.checkedButton.stackLayoutIndex
-    property string moneroNodeAddress: (nodeTypeStackLayout.currentIndex == remoteNodeButton.stackLayoutIndex) ? moneroRemoteNodeList.selectedNode.replace(/^(https?:|)\/\//, '') : (moneroDaemonIPField.placeholderText + ":" + moneroDaemonPortField.placeholderText)
-    property string moneroNodeDefaultPort: moneroDaemonPortField.placeholderText
     property string monerodPath: monerodPathField.text
     property string moneroDataDir: (moneroDataDirField.text.length < 1) ? moneroDataDirField.placeholderText : moneroDataDirField.text
     property bool confirmExternalBind: confirmExternalBindSwitch.checked
@@ -58,12 +57,60 @@ Popup {
     // Listing properties
     property int lastUsedListingSorting: 0
     
+    property bool manualConnection: false
+
+    function nodeAddress(host, port) {
+        // Keep the scheme and bracketed IPv6 host together. Reject inline logins.
+        if (!host) return ""
+        const match = /^(?:(https?):\/\/)?(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]+))?\/?$/i.exec(host.trim())
+        if (!match) return ""
+        port = port.trim()
+        if (port && match[3] && port !== match[3]) return ""
+        port = port || match[3] || Wallet.getNetworkPort()
+        if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return ""
+        return (match[1] ? match[1].toLowerCase() + "://" : "") + match[2] + ":" + Number(port)
+    }
+
+    function nodeKey(address) {
+        return nodeAddress(address, "").toLowerCase().replace(/^http:\/\//, "")
+    }
+
+    function clearCustomNode() {
+        moneroNodeIPField.text = ""
+        moneroNodePortField.text = ""
+    }
+
+    function connectRemoteNode(automatic) {
+        if (!Wallet.opened || (automatic && manualConnection)) return
+        const custom = !automatic && moneroNodeIPField.text.length > 0
+        const address = custom ? nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
+                               : nodeAddress(moneroRemoteNodeList.selectedNode, "")
+        if (!address || (automatic && lastSelectedNode && nodeKey(lastSelectedNode) !== nodeKey(address))) {
+            messageBox.text = qsTr("Choose a remote node or enter a valid address and port.")
+            messageBox.open()
+            return
+        }
+        if (!automatic) manualConnection = true
+        const split = address.lastIndexOf(":")
+        const useLogin = remoteLogin.loginNode === address && remoteLogin.node === address
+        Wallet.nodeConnect(address.slice(0, split), address.slice(split + 1),
+                           useLogin ? remoteUsername.text : "", useLogin ? remotePassword.text : "")
+    }
+
+    Connections {
+        target: Wallet
+        function onIsOpenedChanged() { settingsDialog.manualConnection = false }
+    }
+
     function resetScrollBar() {
         scrollView.ScrollBar.vertical.position = 0.0
     }
     
-    function save() { 
-        const settings_obj = {
+    function save() {
+        // SettingsManager returns the startup snapshot. Keep later edits across unrelated saves.
+        const initial = Settings.getJsonRootObject()
+        const monero = initial.monero || {}
+        const settings_obj = Object.assign({}, initial, {
             // general
             preferred_currency: currencyBox.currentText,
             price_source: Settings.getString("price_source"),
@@ -79,16 +126,16 @@ Popup {
             window_height: Settings.getInt()("window_height"),
             window_mode: Settings.getInt()("window_mode"),*/
             // catalog
-            catalog: {
+            catalog: Object.assign({}, initial.catalog, {
                 price_display: priceDisplayBox.currentText,//currentIndex,
                 hide_product_details: hideProductDetailsSwitch.checked,
                 catalog_view: viewBox.currentText,//currentIndex,
                 grid_details_align_center: gridDetailsAlignCenterSwitch.checked,
                 hide_illegal_products: hideIllicitProductsSwitch.checked,
-            },
+            }),
             // nodes / network
-            monero: {
-                daemon: {
+            monero: Object.assign({}, monero, {
+                daemon: Object.assign({}, monero.daemon, {
                     //network_type: Wallet.getNetworkTypeString(),
                     confirm_external_bind: confirmExternalBindSwitch.checked,
                     restricted_rpc: restrictedRpcSwitch.checked,
@@ -96,30 +143,30 @@ Popup {
                     auto_sync: settingsDialog.moneroDaemonAutoSync,
                     node_type: settingsDialog.moneroNodeType,
                     executable: settingsDialog.monerodPath,
-                    last_selected_node: moneroRemoteNodeList.selectedNode,
-                },
-                wallet: {
+                    last_selected_node: nodeAddress(lastSelectedNode || moneroRemoteNodeList.selectedNode, ""),
+                }),
+                wallet: Object.assign({}, monero.wallet, {
                     balance_display: balanceDisplayBox.currentText,//currentIndex,
                     balance_amount_precision: Number(balancePrecisionBox.currentText),
                     show_currency_sign: showCurrencySignSwitch.checked,
                     block_explorer: blockExplorerBox.currentText,//currentIndex,
                     ////require_password_on_withdrawal: requirePasswordOnWithdrawalSwitch.checked,
                     seed_language: seedLanguageBox.currentText,
-                },
-            },
+                }),
+            }),
             // proxy / privacy
             // dht / privacy
-            data_expiration: {
+            data_expiration: Object.assign({}, initial.data_expiration, {
                 ////user: userExpBox.currentText,
                 listing: listingExpBox.currentText,
                 product_rating: productRatingExpBox.currentText,
                 ////seller_rating: sellerRatingExpBox.currentText,
                 order: orderExpBox.currentText,
                 message: messageExpBox.currentText,
-            },
+            }),
             // paths
             wallet_directory: (Settings.getString("wallet_directory").length > 0) ? Settings.getString("wallet_directory") : neroshopDefaultWalletDirPath,
-        };
+        }, escrowPanel.changes)
         
         const settings_json = JSON.stringify(settings_obj);
         //console.log("Settings changed: ")
@@ -157,7 +204,8 @@ Popup {
         Settings.setBool("monero/daemon/auto_sync", settingsDialog.moneroDaemonAutoSync);
         Settings.setInt("monero/daemon/node_type", settingsDialog.moneroNodeType);
         Settings.setString("monero/daemon/executable", settingsDialog.monerodPath);
-        Settings.setString("monero/daemon/last_selected_node", moneroRemoteNodeList.selectedNode);
+        lastSelectedNode = settings_obj.monero.daemon.last_selected_node
+        Settings.setString("monero/daemon/last_selected_node", lastSelectedNode)
 
         // Monero wallet group
         Settings.setString("monero/wallet/balance_display", balanceDisplayBox.currentText);
@@ -256,6 +304,7 @@ Popup {
             TabButton { 
                 id: generalSettingsButton
                 text: qsTr("General")
+                Accessible.name: text
                 width: implicitWidth + 20
                 onClicked: {
                     settingsStack.currentIndex = 0
@@ -286,6 +335,7 @@ Popup {
             
             TabButton { 
                 text: qsTr("Network")
+                Accessible.name: text
                 width: implicitWidth + 20
                 onClicked: {
                     settingsStack.currentIndex = 1
@@ -315,6 +365,7 @@ Popup {
             
             TabButton { 
                 text: qsTr("Privacy")
+                Accessible.name: text
                 width: implicitWidth + 20
                 onClicked: {
                     settingsStack.currentIndex = 2
@@ -340,7 +391,30 @@ Popup {
                     onPressed: mouse.accepted = false
                     cursorShape: !parent.checked ? Qt.PointingHandCursor : Qt.ArrowCursor
                 }
-            }                     
+            }
+            TabButton {
+                text: qsTr("Escrow")
+                Accessible.name: text
+                width: implicitWidth + 20
+                checked: settingsStack.currentIndex === 3
+                onClicked: {
+                    settingsStack.currentIndex = 3
+                    resetScrollBar()
+                }
+                background: Rectangle {
+                    color: parent.checked ? settingsBar.buttonOnColor : settingsBar.buttonOffColor
+                    radius: settingsBar.buttonRadius
+                    border.width: parent.visualFocus ? 2 : 0
+                    border.color: parent.checked ? "white" : settingsStack.contentBoxBorderColor
+                }
+                contentItem: Text {
+                    text: parent.text
+                    color: parent.checked ? "white" : settingsStack.contentBoxBorderColor
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    font.bold: true
+                }
+            }
         }
         /*Rectangle {
             id : decorator
@@ -361,8 +435,8 @@ Popup {
         anchors.top: settingsBar.bottom
         anchors.topMargin: 10
         anchors.leftMargin: 10; anchors.rightMargin: anchors.leftMargin
-        //contentWidth: configSettings.width; 
-        //contentHeight: configSettings.height
+        contentWidth: availableWidth
+        contentHeight: settingsStack.currentIndex === 3 ? escrowPanel.implicitHeight : settingsStack.implicitHeight
         clip: true
         ScrollBar.vertical.policy: ScrollBar.AsNeeded//ScrollBar.AlwaysOn
         background: Rectangle { color: "transparent"; /*border.color: "blue"*/ } // todo: remove border from ScrollView
@@ -371,10 +445,10 @@ Popup {
             id: settingsStack
             anchors.fill: parent//anchors.top: parent.top//settingsBar.bottom
             
-            property real contentBoxWidth: 600
+            property real contentBoxWidth: Math.min(600, scrollView.availableWidth - 16)
             property string contentBoxColor: "transparent"
             property string contentBoxBorderColor: (NeroshopComponents.Style.darkTheme) ? "#f0f0f0" : "#4d4d4d"//"#030380"
-            property real comboBoxWidth: 300
+            property real comboBoxWidth: Math.min(300, contentBoxWidth / 2)
             property real comboBoxButtonWidth: 50
             property bool comboBoxNestedButton: true
             
@@ -949,7 +1023,7 @@ Popup {
             ColumnLayout {
                 id: networkSettings
                 Layout.minimumWidth: parent.width - 10 // 10 is the scrollView's right margin
-                Layout.minimumHeight: 500 // Increase this value whenever more items are added inside the scrollview
+                Layout.minimumHeight: 555 // Leave room for the remote login fields
                 //rowSpacing:  // The default value is 5 but we'll set this later
 
                     
@@ -1069,8 +1143,6 @@ Item {
                 NeroshopComponents.NodeList {
                     id: moneroRemoteNodeList
                     anchors.fill: parent
-                    property int lastSelectedIndex: model.findIndex(function(item){ return item.address === settingsDialog.lastSelectedNode })
-                    currentIndex: (lastSelectedIndex != -1) ? lastSelectedIndex : 0
                 }
             }
                 RowLayout {
@@ -1129,44 +1201,19 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: {
-                            if(moneroNodeIPField.length == 0) {
+                            const address = settingsDialog.nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
+                            if (!address) {
+                                messageBox.text = qsTr("Enter a valid node address and port without a login.")
+                                messageBox.open()
                                 return
                             }
-                                
-                            let remoteNodeArray = moneroRemoteNodeList.model
-                            if (!Array.isArray(remoteNodeArray)) return;
-                            
-                            let node_address = (moneroNodePortField.length > 0) ? (moneroNodeIPField.text + ":" + moneroNodePortField.text) : (moneroNodeIPField.text + ":" + moneroNodePortField.placeholderText)// moneroNodeIPField.text.replace(/^(https?:|)\/\//, '')
-                            
-                            let isDuplicate = remoteNodeArray.some(item => {
-                                if (typeof item === "string") {
-                                    return item === node_address;
-                                } else {
-                                    return item.address === node_address;
-                                }
-                            });
-                            
-                            if(isDuplicate) {
-                                console.log(node_address + " has already been added to node list")
-                                return
-                            }
-                            
-                            if(typeof remoteNodeArray[0] === "string") {
-                                remoteNodeArray.push(node_address)
-                            } else {
-                                remoteNodeArray.push({
-                                    available: false,
-                                    address: node_address,
-                                    last_height: "- -"
-                                })
-                            }
-                            moneroRemoteNodeList.model = remoteNodeArray
-                            moneroRemoteNodeList.currentIndex = moneroRemoteNodeList.count - 1
-                            moneroRemoteNodeList.list.positionViewAtIndex(moneroRemoteNodeList.currentIndex, ListView.Contain)
+                            const list = moneroRemoteNodeList
+                            settingsDialog.lastSelectedNode = address
+                            if (list.customNodes.indexOf(address) < 0)
+                                list.customNodes = list.customNodes.concat([address])
+                            list.restoreSelection()
                             settingsDialog.save()
-                            
-                            moneroNodeIPField.text = ""
-                            moneroNodePortField.text = ""
+                            settingsDialog.clearCustomNode()
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1176,6 +1223,40 @@ Item {
                     }
                 }
                 
+                RowLayout {
+                    id: remoteLogin
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 500
+                    property string node: moneroNodeIPField.text.length > 0
+                        ? settingsDialog.nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
+                        : settingsDialog.nodeAddress(moneroRemoteNodeList.selectedNode, "")
+                    property string loginNode: ""
+                    onNodeChanged: {
+                        loginNode = ""
+                        if (remoteUsername) remoteUsername.clear()
+                        if (remotePassword) remotePassword.clear()
+                    }
+                    TextField {
+                        id: remoteUsername
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Remote username (optional)")
+                        Accessible.name: placeholderText
+                        inputMethodHints: Qt.ImhSensitiveData
+                        enabled: remoteLogin.node.length > 0
+                        onTextEdited: remoteLogin.loginNode = remoteLogin.node
+                    }
+                    TextField {
+                        id: remotePassword
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Remote password")
+                        Accessible.name: placeholderText
+                        echoMode: TextInput.Password
+                        inputMethodHints: Qt.ImhSensitiveData
+                        enabled: remoteLogin.node.length > 0
+                        onTextEdited: remoteLogin.loginNode = remoteLogin.node
+                    }
+                }
+
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 500
@@ -1199,14 +1280,7 @@ Item {
                         onClicked: {
                             if(!remoteNodeConnectButton.enabled) return;
                             if(!Wallet.isOpened()) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;}
-                            let remote_node = (moneroNodeIPField.length > 0) ? (moneroNodePortField.length > 0 ? (moneroNodeIPField.text + ":" + moneroNodePortField.text) : (moneroNodeIPField.text + ":" + moneroNodePortField.placeholderText)) : moneroRemoteNodeList.selectedNode.replace(/^(https?:|)\/\//, '')//console.log("remote_node", remote_node)
-                            let remote_node_ip = remote_node.split(":")[0]
-                            let remote_node_port = remote_node.split(":")[1]
-                            console.log("connecting to remote node:", (remote_node_ip + ":" + remote_node_port))
-                            Wallet.nodeConnect(remote_node_ip, remote_node_port)
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-                            }
+                            settingsDialog.connectRemoteNode(false)
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1531,15 +1605,9 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: {
-                            //localNodeConnectButton.disabled = (!Backend.isWalletDaemonRunning() || !Wallet.isOpened()) // doesn't work :(
-                            if(!localNodeConnectButton.enabled) return; // button is disabled, exit function
-                            if(!Wallet.opened) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;} // make sure wallet is opened beforehand
-                            if(Wallet.isDaemonSynced()) return; // local node is already synced so there's no need to connect to it again
-                            ////if(!Backend.isWalletDaemonRunning()) {messageBox.text="monerod must be launched first before connecting to it";messageBox.open();return;}
-                            Wallet.daemonConnect()//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)     
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-                            }
+                            if (!localNodeConnectButton.enabled || !Wallet.opened) return
+                            settingsDialog.manualConnection = true
+                            Wallet.daemonConnect(settingsDialog.moneroDaemonUsername, settingsDialog.moneroDaemonPassword)
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1993,6 +2061,151 @@ Item {
                     }
                 }
             }    
+            Item {
+                implicitHeight: escrowPanel.implicitHeight
+                Column {
+                    id: escrowPanel
+                    objectName: "escrowPanel"
+                    width: settingsStack.contentBoxWidth
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 8
+
+                    readonly property var initial: Settings.getJsonRootObject()
+                    property var changes: ({})
+                    readonly property var arbiter: changes.escrow_arbiter || initial.escrow_arbiter || {}
+                    readonly property string userId: arbiterId.text.trim()
+                    readonly property string fee: arbiterFeeAddress.text.trim()
+                    readonly property string error: checkArbiter(userId, fee)
+                    readonly property bool dirty: userId !== (arbiter.id || "") || fee !== (arbiter.fee_address || "")
+                    readonly property bool dark: NeroshopComponents.Style.darkTheme
+                    readonly property color ink: dark ? "#ffffff" : "#202020"
+
+                    function checkArbiter(id, fee) {
+                        if (!id && !fee) return ""
+                        // A user ID must be a primary address on mainnet, testnet or stagenet.
+                        if (id.length !== 95 || !/^[49A5]/.test(id) || !Wallet.isValidAddress(id))
+                            return qsTr("Use the arbiter’s primary Monero address on your network.")
+                        if (fee.length !== 95 || !Wallet.isValidAddress(fee))
+                            return qsTr("Use a standard Monero address or subaddress on your network.")
+                        return ""
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        Label {
+                            id: escrowLabel
+                            text: qsTr("Escrow (experimental)")
+                            color: escrowPanel.ink
+                            font.bold: true
+                            font.pixelSize: 18
+                            Layout.fillWidth: true
+                        }
+                        NeroshopComponents.Switch {
+                            id: escrowSwitch
+                            objectName: "escrowSwitch"
+                            Accessible.name: escrowLabel.text
+                            padding: 0
+                            checked: escrowPanel.initial.experimental_escrow === true
+                            backgroundCheckedColor: NeroshopComponents.Style.neroshopPurpleColor
+                            background: Rectangle {
+                                color: "transparent"
+                                radius: 14
+                                border.width: parent.visualFocus ? 2 : 0
+                                border.color: escrowPanel.ink
+                                z: 1
+                            }
+                            onToggled: {
+                                escrowPanel.changes.experimental_escrow = checked
+                                settingsDialog.save()
+                            }
+                        }
+                    }
+                    Label {
+                        width: parent.width
+                        text: qsTr("Sign out and sign in again to apply changes.")
+                        color: escrowPanel.ink
+                        wrapMode: Text.Wrap
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: escrowPanel.ink
+                        opacity: 0.25
+                    }
+                    Label {
+                        width: parent.width
+                        text: qsTr("If you use an arbiter, everyone must enter the same two addresses.")
+                        color: escrowPanel.ink
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        id: idLabel
+                        text: qsTr("Arbiter ID")
+                        color: escrowPanel.ink
+                        font.bold: true
+                    }
+                    component ArbiterField: TextArea {
+                        readonly property bool dark: NeroshopComponents.Style.darkTheme
+                        width: parent.width
+                        // Allow a 95-character address to wrap at larger font sizes.
+                        height: Math.max(52, Math.min(144, contentHeight + topPadding + bottomPadding))
+                        clip: true
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.WrapAnywhere
+                        font.family: NeroshopComponents.Style.fontFiraCodeRegular.name || (Qt.platform.os === "osx" ? "Menlo" : "monospace")
+                        font.pixelSize: 14
+                        selectByMouse: true
+                        Keys.onTabPressed: nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                        Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                        placeholderTextColor: dark ? "#bfbfc6" : "#666666"
+                        color: dark ? "#ffffff" : "#202020"
+                        background: Rectangle {
+                            color: parent.dark ? NeroshopComponents.Style.getColorsFromTheme()[1] : "#ffffff"
+                            radius: 5
+                            border.color: parent.color
+                            border.width: parent.activeFocus ? 2 : 0
+                        }
+                    }
+                    ArbiterField {
+                        id: arbiterId
+                        objectName: "arbiterId"
+                        Accessible.name: idLabel.text
+                        text: escrowPanel.arbiter.id || ""
+                        placeholderText: qsTr("Primary Monero address")
+                    }
+                    Label {
+                        id: feeLabel
+                        text: qsTr("Fee address")
+                        color: escrowPanel.ink
+                        font.bold: true
+                    }
+                    ArbiterField {
+                        id: arbiterFeeAddress
+                        objectName: "arbiterFeeAddress"
+                        Accessible.name: feeLabel.text
+                        text: escrowPanel.arbiter.fee_address || ""
+                        placeholderText: qsTr("Standard Monero address or subaddress")
+                    }
+                    Label {
+                        width: parent.width
+                        visible: text.length > 0
+                        text: escrowPanel.error
+                        color: escrowPanel.dark ? "#ffdfb0" : "#942b15"
+                        wrapMode: Text.Wrap
+                    }
+                    NeroshopComponents.EscrowButton {
+                        text: escrowPanel.userId ? qsTr("Save arbiter") : qsTr("Remove arbiter")
+                        highlighted: true
+                        visible: escrowPanel.dirty && !escrowPanel.error
+                        onClicked: {
+                            const pair = Object.assign({}, escrowPanel.arbiter,
+                                                       {id: escrowPanel.userId, fee_address: escrowPanel.fee})
+                            escrowPanel.changes = Object.assign({}, escrowPanel.changes, {escrow_arbiter: pair})
+                            settingsDialog.save()
+                        }
+                    }
+                }
+            }
         } // StackLayout (settings)
     } // ScrollView 
 }

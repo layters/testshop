@@ -51,23 +51,7 @@ inline constexpr const char* SAM_NAME_OUTBOUND_PRIORITY         = "outbound.prio
 inline constexpr const char* SAM_NAME_I2CP_LEASESET_ENC_TYPE    = "i2cp.leaseSetEncType";
 inline constexpr const char* SAM_DEFAULT_I2CP_LEASESET_ENC_TYPE = "0,4";
 
-#if defined(_WIN32)
-#include <winsock2.h> // core header for Winsock2
-#include <ws2tcpip.h> // header for TCP/IP protocols
-#include <iphlpapi.h> // header for IP helper functions
-#endif
-
-#if defined(__gnu_linux__)
-#include <sys/types.h>      // size_t, ssize_t, socklen_t, etc.
-#include <sys/socket.h>     // socket(), connect(), bind(), accept(), etc.
-#include <netinet/in.h>     // sockaddr_in, htons(), htonl(), IPPROTO_TCP, etc.
-#include <arpa/inet.h>      // inet_pton(), inet_ntop(), inet_addr(), etc.
-#include <unistd.h>         // close(), read(), write(), etc.
-#include <fcntl.h>          // fcntl(), O_NONBLOCK, etc.
-#include <string.h>         // memset(), memcpy(), etc.
-#include <errno.h>          // errno, perror(), strerror()
-#include <poll.h>             // poll()
-#endif
+#include "socket_compat.hpp"
 
 #include <iostream>
 #include <string>
@@ -116,7 +100,7 @@ public:
     SamClient(SamSessionStyle style, const std::string& nickname = generate_nickname());
     ~SamClient();
 
-    SamReply hello(int sockfd); // handshake
+    SamReply hello(sockets::Handle sockfd); // handshake
     void session_prepare(); // restores or generates pubkey and privkey
     void session_create();
     void session_close();
@@ -142,9 +126,9 @@ public:
     // true from session_create() until the router or session_close() ends the session
     bool is_session_alive() const;
     // getters
-    int get_session_socket() const;
-    int get_client_socket() const;
-    int get_socket() const; // same as get_client_socket()
+    sockets::Handle get_session_socket() const;
+    sockets::Handle get_client_socket() const;
+    sockets::Handle get_socket() const; // same as get_client_socket()
     SamSessionStyle get_session_style() const;
     std::string get_session_style_as_string() const;
     std::string get_session_id() const; // same as get_nickname()
@@ -167,8 +151,8 @@ public:
     friend class Node;
 private:
     void connect_session_socket();
-    static SamReply send_sam_command(const std::string& command, int sockfd);
-    static std::string read_sam_reply(int sockfd);
+    static SamReply send_sam_command(const std::string& command, sockets::Handle sockfd);
+    static std::string read_sam_reply(sockets::Handle sockfd);
     static std::map<std::string, std::string> parse_sam_reply(const std::string& reply);
     static std::string generate_session_id();
     static std::string generate_nickname();
@@ -177,9 +161,9 @@ private:
     // Control socket. Once the session exists, control_thread is its only reader
     void control_loop();
     void control_handle_line(const std::string& line);
-    static bool send_line(int sockfd, const std::string& line);
+    static bool send_line(sockets::Handle sockfd, const std::string& line);
     static std::string get_pong(const std::string& ping);
-    std::string lookup_command(int sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const;
+    std::string lookup_command(sockets::Handle sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const;
     std::thread control_thread;
     std::atomic<bool> session_alive{false};
     std::atomic<bool> closing{false}; // session_close() was called, so the end of the session is no surprise
@@ -192,8 +176,8 @@ private:
     std::string private_key; // destination
     std::string public_key; // base64 public destination key
     std::string i2p_address;
-    int session_socket; // for SAM commands like SESSION CREATE (control socket)
-    int client_socket; // for data transmission // TODO: split client_socket into two separate sockets for TCP and UDP
+    sockets::Handle session_socket; // for SAM commands like SESSION CREATE (control socket)
+    sockets::Handle client_socket; // for data transmission // TODO: split client_socket into two separate sockets for TCP and UDP
     uint16_t client_port; // both client TCP and UDP sockets are able to share the same port without conflict
 };
 

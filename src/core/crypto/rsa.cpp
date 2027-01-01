@@ -203,9 +203,10 @@ std::string rsa_decrypt_message(const EVP_PKEY * key, const std::string& in) {
     }
     // malloc
     out = static_cast<unsigned char *>(OPENSSL_malloc(outlen));
-    if(!out) { neroshop::log_error("OPENSSL_malloc failed"); return ""; }
+    if(!out) { EVP_PKEY_CTX_free(ctx); neroshop::log_error("OPENSSL_malloc failed"); return ""; }
     // decrypt cipher text - error found here
     if(EVP_PKEY_decrypt(ctx, out, &outlen, reinterpret_cast<const unsigned char *>(in.c_str()), inlen) <= 0) {
+        OPENSSL_free(out);
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string("EVP_PKEY_decrypt ") + std::string(ERR_error_string(ERR_get_error(), nullptr)));
         return "";
@@ -225,6 +226,7 @@ std::string rsa_public_encrypt(const std::string& public_key, const std::string&
     // write the public key to a BIO
     BIO * bio_public = BIO_new(BIO_s_mem());
     if(BIO_write(bio_public, public_key.c_str(), public_key.length()) <= 0) {
+        BIO_free_all(bio_public);
         neroshop::log_error("BIO_write failed");
         return "";
     }
@@ -252,6 +254,7 @@ std::string rsa_private_decrypt(const std::string& private_key, const std::strin
     // write the private key to a BIO
     BIO * bio_private = BIO_new(BIO_s_mem());
     if(BIO_write(bio_private, private_key.c_str(), private_key.length()) <= 0) {
+        BIO_free_all(bio_private);
         neroshop::log_error("BIO_write failed");
         return "";
     }    
@@ -363,67 +366,71 @@ std::string rsa_sign_message(const EVP_PKEY *key, const std::string &message)
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(const_cast<EVP_PKEY *>(key), NULL); // NULL=no engine
     if (!ctx) {
         neroshop::log_error("EVP_PKEY_CTX_new failed");
-        return NULL;
+        return "";
     } //"";
 
     if (EVP_PKEY_sign_init(ctx) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
     if (EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_PADDING) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
     if (EVP_PKEY_CTX_set_signature_md(ctx, EVP_sha256()) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
 
     unsigned char digest[SHA256_DIGEST_LENGTH];
     unsigned int digest_len = 0;
     EVP_MD_CTX * sha256_ctx = EVP_MD_CTX_new();
-    if(sha256_ctx == nullptr) { neroshop::log_error("EVP_MD_CTX_new failed"); return NULL; }
+    if(sha256_ctx == nullptr) { neroshop::log_error("EVP_MD_CTX_new failed"); return ""; }
     if(EVP_DigestInit_ex(sha256_ctx, EVP_sha256(), nullptr) != 1) {
         EVP_MD_CTX_free(sha256_ctx);
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
 
     if(EVP_DigestUpdate(sha256_ctx, message.c_str(), message.size()) != 1) {
         EVP_MD_CTX_free(sha256_ctx);
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
 
     if(EVP_DigestFinal_ex(sha256_ctx, digest, &digest_len) != 1) {
         EVP_MD_CTX_free(sha256_ctx);
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
+
+    EVP_MD_CTX_free(sha256_ctx);
 
     std::size_t siglen = 0;
     // Determine buffer length (siglen)
     if (EVP_PKEY_sign(ctx, NULL, &siglen, digest, SHA256_DIGEST_LENGTH) <= 0) {
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
     unsigned char *sig = reinterpret_cast<unsigned char *>(OPENSSL_malloc(siglen));
     if (!sig) {
+        EVP_PKEY_CTX_free(ctx);
         neroshop::log_error("OPENSSL_malloc failed");
-        return NULL;
-    } //""; }
+        return "";
+    }
 
     if (EVP_PKEY_sign(ctx, sig, &siglen, digest, SHA256_DIGEST_LENGTH) <= 0) {
+        OPENSSL_free(sig);
         EVP_PKEY_CTX_free(ctx);
         neroshop::log_error(std::string(ERR_error_string(ERR_get_error(), nullptr)));
-        return NULL; //"";
+        return "";
     }
     // Free context
     EVP_PKEY_CTX_free(ctx);
@@ -485,6 +492,8 @@ bool rsa_verify_signature(const EVP_PKEY * verify_key, const std::string& messag
         return NULL; //"";
     }
 
+    EVP_MD_CTX_free(sha256_ctx);
+
     // Perform operation
     int ret = EVP_PKEY_verify(ctx,
                               reinterpret_cast<const unsigned char *>(signature.c_str()),
@@ -508,6 +517,7 @@ std::string rsa_private_sign(const std::string& private_key, const std::string& 
     // Write the private key to a BIO
     BIO * bio_private = BIO_new(BIO_s_mem());
     if(BIO_write(bio_private, private_key.c_str(), private_key.length()) <= 0) {
+        BIO_free_all(bio_private);
         neroshop::log_error("BIO_write failed");
         return "";
     }    
@@ -532,6 +542,7 @@ bool rsa_public_verify(const std::string& public_key, const std::string& message
     // Write the public key to a BIO
     BIO * bio_public = BIO_new(BIO_s_mem());
     if(BIO_write(bio_public, public_key.c_str(), public_key.length()) <= 0) {
+        BIO_free_all(bio_public);
         neroshop::log_error("BIO_write failed");
         return false;
     }

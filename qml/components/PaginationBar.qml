@@ -5,7 +5,7 @@ import QtQuick.Layouts 1.12
 import "." as NeroshopComponents
 import FontAwesome 1.0
 
-Row {//RowLayout {
+Row {
     id: paginationBar
     spacing: 5
     property alias firstButton: backButton
@@ -13,6 +13,16 @@ Row {//RowLayout {
     property alias numberField: currentPageTextField
     property int currentIndex: 0
     property int count: 0
+    readonly property int pageNumber: count > 0 ? currentIndex + 1 : 0
+    signal pageRequested(int page)
+
+    function submitNumber(text) {
+        if (count > 0 && /^[0-9]+$/.test(text))
+            pageRequested(Math.max(1, Math.min(count, Number(text))))
+        currentPageTextField.text = String(pageNumber)
+    }
+    onPageNumberChanged: currentPageTextField.text = String(pageNumber)
+
     property real buttonWidth: 150
     property string buttonColor: "#50446f"//NeroshopComponents.Style.neroshopPurpleColor
     property real buttonRadius: 5
@@ -25,11 +35,17 @@ Row {//RowLayout {
         text: (!showDirectionalIcons) ? qsTr("Previous") : qsTr("%1  Previous").arg(FontAwesome.arrowAltCircleLeft)//.arg(FontAwesome.angleLeft)//qsTr("<")
         width: paginationBar.buttonWidth
         Accessible.name: qsTr("Previous") // text may carry an icon glyph
-        property bool disabled: (paginationBar.currentIndex == 0)//visible: (paginationBar.currentIndex != 0)
+        enabled: paginationBar.pageNumber > 1
+        activeFocusOnTab: true
+        onClicked: paginationBar.pageRequested(paginationBar.pageNumber - 1)
+        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked()
+        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked()
         background: Rectangle {
             color: paginationBar.buttonColor
             radius: paginationBar.buttonRadius
-            opacity: (backButton.disabled) ? 0.5 : 1.0
+            opacity: backButton.enabled ? 1.0 : 0.5
+            border.width: backButton.visualFocus ? 2 : 0
+            border.color: "#b5a5ff"
         }        
         contentItem: Text {
             text: backButton.text
@@ -40,26 +56,28 @@ Row {//RowLayout {
         MouseArea {
             anchors.fill: parent
             onPressed: mouse.accepted = false
-            cursorShape: !backButton.disabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            cursorShape: backButton.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
     }
 
     TextField {
         id: currentPageTextField
         width: 50
-        //readOnly: true
+        enabled: paginationBar.count > 0
+        activeFocusOnTab: true
         Accessible.name: qsTr("Page number")
-        text: qsTr((parent.currentIndex + 1).toString())
-        //horizontalAlignment: TextInput.AlignHCenter
+        text: "0"
+        horizontalAlignment: TextInput.AlignHCenter
         verticalAlignment: TextInput.AlignVCenter
-        inputMethodHints: Qt.ImhDigitsOnly // for Android and iOS - typically used for input of languages such as Chinese or Japanese
-        validator: RegExpValidator{ regExp: /[0-9]*/ }
+        inputMethodHints: Qt.ImhDigitsOnly
+        onEditingFinished: paginationBar.submitNumber(text)
         selectByMouse: true
-        color: "#000000" // textColor
-        background: Rectangle { 
+        color: "#000000"
+        background: Rectangle {
             radius: paginationBar.radius
-            //opacity: 0.0
-        }        
+            border.width: currentPageTextField.activeFocus ? 2 : 0
+            border.color: paginationBar.buttonColor
+        }
     }
 
     Button {
@@ -67,11 +85,17 @@ Row {//RowLayout {
         text: (!showDirectionalIcons) ? qsTr("Next") : qsTr("Next  %1").arg(FontAwesome.arrowAltCircleRight)//.arg(FontAwesome.angleRight)//qsTr(">")
         width: paginationBar.buttonWidth
         Accessible.name: qsTr("Next")
-        property bool disabled: (paginationBar.currentIndex == (count - 1))
+        enabled: paginationBar.pageNumber < paginationBar.count
+        activeFocusOnTab: true
+        onClicked: paginationBar.pageRequested(paginationBar.pageNumber + 1)
+        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked()
+        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked()
         background: Rectangle {
             color: paginationBar.buttonColor
             radius: paginationBar.buttonRadius
-            opacity: (forwardButton.disabled) ? 0.5 : 1.0
+            opacity: forwardButton.enabled ? 1.0 : 0.5
+            border.width: forwardButton.visualFocus ? 2 : 0
+            border.color: "#b5a5ff"
         }
         contentItem: Text {
             text: forwardButton.text
@@ -84,7 +108,7 @@ Row {//RowLayout {
         MouseArea {
             anchors.fill: parent
             onPressed: mouse.accepted = false
-            cursorShape: !forwardButton.disabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            cursorShape: forwardButton.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         }    
     }
 }

@@ -3,24 +3,7 @@
 #ifndef SERVER_HPP_NEROSHOP
 #define SERVER_HPP_NEROSHOP
 
-#if defined(_WIN32)
-#include <winsock2.h> // core header for Winsock2
-#include <ws2tcpip.h> // header for TCP/IP protocols
-#include <iphlpapi.h> // header for IP helper functions
-#endif
-
-#if defined(__gnu_linux__)
-#include <sys/select.h>  // for select()
-#include <sys/socket.h> // for sockaddr_storage, AF_INET, AF_INET6
-#include <netinet/in.h>
-#include <arpa/inet.h> // for inet_pton
-#include <netdb.h>
-#include <unistd.h>
-#include <fcntl.h>
-//#include <ifaddrs.h>
-#include <errno.h>
-#include <poll.h>
-#endif
+#include "../../network/socket_compat.hpp"
 
 #if defined(NEROSHOP_USE_LIBZMQ)
 #include <zmq.h>
@@ -73,7 +56,7 @@ public:
 	void close(); // closes socket
 	void shutdown(); // shuts down entire connection, ending receiving and sending
 	
-	int get_socket() const;
+	sockets::Handle get_socket() const;
 	const struct sockaddr_storage& get_storage() const;
 	const neroshop::Client& get_client(int index) const;
 	int get_client_count() const;
@@ -83,7 +66,7 @@ public:
 private:
     void init_socket(const std::string& address, uint16_t port);
 
-    int sockfd;
+    sockets::Handle sockfd;
     SocketType socket_type;
     struct sockaddr_in addr;
     struct sockaddr_in6 addr6;

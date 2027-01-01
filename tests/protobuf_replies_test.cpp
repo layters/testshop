@@ -6,6 +6,7 @@
 #include <cassert>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <unordered_set>
 
 namespace neroshop {
@@ -85,6 +86,11 @@ void Node::on_map(const std::vector<uint8_t>&, const std::string&) {}
 bool Node::send_tor_reply(const std::string&, const std::vector<uint8_t>&) { return false; }
 std::vector<std::shared_ptr<Node>> Node::find_node(const std::string&, int) const {
     return {std::make_shared<Node>("peer", 1)};
+}
+
+// send_get checks local hits before asking peers. This fixture has no local records.
+static bool is_misplaced(const std::string&, const std::string&) {
+    throw std::logic_error("unexpected local record");
 }
 
 #include "methods.inc"

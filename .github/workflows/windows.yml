@@ -1,0 +1,100 @@
+name: windows
+
+# Builds neroshop and neroshopd with MSYS2 (UCRT64) and packs them into a portable zip
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  TOR_VERSION: 16.0.4
+  TOR_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9 # from sha256sums-signed-build.txt
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: cmd
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make zip
+          pacboy: >-
+            toolchain:p cmake:p ccache:p boost:p openssl:p zeromq:p libsodium:p hidapi:p libusb:p unbound:p protobuf:p curl:p
+            qt5-base:p qt5-declarative:p qt5-quickcontrols:p qt5-quickcontrols2:p qt5-graphicaleffects:p qt5-svg:p qt5-tools:p
+      - name: Submodules
+        run: |
+          git submodule update --init external/monero-cpp
+          cd external/monero-cpp && git submodule update --init external/monero-project
+          cd external/monero-project && git submodule update --init --recursive
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: windows-ccache-${{ github.run_id }}
+          restore-keys: windows-ccache-
+      - name: Monero libraries
+        run: |
+          ccache --max-size=1G
+          # OpenSSL 4 returns a const pointer here
+          sed -i 's/X509_NAME \*name = X509_get_subject_name/const &/' external/monero-cpp/external/monero-project/contrib/epee/src/net_ssl.cpp
+          mkdir -p external/monero-cpp/external/monero-project/build/release
+          cd external/monero-cpp/external/monero-project/build/release
+          cmake -G "MSYS Makefiles" -DSTATIC=ON -DARCH=x86-64 -DBUILD_64=ON -DBUILD_TAG=win-x64 -DCMAKE_BUILD_TYPE=Release ../..
+          make -j$(nproc) wallet cryptonote_protocol rpc_base net lmdb easylogging hardforks device_trezor multisig version randomx blocks checkpoints
+      - name: External libraries
+        run: |
+          mkdir -p build/pb
+          protoc -I proto --cpp_out=build/pb proto/message.proto
+          cd external
+          cmake -G "MSYS Makefiles" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .
+          make -j$(nproc)
+      - name: neroshop
+        run: |
+          cd build
+          cmake -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ..
+          make -j$(nproc)
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: windows-ccache-${{ github.run_id }}
+      - name: Package
+        run: |
+          set -eo pipefail
+          mkdir -p dist/neroshop
+          cd dist/neroshop
+          cp ../../build/neroshop.exe ../../build/neroshopd.exe ../../LICENSE .
+          strip neroshop.exe neroshopd.exe
+          windeployqt-qt5 --release --no-translations --no-angle --qmldir ../../qml neroshop.exe
+          # windeployqt only knows the Qt files. Add every other library that they and the two programs need
+          find . -name '*.exe' -o -name '*.dll' | while read -r file; do ldd "$file"; done > ../dependencies
+          if grep 'not found' ../dependencies; then exit 1; fi
+          awk '/\/ucrt64\/bin\// { print $3 }' ../dependencies | sort -u |
+            while read -r lib; do test -e "${lib##*/}" || cp "$lib" .; done
+          # Tor from the Tor Project, neroshopd looks for tor/tor.exe
+          curl -fsSL --retry 3 --max-time 180 -o ../tor.tar.gz \
+            "https://archive.torproject.org/tor-package-archive/torbrowser/$TOR_VERSION/tor-expert-bundle-windows-x86_64-$TOR_VERSION.tar.gz"
+          echo "$TOR_SHA256  ../tor.tar.gz" | sha256sum -c
+          tar xzf ../tor.tar.gz tor/tor.exe docs/tor.txt docs/libevent.txt docs/openssl.txt docs/zlib.txt
+          mv docs tor/
+          cd ..
+          zip -qr neroshop-windows-x86_64.zip neroshop
+          sha256sum neroshop-windows-x86_64.zip | tee neroshop-windows-x86_64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: error
+          name: neroshop-windows-x86_64
+          path: dist/neroshop-windows-x86_64.zip*
