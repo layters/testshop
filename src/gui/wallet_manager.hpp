@@ -9,7 +9,9 @@
 #include <QStringList>
 #include <QVariant>
 #endif
+#include <future>
 #include <memory> // std::unique_ptr
+#include <vector>
 
 #include "../core/wallet/wallet.hpp"
 
@@ -24,6 +26,7 @@ class WalletManager : public QObject, public monero_wallet_listener
     Q_PROPERTY(double balanceLocked READ getBalanceLocked NOTIFY balanceChanged);
     Q_PROPERTY(double balanceUnlocked READ getBalanceUnlocked NOTIFY balanceChanged);
     Q_PROPERTY(QVariantList transfers READ getTransfers NOTIFY transfersChanged);
+    Q_PROPERTY(bool transferBusy READ isTransferBusy NOTIFY transferBusyChanged);
     //Q_PROPERTY(<type> <variable_name> READ <get_function_name> NOTIFY)
 public:
     // functions (for use in QML)
@@ -34,8 +37,14 @@ public:
     Q_INVOKABLE void close(bool save = false);
     Q_INVOKABLE bool verifyPassword(const QString& password);
     Q_INVOKABLE QVariantMap/*QMap<QString, QVariant>*/ createUniqueSubaddressObject(unsigned int account_idx, const QString & label = "");
-    Q_INVOKABLE void transfer(const QString& address, double amount);
-    Q_INVOKABLE void transfer(const QVariantList &recipients);
+    // Sending takes two steps: prepareTransfer creates the transaction without relaying it and reports
+    // the fee with transferPrepared, confirmTransfer relays exactly that transaction
+    Q_INVOKABLE void prepareTransfer(const QVariantList &recipients); // [{address, amount as text}]
+    Q_INVOKABLE void confirmTransfer();
+    Q_INVOKABLE void cancelTransfer();
+    Q_INVOKABLE QString getSpendableBalanceText() const; // exact unlocked balance of account 0
+    Q_INVOKABLE QVariantList getSubaddresses() const; // account 0
+    Q_INVOKABLE QVariantMap addSubaddress(); // {index} or {error}
     Q_INVOKABLE QString signMessage(const QString& message) const;
     Q_INVOKABLE bool verifyMessage(const QString& message, const QString& signature) const;
     Q_INVOKABLE QString makeUri(const QString& address, double tx_amount, const QString& tx_description, const QString& recipient_name) const;
@@ -67,6 +76,7 @@ public:
     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index, unsigned int subaddress_index) const;
     Q_INVOKABLE QVariantList getTransfers() const;
     Q_INVOKABLE neroshop::Wallet * getWallet() const;
+    bool isTransferBusy() const;
     
     Q_INVOKABLE void setWalletType(unsigned int wallet_type);
     Q_INVOKABLE void setNetworkTypeByString(const QString& network_type);
@@ -96,8 +106,19 @@ signals:
     void isOpenedChanged();
     void balanceChanged();
     void transfersChanged();
+    void transferBusyChanged();
+    void transferPrepared(const QVariantMap& details); // {recipients: [{address, amount}], amount, fee, total, count}
+    void transferSent(const QString& tx_ids);
+    void transferFailed(const QString& message);
 private:
     std::unique_ptr<neroshop::Wallet> _wallet;
+    // The transaction(s) waiting for the confirmation
+    std::vector<std::shared_ptr<monero::monero_tx_wallet>> _pending_txs;
+    unsigned int _transfer_generation = 0;
+    bool _transfer_busy = false;
+    std::future<void> _transfer_job; // declared after _wallet so that it is waited for first
+    void dropTransfer();
+    void setTransferBusy(bool busy);
 
 public:
     WalletManager(QObject *parent = nullptr);
