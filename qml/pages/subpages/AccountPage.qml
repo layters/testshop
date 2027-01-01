@@ -31,10 +31,18 @@ Page {
         onUserChanged: if (user.key) accountPage.userModel = user
     }
 
-    property string textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-    property string secondaryTextColor: (NeroshopComponents.Style.darkTheme) ? "#d0d0d0" : "#464646"
-    property string baseColor: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"
-    property string borderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
+    // Look of the page. Style has no token on main yet for the ones with a colour written out
+    readonly property bool dark: NeroshopComponents.Style.darkTheme
+    readonly property color textColor: NeroshopComponents.Style.textColor
+    readonly property color secondaryTextColor: NeroshopComponents.Style.mutedTextColor
+    readonly property color cardColor: NeroshopComponents.Style.surfaceColor
+    readonly property color borderColor: NeroshopComponents.Style.borderColor
+    readonly property color dividerColor: NeroshopComponents.Style.subtleBorderColor
+    readonly property color inputColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[0] : "#ffffff"
+    readonly property color focusColor: dark ? "#c4b8e8" : "#2f2259"
+    readonly property color errorColor: dark ? "#f27474" : "#8c1616"
+    readonly property color starColor: dark ? "#f2b84b" : "#8f5b00"
+    readonly property color starEmptyColor: dark ? "#5a5a6e" : "#8a8a96"
 
     function showMessage(text) {
         messageBox.text = text
@@ -126,22 +134,22 @@ Page {
         }
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 600
+        width: Math.min(480, parent.width - 40)
         padding: 20
         modal: true
         closePolicy: Popup.CloseOnEscape
         background: Rectangle {
-            color: NeroshopComponents.Style.getColorsFromTheme()[0]
+            color: accountPage.cardColor
             border.color: accountPage.borderColor
-            radius: 15
+            radius: 6
         }
         contentItem: ColumnLayout {
-            spacing: 15
+            spacing: 12
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Edit review")
                 font.bold: true
-                font.pixelSize: 18
+                font.pointSize: 13
                 color: accountPage.textColor
             }
             Row {
@@ -160,13 +168,14 @@ Page {
                             font.family: FontAwesome.fontFamily
                             font.bold: true
                             font.pixelSize: 22
-                            color: !valueButton.marked ? "#777777" : !valueButton.isThumb ? "#ffb344" : valueButton.buttonValue === 1 ? "#2cba78" : "#c32235"
+                            color: !valueButton.marked ? accountPage.starEmptyColor : !valueButton.isThumb ? accountPage.starColor : valueButton.buttonValue === 1 ? NeroshopComponents.Style.successColor : accountPage.errorColor
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
                         background: Rectangle {
-                            color: "transparent"
-                            border.color: valueButton.visualFocus || valueButton.hovered ? accountPage.borderColor : "transparent"
+                            color: valueButton.hovered ? NeroshopComponents.Style.surfaceAltColor : "transparent"
+                            border.color: valueButton.visualFocus ? accountPage.focusColor : "transparent"
+                            border.width: 2
                             radius: 5
                         }
                         onClicked: reviewDialog.value = buttonValue
@@ -185,31 +194,36 @@ Page {
                     wrapMode: Text.Wrap
                     selectByMouse: true
                     color: accountPage.textColor
+                    font.pointSize: 10
                     background: Rectangle {
-                        color: accountPage.baseColor
-                        border.color: accountPage.borderColor
-                        radius: 5
+                        color: accountPage.inputColor
+                        border.color: commentText.length > commentLength.maximumLength ? accountPage.errorColor : commentText.activeFocus ? accountPage.focusColor : accountPage.borderColor
+                        border.width: commentText.activeFocus ? 2 : 1
+                        radius: 4
                     }
                 }
             }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: 8
                 Text {
                     readonly property int maximumLength: 1024 // the same as on the seller's page
                     id: commentLength
                     Layout.fillWidth: true
                     text: qsTr("Characters: %1 / %2").arg(commentText.length).arg(maximumLength)
-                    color: commentText.length > maximumLength ? "#c32235" : accountPage.secondaryTextColor
+                    font.pointSize: 9
+                    color: commentText.length > maximumLength ? NeroshopComponents.Style.errorTextColor : accountPage.secondaryTextColor
                 }
                 NeroshopComponents.TextButton {
                     id: cancelReviewButton
                     text: qsTr("Cancel")
-                    color: NeroshopComponents.Style.moneroGrayColor
+                    compact: true
                     onClicked: reviewDialog.close()
                 }
                 NeroshopComponents.TextButton {
                     text: qsTr("Save review")
+                    variant: "primary"
+                    compact: true
                     enabled: commentText.text.trim().length > 0 && commentText.length <= commentLength.maximumLength
                     onClicked: if (accountPage.saveReview(reviewDialog.review, reviewDialog.value, commentText.text)) reviewDialog.close()
                 }
@@ -228,25 +242,36 @@ Page {
 
         ColumnLayout {
             id: accountColumn
-            y: 20
+            readonly property int pageMargin: accountPage.width < 1024 ? 12 : 18
+            y: pageMargin
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(parent.width - 40, 1200)
-            spacing: 20
+            width: Math.min(parent.width - pageMargin * 2, 1200)
+            spacing: 12
+
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Account")
+                textFormat: Text.PlainText
+                font.bold: true
+                font.pointSize: 17
+                color: accountPage.textColor
+                Accessible.role: Accessible.Heading
+            }
 
             // Picture, name and id
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: identityRow.height + 40
-                color: accountPage.baseColor
+                Layout.preferredHeight: identityRow.height + 32
+                color: accountPage.cardColor
                 border.color: accountPage.borderColor
-                radius: 15
+                radius: 6
 
                 RowLayout {
                     id: identityRow
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left; anchors.leftMargin: 20
+                    anchors.left: parent.left; anchors.leftMargin: 16
                     anchors.right: parent.right; anchors.rightMargin: anchors.leftMargin
-                    spacing: 20
+                    spacing: 16
 
                     Rectangle {
                         id: pictureRect
@@ -254,7 +279,7 @@ Page {
                         Accessible.name: qsTr("Account picture")
                         Layout.preferredWidth: 128; Layout.preferredHeight: 128
                         Layout.alignment: Qt.AlignTop
-                        color: NeroshopComponents.Style.getColorsFromTheme()[1]
+                        color: NeroshopComponents.Style.surfaceAltColor
                         radius: 5
 
                         // Shown until there is a picture
@@ -269,7 +294,7 @@ Page {
                         ColorOverlay {
                             anchors.fill: placeholderIcon
                             source: placeholderIcon
-                            color: "#ffffff"
+                            color: accountPage.secondaryTextColor
                             visible: picture.status !== Image.Ready
                         }
 
@@ -306,7 +331,7 @@ Page {
                             text: hasName ? accountPage.userModel.display_name : accountPage.userModel.key ? qsTr("No display name") : ""
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            font.pixelSize: 24
+                            font.pointSize: 13
                             font.bold: hasName
                             color: hasName ? accountPage.textColor : accountPage.secondaryTextColor
                         }
@@ -318,13 +343,15 @@ Page {
                             visible: accountPage.accountAge >= 0
                             text: qsTr("Member since %1").arg(Qt.formatDate(accountPage.createdAt, "MMMM d, yyyy"))
                             elide: Text.ElideRight
+                            font.pointSize: 9.5
                             color: accountPage.secondaryTextColor
                         }
 
                         Text {
-                            Layout.topMargin: 10
+                            Layout.topMargin: 6
                             text: qsTr("User ID")
                             font.bold: true
+                            font.pointSize: 9
                             color: accountPage.textColor
                         }
 
@@ -338,7 +365,8 @@ Page {
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: Math.ceil(userIdMetrics.advanceWidth) + 5 // keeps the copy button next to the id
                                 text: accountPage.userId
-                                font.pixelSize: 13
+                                font.family: "monospace"
+                                font.pointSize: 9.5
                                 color: accountPage.secondaryTextColor
                                 readOnly: true
                                 selectByMouse: true
@@ -355,17 +383,19 @@ Page {
 
                             Button {
                                 id: copyButton
-                                Layout.preferredWidth: 40; Layout.preferredHeight: 40
+                                Layout.preferredWidth: 34; Layout.preferredHeight: 34
                                 text: qsTr("Copy user ID")
                                 display: AbstractButton.IconOnly
                                 enabled: accountPage.userId.length > 0
                                 hoverEnabled: true
                                 icon.source: "qrc:/assets/images/copy.png"
-                                icon.color: accountPage.textColor
+                                icon.color: copyButton.hovered ? "#ffffff" : accountPage.textColor
+                                icon.width: 16; icon.height: 16
                                 background: Rectangle {
-                                    color: "transparent"
-                                    border.color: (copyButton.hovered || copyButton.visualFocus) ? accountPage.borderColor : "transparent"
-                                    radius: 5
+                                    radius: height / 2
+                                    color: copyButton.hovered ? NeroshopComponents.Style.neroshopPurpleColor : accountPage.cardColor
+                                    border.color: copyButton.visualFocus ? accountPage.focusColor : accountPage.borderColor
+                                    border.width: copyButton.visualFocus ? 2 : 1
                                 }
                                 onClicked: {
                                     Backend.copyTextToClipboard(accountPage.userId)
@@ -387,35 +417,39 @@ Page {
                         // Flow, since the texts may be longer in other languages
                         Flow {
                             Layout.fillWidth: true
-                            Layout.topMargin: 10
-                            spacing: 10
+                            Layout.topMargin: 8
+                            spacing: 8
 
                             NeroshopComponents.TextButton {
                                 visible: picture.changed
                                 text: picture.newSource == "" ? qsTr("Save without picture") : qsTr("Save picture")
+                                variant: "primary"
+                                compact: true
                                 onClicked: accountPage.savePicture()
                             }
                             NeroshopComponents.TextButton {
                                 visible: picture.changed
                                 text: qsTr("Cancel")
-                                color: NeroshopComponents.Style.moneroGrayColor
+                                compact: true
                                 onClicked: picture.changed = false
                             }
                             NeroshopComponents.TextButton {
                                 visible: !picture.changed
                                 enabled: accountPage.userModel.hasOwnProperty("key")
                                 text: qsTr("Change picture")
+                                compact: true
                                 onClicked: pictureDialog.open()
                             }
                             NeroshopComponents.TextButton {
                                 visible: !picture.changed && accountPage.userModel.hasOwnProperty("avatar")
                                 text: qsTr("Remove picture")
-                                color: NeroshopComponents.Style.moneroGrayColor
+                                compact: true
                                 onClicked: accountPage.previewPicture("")
                             }
                             NeroshopComponents.TextButton {
                                 text: qsTr("Log out")
-                                color: "#b22222"
+                                variant: "danger"
+                                compact: true
                                 onClicked: logoutBox.open()
                             }
                         }
@@ -426,47 +460,48 @@ Page {
             // Account age, reputation and rating counts
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 15
+                spacing: 12
 
                 Repeater {
                     model: [
-                        { icon: FontAwesome.clock, iconColor: "#4169e1", value: accountPage.accountAge >= 0 ? accountPage.accountAge : "-", title: accountPage.accountAge < 0 ? qsTr("Account age") : (accountPage.accountAge == 1) ? qsTr("Day old") : qsTr("Days old") },
-                        { icon: FontAwesome.star, iconColor: "#ffd700", value: accountPage.ratingsCount > 0 ? Backend.getSellerReputation(accountPage.ratingsModel) + "%" : "-", title: accountPage.ratingsCount > 0 ? qsTr("Reputation") : qsTr("No ratings yet") },
-                        { icon: FontAwesome.thumbsUp, iconColor: "#2cba78", value: Backend.getSellerGoodRatings(accountPage.ratingsModel), title: qsTr("Good ratings") },
-                        { icon: FontAwesome.thumbsDown, iconColor: "#c32235", value: Backend.getSellerBadRatings(accountPage.ratingsModel), title: qsTr("Bad ratings") }
+                        { icon: FontAwesome.clock, iconColor: NeroshopComponents.Style.linkColor, value: accountPage.accountAge >= 0 ? accountPage.accountAge : "-", title: accountPage.accountAge < 0 ? qsTr("Account age") : (accountPage.accountAge == 1) ? qsTr("Day old") : qsTr("Days old") },
+                        { icon: FontAwesome.star, iconColor: accountPage.starColor, value: accountPage.ratingsCount > 0 ? Backend.getSellerReputation(accountPage.ratingsModel) + "%" : "-", title: accountPage.ratingsCount > 0 ? qsTr("Reputation") : qsTr("No ratings yet") },
+                        { icon: FontAwesome.thumbsUp, iconColor: NeroshopComponents.Style.successColor, value: Backend.getSellerGoodRatings(accountPage.ratingsModel), title: qsTr("Good ratings") },
+                        { icon: FontAwesome.thumbsDown, iconColor: accountPage.errorColor, value: Backend.getSellerBadRatings(accountPage.ratingsModel), title: qsTr("Bad ratings") }
                     ]
                     delegate: Rectangle {
                         Accessible.role: Accessible.StaticText
                         Accessible.name: qsTr("%1: %2").arg(modelData.title).arg(modelData.value)
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1 // same width for every box
-                        Layout.preferredHeight: 110
-                        color: accountPage.baseColor
+                        Layout.preferredHeight: 76
+                        color: accountPage.cardColor
                         border.color: accountPage.borderColor
-                        radius: 15
+                        radius: 6
 
                         Row {
                             anchors.centerIn: parent
-                            spacing: 15
+                            spacing: 12
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.icon
                                 font.family: FontAwesome.fontFamily
                                 font.bold: true
-                                font.pixelSize: 32
+                                font.pixelSize: 22
                                 color: modelData.iconColor
                             }
                             Column {
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: 5
+                                spacing: 2
                                 Text {
                                     text: modelData.value
                                     font.bold: true
-                                    font.pointSize: 20
+                                    font.pointSize: 15
                                     color: accountPage.textColor
                                 }
                                 Text {
                                     text: modelData.title
+                                    font.pointSize: 9
                                     color: accountPage.secondaryTextColor
                                 }
                             }
@@ -478,15 +513,15 @@ Page {
             // Favorites
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: favoritesColumn.height + 40
-                color: accountPage.baseColor
+                Layout.preferredHeight: favoritesColumn.height + 32
+                color: accountPage.cardColor
                 border.color: accountPage.borderColor
-                radius: 15
+                radius: 6
 
                 ColumnLayout {
                     id: favoritesColumn
-                    y: 20
-                    anchors.left: parent.left; anchors.leftMargin: 20
+                    y: 16
+                    anchors.left: parent.left; anchors.leftMargin: 16
                     anchors.right: parent.right; anchors.rightMargin: anchors.leftMargin
                     spacing: 10
 
@@ -494,13 +529,14 @@ Page {
                         Layout.fillWidth: true
                         text: favoritesRepeater.count > 0 ? qsTr("My favorites (%1)").arg(favoritesRepeater.count) : qsTr("My favorites")
                         font.bold: true
-                        font.pixelSize: 18
+                        font.pointSize: 13
                         color: accountPage.textColor
                     }
                     Text {
                         Layout.fillWidth: true
                         visible: favoritesRepeater.count === 0
                         text: qsTr("No favorites yet. Click the heart on a product to add it.")
+                        font.pointSize: 10
                         wrapMode: Text.Wrap
                         color: accountPage.secondaryTextColor
                     }
@@ -508,58 +544,71 @@ Page {
                     Repeater {
                         id: favoritesRepeater
                         model: User.favorites
-                        delegate: RowLayout {
-                            id: favoriteRow
-                            readonly property bool found: modelData.hasOwnProperty("product_name")
+                        delegate: ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 15
-
-                            Rectangle {
-                                Layout.preferredWidth: 64; Layout.preferredHeight: 64
-                                color: favoriteRow.found ? "#ffffff" : NeroshopComponents.Style.getColorsFromTheme()[1]
-                                radius: 5
-                                Image {
-                                    readonly property string source_: "image://listing?id=%1&image_id=%2"
-                                    anchors.fill: parent
-                                    anchors.margins: 2
-                                    visible: favoriteRow.found
-                                    source: favoriteRow.found ? source_.arg(modelData.key).arg(modelData.product_images[0].name) : ""
-                                    fillMode: Image.PreserveAspectFit
-                                    mipmap: true
-                                    asynchronous: true
-                                    onStatusChanged: if (status === Image.Error) source = source_.arg(modelData.key).arg("thumbnail.jpg")
-                                }
-                            }
-                            ColumnLayout {
+                            spacing: favoritesColumn.spacing
+                            Rectangle { // between the rows
                                 Layout.fillWidth: true
-                                spacing: 3
-                                NeroshopComponents.LinkButton {
-                                    Layout.maximumWidth: parent.width
-                                    visible: favoriteRow.found
-                                    text: favoriteRow.found ? modelData.product_name : ""
-                                    color: accountPage.textColor
-                                    onClicked: accountPage.openProduct(modelData)
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: !favoriteRow.found
-                                    text: modelData.loading ? qsTr("Loading...") : qsTr("This product was not found. It may no longer be listed.")
-                                    wrapMode: Text.Wrap
-                                    color: accountPage.secondaryTextColor
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: favoriteRow.found
-                                    text: !favoriteRow.found ? "" : modelData.quantity > 0 ? accountPage.getPrice(modelData) : qsTr("%1 (out of stock)").arg(accountPage.getPrice(modelData))
-                                    elide: Text.ElideRight
-                                    color: accountPage.secondaryTextColor
-                                }
+                                Layout.preferredHeight: 1
+                                visible: index > 0
+                                color: accountPage.dividerColor
                             }
-                            NeroshopComponents.TextButton {
-                                text: qsTr("Remove")
-                                Accessible.name: favoriteRow.found ? qsTr("Remove %1 from favorites").arg(modelData.product_name) : qsTr("Remove from favorites")
-                                color: NeroshopComponents.Style.moneroGrayColor
-                                onClicked: User.removeFromFavorites(modelData.key)
+                            RowLayout {
+                                id: favoriteRow
+                                readonly property bool found: modelData.hasOwnProperty("product_name")
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Rectangle {
+                                    Layout.preferredWidth: 56; Layout.preferredHeight: 56
+                                    color: favoriteRow.found ? "#ffffff" : NeroshopComponents.Style.surfaceAltColor
+                                    border.color: accountPage.dividerColor
+                                    radius: 5
+                                    Image {
+                                        readonly property string source_: "image://listing?id=%1&image_id=%2"
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        visible: favoriteRow.found
+                                        source: favoriteRow.found ? source_.arg(modelData.key).arg(modelData.product_images[0].name) : ""
+                                        fillMode: Image.PreserveAspectFit
+                                        mipmap: true
+                                        asynchronous: true
+                                        onStatusChanged: if (status === Image.Error) source = source_.arg(modelData.key).arg("thumbnail.jpg")
+                                    }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 3
+                                    NeroshopComponents.LinkButton {
+                                        Layout.maximumWidth: parent.width
+                                        visible: favoriteRow.found
+                                        text: favoriteRow.found ? modelData.product_name : ""
+                                        onClicked: accountPage.openProduct(modelData)
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: !favoriteRow.found
+                                        text: modelData.loading ? qsTr("Loading...") : qsTr("This product was not found. It may no longer be listed.")
+                                        wrapMode: Text.Wrap
+                                        font.pointSize: 10
+                                        color: accountPage.secondaryTextColor
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: favoriteRow.found
+                                        text: !favoriteRow.found ? "" : modelData.quantity > 0 ? accountPage.getPrice(modelData) : qsTr("%1 (out of stock)").arg(accountPage.getPrice(modelData))
+                                        elide: Text.ElideRight
+                                        font.pointSize: 9
+                                        color: accountPage.secondaryTextColor
+                                    }
+                                }
+                                NeroshopComponents.TextButton {
+                                    text: qsTr("Remove")
+                                    Accessible.name: favoriteRow.found ? qsTr("Remove %1 from favorites").arg(modelData.product_name) : qsTr("Remove from favorites")
+                                    variant: "danger"
+                                    compact: true
+                                    onClicked: User.removeFromFavorites(modelData.key)
+                                }
                             }
                         }
                     }
@@ -569,15 +618,15 @@ Page {
             // Reviews by this user
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: reviewsColumn.height + 40
-                color: accountPage.baseColor
+                Layout.preferredHeight: reviewsColumn.height + 32
+                color: accountPage.cardColor
                 border.color: accountPage.borderColor
-                radius: 15
+                radius: 6
 
                 ColumnLayout {
                     id: reviewsColumn
-                    y: 20
-                    anchors.left: parent.left; anchors.leftMargin: 20
+                    y: 16
+                    anchors.left: parent.left; anchors.leftMargin: 16
                     anchors.right: parent.right; anchors.rightMargin: anchors.leftMargin
                     spacing: 15
 
@@ -585,73 +634,85 @@ Page {
                         Layout.fillWidth: true
                         text: accountPage.reviews.length > 0 ? qsTr("My reviews (%1)").arg(accountPage.reviews.length) : qsTr("My reviews")
                         font.bold: true
-                        font.pixelSize: 18
+                        font.pointSize: 13
                         color: accountPage.textColor
                     }
                     Text {
                         Layout.fillWidth: true
                         visible: accountPage.reviews.length === 0
                         text: qsTr("You have not written any reviews on this computer yet.")
+                        font.pointSize: 10
                         wrapMode: Text.Wrap
                         color: accountPage.secondaryTextColor
                     }
 
                     Repeater {
                         model: accountPage.reviews
-                        delegate: RowLayout {
-                            id: reviewRow
-                            readonly property bool isSeller: modelData.hasOwnProperty("seller_id")
-                            readonly property var review: modelData
-                            readonly property date date: new Date(modelData.date)
+                        delegate: ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 15
-
-                            ColumnLayout {
+                            spacing: favoritesColumn.spacing
+                            Rectangle { // between the rows
                                 Layout.fillWidth: true
-                                spacing: 5
-                                RowLayout {
+                                Layout.preferredHeight: 1
+                                visible: index > 0
+                                color: accountPage.dividerColor
+                            }
+                            RowLayout {
+                                id: reviewRow
+                                readonly property bool isSeller: modelData.hasOwnProperty("seller_id")
+                                readonly property var review: modelData
+                                readonly property date date: new Date(modelData.date)
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 10
-                                    Row {
-                                        Accessible.role: Accessible.StaticText
-                                        Accessible.name: !reviewRow.isSeller ? qsTr("%1 out of 5 stars").arg(modelData.stars) : modelData.score === 1 ? qsTr("Good") : qsTr("Bad")
-                                        Repeater {
-                                            model: reviewRow.isSeller ? 1 : 5
-                                            delegate: Text {
-                                                readonly property var review: reviewRow.review
-                                                text: !reviewRow.isSeller ? FontAwesome.star : review.score === 1 ? FontAwesome.thumbsUp : FontAwesome.thumbsDown
-                                                font.family: FontAwesome.fontFamily
-                                                font.bold: true
-                                                color: reviewRow.isSeller ? (review.score === 1 ? "#2cba78" : "#c32235") : (index < review.stars ? "#ffb344" : "#777777")
+                                    spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        Row {
+                                            Accessible.role: Accessible.StaticText
+                                            Accessible.name: !reviewRow.isSeller ? qsTr("%1 out of 5 stars").arg(modelData.stars) : modelData.score === 1 ? qsTr("Good") : qsTr("Bad")
+                                            Repeater {
+                                                model: reviewRow.isSeller ? 1 : 5
+                                                delegate: Text {
+                                                    readonly property var review: reviewRow.review
+                                                    text: !reviewRow.isSeller ? FontAwesome.star : review.score === 1 ? FontAwesome.thumbsUp : FontAwesome.thumbsDown
+                                                    font.family: FontAwesome.fontFamily
+                                                    font.bold: true
+                                                    color: reviewRow.isSeller ? (review.score === 1 ? NeroshopComponents.Style.successColor : accountPage.errorColor) : (index < review.stars ? accountPage.starColor : accountPage.starEmptyColor)
+                                                }
                                             }
                                         }
+                                        NeroshopComponents.LinkButton {
+                                            Layout.fillWidth: true
+                                            enabled: reviewRow.isSeller || modelData.hasOwnProperty("listing")
+                                            text: reviewRow.isSeller ? qsTr("Seller: %1").arg(Backend.getDisplayNameByUserId(modelData.seller_id)) : enabled ? modelData.listing.product_name : qsTr("A product that is no longer listed")
+                                            onClicked: reviewRow.isSeller ? accountPage.openUser(modelData.seller_id) : accountPage.openProduct(modelData.listing)
+                                        }
                                     }
-                                    NeroshopComponents.LinkButton {
+                                    Text {
                                         Layout.fillWidth: true
-                                        enabled: reviewRow.isSeller || modelData.hasOwnProperty("listing")
-                                        text: reviewRow.isSeller ? qsTr("Seller: %1").arg(Backend.getDisplayNameByUserId(modelData.seller_id)) : enabled ? modelData.listing.product_name : qsTr("A product that is no longer listed")
-                                        color: enabled ? accountPage.textColor : accountPage.secondaryTextColor
-                                        onClicked: reviewRow.isSeller ? accountPage.openUser(modelData.seller_id) : accountPage.openProduct(modelData.listing)
+                                        text: modelData.comments
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        font.pointSize: 10
+                                        color: accountPage.textColor
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: !isNaN(reviewRow.date.getTime())
+                                        text: Qt.formatDate(reviewRow.date, "MMMM d, yyyy")
+                                        font.pointSize: 9
+                                        color: accountPage.secondaryTextColor
                                     }
                                 }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.comments
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.Wrap
-                                    color: accountPage.textColor
+                                NeroshopComponents.TextButton {
+                                    text: qsTr("Edit")
+                                    compact: true
+                                    onClicked: reviewDialog.edit(modelData)
                                 }
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: !isNaN(reviewRow.date.getTime())
-                                    text: Qt.formatDate(reviewRow.date, "MMMM d, yyyy")
-                                    color: accountPage.secondaryTextColor
-                                }
-                            }
-                            NeroshopComponents.TextButton {
-                                text: qsTr("Edit")
-                                color: NeroshopComponents.Style.moneroGrayColor
-                                onClicked: reviewDialog.edit(modelData)
                             }
                         }
                     }
