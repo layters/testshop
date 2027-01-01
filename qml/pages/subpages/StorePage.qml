@@ -31,13 +31,37 @@ Page {
     property bool reviewsLoaded: false
 
     readonly property bool dark: NeroshopComponents.Style.darkTheme
-    readonly property color textColor: dark ? "#f7f7fb" : "#21212b"
-    readonly property color subColor: dark ? "#c7c7d5" : "#494958"
-    readonly property color accentColor: dark ? "#c1b2f1" : NeroshopComponents.Style.neroshopPurpleColor
-    readonly property color goodColor: dark ? "#7fd6a4" : "#1c6b3f"
-    readonly property color warnColor: dark ? "#ffada5" : "#781d1d"
-    readonly property color cardColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[1] : "#fafafa"
-    readonly property color lineColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[2] : "#ccc9d5"
+    // Look of the page. Style has no token on main yet for the ones with a colour written out
+    readonly property color textColor: NeroshopComponents.Style.textColor
+    readonly property color subColor: NeroshopComponents.Style.mutedTextColor
+    readonly property color accentColor: NeroshopComponents.Style.linkColor
+    readonly property color goodColor: NeroshopComponents.Style.successColor
+    readonly property color warnColor: NeroshopComponents.Style.errorTextColor
+    readonly property color cardColor: NeroshopComponents.Style.surfaceColor
+    readonly property color panelColor: NeroshopComponents.Style.surfaceAltColor
+    readonly property color borderColor: NeroshopComponents.Style.borderColor
+    readonly property color lineColor: NeroshopComponents.Style.subtleBorderColor
+    readonly property color inputColor: dark ? NeroshopComponents.Style.getColorsFromTheme()[0] : "#ffffff"
+    readonly property color focusColor: dark ? "#c4b8e8" : "#2f2259"
+    readonly property color errorColor: dark ? "#f27474" : "#8c1616"
+    readonly property color primaryHoverColor: dark ? "#7867a3" : "#5c4d84"
+    readonly property color starColor: dark ? "#f2b84b" : "#8f5b00"
+    readonly property int pageMargin: width < 1024 ? 12 : 18
+    // Gives an EscrowButton the compact look of the ActionButton that comes with the shopping pages
+    function skin(button) {
+        button.compact = true
+        button.horizontalPadding = 10
+        button.font.pixelSize = 12
+        button.font.weight = Qt.binding(function() { return button.highlighted ? Font.Bold : Font.Normal })
+        button.contentItem.color = Qt.binding(function() { return !button.enabled ? subColor : button.highlighted ? "#ffffff" : button.ink })
+        button.background.radius = 4
+        button.background.color = Qt.binding(function() {
+            if (button.highlighted) return button.hovered ? primaryHoverColor : NeroshopComponents.Style.neroshopPurpleColor
+            return button.hovered || button.down ? panelColor : "transparent"
+        })
+        button.background.border.color = Qt.binding(function() { return button.visualFocus ? focusColor : button.highlighted ? "transparent" : borderColor })
+        button.background.border.width = Qt.binding(function() { return button.visualFocus ? 2 : 1 })
+    }
 
     // Incoming orders with their status, newest first. Their group is "open", "completed" or "cancelled"
     readonly property var customerOrders: {
@@ -282,14 +306,34 @@ Page {
         function onInventoryChanged() { if (sellerHub.productsLoaded) Qt.callLater(sellerHub.loadProducts) }
     }
         
+    Text {
+        anchors.left: parent.left; anchors.leftMargin: sellerHub.pageMargin
+        anchors.verticalCenter: tabBar.verticalCenter
+        text: qsTr("Store")
+        textFormat: Text.PlainText
+        font.bold: true
+        font.pointSize: 17
+        color: sellerHub.textColor
+        Accessible.role: Accessible.Heading
+    }
     NeroshopComponents.TabBar {
         id: tabBar
         anchors.top: parent.top
-        anchors.topMargin: 20
-        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: sellerHub.pageMargin
+        anchors.right: parent.right; anchors.rightMargin: sellerHub.pageMargin
         model: ["Overview", "Inventory", "Customers"]
+        buttonWidth: 120; buttonHeight: 34
+        radius: 5
+        color0: NeroshopComponents.Style.neroshopPurpleColor
+        color1: sellerHub.cardColor
         Component.onCompleted: {
             buttonAt(0).checked = true //TODO: make "Inventory" default tab for quicker access to listing products
+            for (let i = 0; i < 3; i++) styleTab(buttonAt(i))
+        }
+        function styleTab(button) {
+            button.contentItem.color = Qt.binding(function() { return button.checked ? "#ffffff" : sellerHub.textColor })
+            button.background.border.color = Qt.binding(function() { return button.visualFocus ? sellerHub.focusColor : button.checked ? "transparent" : sellerHub.borderColor })
+            button.background.border.width = Qt.binding(function() { return button.visualFocus ? 2 : 1 })
         }
     }
             
@@ -299,7 +343,9 @@ Page {
         anchors.top: tabBar.bottom
         anchors.left: parent.left; anchors.right: parent.right // margins can now be applied horizontally
         anchors.bottom: parent.bottom
-        anchors.margins: 20
+        anchors.margins: 20 // the bottom one; the page test finds this layout by it
+        anchors.topMargin: 12
+        anchors.leftMargin: sellerHub.pageMargin; anchors.rightMargin: sellerHub.pageMargin
         currentIndex: tabBar.currentIndex
             
         Item {
@@ -321,176 +367,73 @@ Page {
                     RowLayout {
                         id: stats
                         Layout.alignment: Qt.AlignHCenter | Qt.AlignTop// <- this is not working :/
-                        property real numberTextFontSize: 24
-                        property color textColor: sellerHub.textColor
                         property real boxWidth: (overviewColumn.width - spacing * 2) / 3
-                        property real boxHeight: 110
-                        property real boxRadius: 15
-                        spacing: 15
-                        property bool useDefaultBoxColor: true//false
-                        property color boxColor: sellerHub.cardColor
-                        // Products (listed)
-                        Rectangle {
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Products: %1, %2 sold out").arg(User.productsCount).arg(sellerHub.soldOutProducts)
-                            Layout.preferredWidth: stats.boxWidth
-                            Layout.preferredHeight: stats.boxHeight
-                            color: stats.useDefaultBoxColor ? stats.boxColor : "#e9eefc"
-                            radius: stats.boxRadius
-                    
-                            Item {
-                                anchors.fill: parent
-                                anchors.centerIn: parent
-                        
+                        property real boxHeight: 76
+                        spacing: 12
+                        Repeater {
+                            model: [
+                                // Products (listed)
+                                { name: qsTr("Products: %1, %2 sold out").arg(User.productsCount).arg(sellerHub.soldOutProducts),
+                                  value: User.productsCount, icon: "qrc:/assets/images/open_parcel.png", iconColor: sellerHub.accentColor,
+                                  title: sellerHub.soldOutProducts > 0 ? qsTr("Products  ·  %1 sold out").arg(sellerHub.soldOutProducts) : qsTr("Products") },
+                                // Sales (the number of incoming orders that were not cancelled or refunded, and how many of them are completed)
+                                { name: qsTr("Sales: %1, %2 completed").arg(sellerHub.sales.length).arg(sellerHub.completedSales),
+                                  value: sellerHub.ordersLoaded ? sellerHub.sales.length : "-", icon: "qrc:/assets/images/increase.png", iconColor: sellerHub.goodColor,
+                                  title: sellerHub.ordersLoaded ? qsTr("Sales  ·  %1 completed").arg(sellerHub.completedSales) : qsTr("Sales") },
+                                // Ratings/Feedback/Reputation
+                                { name: qsTr("Reputation: %1").arg(sellerHub.reputation),
+                                  value: sellerHub.reputation, icon: "qrc:/assets/images/rating.png", iconColor: sellerHub.starColor,
+                                  title: sellerHub.storeRatings.length === 0 ? qsTr("Reputation") : sellerHub.storeRatings.length === 1 ? qsTr("Reputation  ·  1 rating")
+                                      : qsTr("Reputation  ·  %1 ratings").arg(sellerHub.storeRatings.length) }
+                            ]
+                            delegate: Rectangle {
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: modelData.name
+                                Layout.preferredWidth: stats.boxWidth
+                                Layout.preferredHeight: stats.boxHeight
+                                color: sellerHub.cardColor
+                                border.color: sellerHub.borderColor
+                                radius: 6
+
                                 Rectangle {
+                                    id: figureCircle
+                                    x: 16
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.left: parent.left; anchors.leftMargin: width / 2
-                                    width: 64; height: 64
-                                    color: "#e9eefc"
-                                    radius: 50
+                                    width: 44; height: 44
+                                    radius: height / 2
+                                    color: sellerHub.panelColor
                                     Image {
-                                        id: productIcon
-                                        source: "qrc:/assets/images/open_parcel.png"
-                                        width: 32; height: 32
+                                        id: figureIcon
+                                        source: modelData.icon
+                                        width: 22; height: 22
                                         anchors.centerIn: parent
+                                        mipmap: true
                                     }
-                            
                                     ColorOverlay {
-                                        anchors.fill: productIcon
-                                        source: productIcon
-                                        color: "#4169e1"
-                                        visible: productIcon.visible
+                                        anchors.fill: figureIcon
+                                        source: figureIcon
+                                        color: modelData.iconColor
                                     }
                                 }
-                            
-                                Item {
-                                    anchors.right: parent.children[0].right; anchors.rightMargin: -(contentWidth + 20)
-                                    anchors.top: parent.children[0].top
-                            
-                                    Text {
-                                        text: User.productsCount//"0"//"5430"
-                                        font.bold: true
-                                        font.pointSize: stats.numberTextFontSize
-                                        color: stats.textColor
-                                    }
-                    
-                                    Text {
-                                        text: sellerHub.soldOutProducts > 0 ? qsTr("Products  ·  %1 sold out").arg(sellerHub.soldOutProducts) : qsTr("Products")
-                                        //font.bold: true
-                                        color: stats.textColor
-                                        anchors.left: parent.children[0].left
-                                        anchors.top: parent.children[0].bottom; anchors.topMargin: 10
-                                    }
-                                }
-                            }
-                        }
-                        // Sales (the number of incoming orders that were not cancelled or refunded, and how many of them are completed)
-                        Rectangle {
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Sales: %1, %2 completed").arg(sellerHub.sales.length).arg(sellerHub.completedSales)
-                            Layout.preferredWidth: stats.boxWidth
-                            Layout.preferredHeight: stats.boxHeight
-                            color: stats.useDefaultBoxColor ? stats.boxColor : "#eff5ef"
-                            radius: stats.boxRadius
-                    
-                            Item {
-                                anchors.fill: parent
-                                anchors.centerIn: parent
-                        
-                                Rectangle {
+                                Column {
+                                    anchors.left: figureCircle.right; anchors.leftMargin: 12
+                                    anchors.right: parent.right; anchors.rightMargin: 16
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.left: parent.left; anchors.leftMargin: width / 2
-                                    width: 64; height: 64
-                                    color: "#eff5ef"
-                                    radius: 50
-                                    Image {
-                                        id: salesIcon
-                                        source: "qrc:/assets/images/increase.png"
-                                        width: 32; height: 32
-                                        anchors.centerIn: parent
-                                    }
-                            
-                                    ColorOverlay {
-                                        anchors.fill: salesIcon
-                                        source: salesIcon
-                                        color: "#8fbc8f"
-                                        visible: salesIcon.visible
-                                    }
-                                }
-                        
-                                Item {
-                                    anchors.right: parent.children[0].right; anchors.rightMargin: -(contentWidth + 20)
-                                    anchors.top: parent.children[0].top
-                            
+                                    spacing: 2
                                     Text {
-                                        text: sellerHub.ordersLoaded ? sellerHub.sales.length : "-"
+                                        width: parent.width
+                                        text: modelData.value
+                                        elide: Text.ElideRight
                                         font.bold: true
-                                        font.pointSize: stats.numberTextFontSize
-                                        color: stats.textColor
+                                        font.pointSize: 15
+                                        color: sellerHub.textColor
                                     }
-                    
                                     Text {
-                                        text: sellerHub.ordersLoaded ? qsTr("Sales  ·  %1 completed").arg(sellerHub.completedSales) : qsTr("Sales")
-                                        //font.bold: true
-                                        color: stats.textColor
-                                        anchors.left: parent.children[0].left
-                                        anchors.top: parent.children[0].bottom; anchors.topMargin: 10
-                                    }
-                                }
-                            }
-                        }
-                        // Ratings/Feedback/Reputation
-                        Rectangle {
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: qsTr("Reputation: %1").arg(sellerHub.reputation)
-                            Layout.preferredWidth: stats.boxWidth
-                            Layout.preferredHeight: stats.boxHeight
-                            color: stats.useDefaultBoxColor ? stats.boxColor : "#fffbe5"
-                            radius: stats.boxRadius
-                    
-                            Item {
-                                anchors.fill: parent
-                                anchors.centerIn: parent
-                        
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.left: parent.left; anchors.leftMargin: width / 2
-                                    width: 64; height: 64
-                                    color: "#fffbe5"
-                                    radius: 50
-                                    Image {
-                                        id: ratingIcon
-                                        source: "qrc:/assets/images/rating.png"
-                                        width: 32; height: 32
-                                        anchors.centerIn: parent
-                                    }
-                            
-                                    ColorOverlay {
-                                        anchors.fill: ratingIcon
-                                        source: ratingIcon
-                                        color: "#ffd700"//"#e6c200"
-                                        visible: ratingIcon.visible
-                                    }
-                                }
-                        
-                                Item {
-                                    anchors.right: parent.children[0].right; anchors.rightMargin: -(contentWidth + 20)
-                                    anchors.top: parent.children[0].top
-                            
-                                    Text {
-                                        text: sellerHub.reputation
-                                        font.bold: true
-                                        font.pointSize: stats.numberTextFontSize
-                                        color: stats.textColor
-                                    }
-                    
-                                    Text {
-                                        text: sellerHub.storeRatings.length === 0 ? qsTr("Reputation") : sellerHub.storeRatings.length === 1 ? qsTr("Reputation  ·  1 rating")
-                                            : qsTr("Reputation  ·  %1 ratings").arg(sellerHub.storeRatings.length)
-                                        //font.bold: true
-                                        color: stats.textColor
-                                        anchors.left: parent.children[0].left
-                                        anchors.top: parent.children[0].bottom; anchors.topMargin: 10
+                                        width: parent.width
+                                        text: modelData.title
+                                        elide: Text.ElideRight
+                                        font.pointSize: 9
+                                        color: sellerHub.subColor
                                     }
                                 }
                             }
@@ -501,20 +444,21 @@ Page {
                         id: salesCard
                         Layout.fillWidth: true
                         Layout.preferredHeight: 290
-                        color: stats.boxColor
-                        radius: stats.boxRadius
+                        color: sellerHub.cardColor
+                        border.color: sellerHub.borderColor
+                        radius: 6
 
                         RowLayout {
                             id: salesHeader
-                            anchors.top: parent.top; anchors.topMargin: 12
-                            anchors.left: parent.left; anchors.leftMargin: 15
-                            anchors.right: parent.right; anchors.rightMargin: 15
-                            spacing: 10
+                            anchors.top: parent.top; anchors.topMargin: 16
+                            anchors.left: parent.left; anchors.leftMargin: 16
+                            anchors.right: parent.right; anchors.rightMargin: 16
+                            spacing: 8
                             Text {
                                 Layout.fillWidth: true
                                 text: qsTr("Sales")
                                 font.bold: true
-                                font.pixelSize: 16
+                                font.pointSize: 13
                                 color: sellerHub.textColor
                             }
                             Repeater {
@@ -523,10 +467,14 @@ Page {
                                     text: modelData.text
                                     highlighted: sellerHub.salesPeriod === index
                                     onClicked: sellerHub.salesPeriod = index
+                                    id: periodButton
+                                    Component.onCompleted: sellerHub.skin(periodButton)
                                 }
                             }
                             NeroshopComponents.EscrowButton {
-                                Layout.leftMargin: 10
+                                id: salesRefresh
+                                Component.onCompleted: sellerHub.skin(salesRefresh)
+                                Layout.leftMargin: 8
                                 text: qsTr("Refresh")
                                 enabled: sellerHub.reviewsLoaded
                                 onClicked: sellerHub.refresh()
@@ -555,11 +503,12 @@ Page {
                                         text: sellerHub.ordersLoaded ? modelData.value : "-"
                                         fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
                                         font.bold: true
-                                        font.pixelSize: 18
+                                        font.pixelSize: 20
                                         color: sellerHub.textColor
                                     }
                                     Text {
                                         text: modelData.title
+                                        font.pointSize: 9
                                         color: sellerHub.subColor
                                     }
                                 }
@@ -580,6 +529,7 @@ Page {
                                 anchors.centerIn: parent
                                 visible: sellerHub.salesStats.orders === 0
                                 text: sellerHub.ordersLoaded ? qsTr("No orders in this time") : qsTr("Loading...")
+                                font.pointSize: 10
                                 color: sellerHub.subColor
                             }
                             Rectangle {
@@ -600,7 +550,7 @@ Page {
                                             y: salesChart.height - 20 - height
                                             width: Math.min(40, parent.width * 0.6)
                                             height: modelData.orders > 0 ? Math.max(3, salesChart.plotHeight * modelData.orders / sellerHub.salesStats.most) : 0
-                                            radius: 3
+                                            radius: 4
                                             color: barMouse.containsMouse ? sellerHub.accentColor : NeroshopComponents.Style.neroshopPurpleColor
                                         }
                                         Text {
@@ -638,7 +588,7 @@ Page {
                         }
                         Text {
                             id: salesNote
-                            anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: 16
                             anchors.left: salesHeader.left
                             anchors.right: salesHeader.right
                             text: qsTr("By order date, without cancelled and refunded orders. The value is what was ordered. See Orders for what was paid.")
@@ -666,7 +616,7 @@ Page {
                                   rows: sellerHub.reviews.slice(0, 5).map(function(review) {
                                       const row = { title: review.product_name || qsTr("Your store"), detail: review.comments, note: sellerHub.date(review.timestamp) }
                                       return Object.assign(row, review.hasOwnProperty("stars")
-                                          ? { icons: FontAwesome.star.repeat(Math.max(0, Math.min(5, review.stars))), iconColor: "#e6b800", iconText: qsTr("%1 of 5 stars").arg(review.stars) }
+                                          ? { icons: FontAwesome.star.repeat(Math.max(0, Math.min(5, review.stars))), iconColor: sellerHub.starColor, iconText: qsTr("%1 of 5 stars").arg(review.stars) }
                                           : review.score === 1 ? { icons: FontAwesome.thumbsUp, iconColor: sellerHub.goodColor, iconText: qsTr("Good rating") }
                                           : { icons: FontAwesome.thumbsDown, iconColor: sellerHub.warnColor, iconText: qsTr("Bad rating") })
                                   }) }
@@ -675,23 +625,25 @@ Page {
                                 id: overviewCard
                                 readonly property var card: modelData
                                 Layout.preferredWidth: stats.boxWidth
-                                Layout.preferredHeight: 340
-                                color: stats.boxColor
-                                radius: stats.boxRadius
+                                Layout.preferredHeight: 344
+                                color: sellerHub.cardColor
+                                border.color: sellerHub.borderColor
+                                radius: 6
 
                                 Text {
                                     id: cardTitle
-                                    x: 15; y: 12
+                                    x: 16; y: 16
                                     text: overviewCard.card.title
                                     font.bold: true
-                                    font.pixelSize: 16
+                                    font.pointSize: 13
                                     color: sellerHub.textColor
                                 }
                                 NeroshopComponents.EscrowButton {
                                     visible: !!overviewCard.card.all && overviewCard.card.rows.length > 0
-                                    anchors.right: parent.right; anchors.rightMargin: 15
+                                    id: viewAll
+                                    Component.onCompleted: sellerHub.skin(viewAll)
+                                    anchors.right: parent.right; anchors.rightMargin: 16
                                     anchors.verticalCenter: cardTitle.verticalCenter
-                                    implicitHeight: 28
                                     text: qsTr("View all")
                                     onClicked: tabBar.buttonAt(2).checked = true
                                 }
@@ -699,12 +651,13 @@ Page {
                                     anchors.centerIn: parent
                                     visible: overviewCard.card.rows.length === 0
                                     text: overviewCard.card.loaded ? overviewCard.card.empty : qsTr("Loading...")
+                                    font.pointSize: 10
                                     color: sellerHub.subColor
                                 }
                                 Column {
                                     anchors.top: cardTitle.bottom; anchors.topMargin: 8
-                                    anchors.left: parent.left; anchors.leftMargin: 15
-                                    anchors.right: parent.right; anchors.rightMargin: 15
+                                    anchors.left: parent.left; anchors.leftMargin: 16
+                                    anchors.right: parent.right; anchors.rightMargin: 16
                                     Repeater {
                                         model: overviewCard.card.rows
                                         delegate: Item {
@@ -740,6 +693,7 @@ Page {
                                                             elide: Text.ElideRight
                                                             maximumLineCount: 1
                                                             font.bold: true
+                                                            font.pointSize: 10
                                                             font.underline: productMouse.containsMouse || productMouse.activeFocus
                                                             color: sellerHub.textColor
                                                             MouseArea {
@@ -767,6 +721,7 @@ Page {
                                                             textFormat: Text.PlainText
                                                             font.family: modelData.icons ? FontAwesome.fontFamily : cardTitle.font.family
                                                             font.bold: true
+                                                            font.pointSize: 9.5
                                                             color: modelData.iconColor || sellerHub.textColor
                                                         }
                                                     }
@@ -775,6 +730,7 @@ Page {
                                                         Text {
                                                             Layout.fillWidth: true
                                                             text: modelData.detail
+                                                            font.pointSize: 9
                                                             textFormat: Text.PlainText
                                                             elide: Text.ElideRight
                                                             maximumLineCount: 1
@@ -783,6 +739,7 @@ Page {
                                                         Text {
                                                             visible: !!modelData.note
                                                             text: modelData.note || ""
+                                                            font.pointSize: 9
                                                             textFormat: Text.PlainText
                                                             color: modelData.noteColor || sellerHub.subColor
                                                         }
@@ -820,14 +777,15 @@ Page {
                     ////spacing: 5
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 40
+                        Layout.preferredHeight: 34
                         TextField {
                             id: inventorySearchField
                             onVisibleChanged: if (!visible) focus = false
                             objectName: "inventorySearchField"
                             anchors.left: parent.left
                             width: Math.min(460, Math.max(0, removeInventorySelection.x - 14))
-                            height: 40
+                            height: 34
+                            font.pointSize: 10
                             selectByMouse: true
                             Shortcut {
                                 sequences: [StandardKey.Find]
@@ -840,15 +798,14 @@ Page {
                             }
                             placeholderText: qsTr("Search by product name")
                             Accessible.name: placeholderText
-                            readonly property bool dark: NeroshopComponents.Style.darkTheme
-                            color: dark ? "#ffffff" : "#181a1b"
-                            placeholderTextColor: dark ? "#b9b9c5" : "#5f6069"
+                            color: sellerHub.textColor
+                            placeholderTextColor: sellerHub.subColor
                             leftPadding: 36
                             rightPadding: clearSearch.visible ? 42 : 12
                             background: Rectangle {
-                                radius: 5
-                                color: inventorySearchField.dark ? "#101014" : "#ffffff"
-                                border.color: inventorySearchField.activeFocus ? (inventorySearchField.dark ? "#a89ad2" : "#64518c") : "#81818a"
+                                radius: 4
+                                color: sellerHub.inputColor
+                                border.color: inventorySearchField.activeFocus ? sellerHub.focusColor : sellerHub.borderColor
                                 border.width: inventorySearchField.activeFocus ? 2 : 1
                             }
                             Text {
@@ -856,7 +813,8 @@ Page {
                                 anchors.leftMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "\uf002"
-                                font.family: FontAwesome.fontFamily
+                                font.family: FontAwesome.fontFamilySolid
+                                font.weight: Font.Black
                                 color: inventorySearchField.placeholderTextColor
                             }
                             function resetQuery() {
@@ -873,18 +831,20 @@ Page {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.rightMargin: 4
-                                width: 32; height: 32
+                                width: 28; height: 28
                                 visible: inventorySearchField.text.length > 0
                                 Accessible.name: qsTr("Clear inventory search")
                                 onClicked: inventorySearchField.resetQuery()
                                 background: Rectangle {
                                     radius: 4
-                                    color: parent.hovered || parent.activeFocus ? "#6b5b95" : "transparent"
+                                    color: parent.hovered ? NeroshopComponents.Style.neroshopPurpleColor : "transparent"
+                                    border.color: parent.activeFocus ? sellerHub.focusColor : "transparent"
+                                    border.width: 2
                                 }
                                 contentItem: Text {
                                     text: "×"
                                     font.pixelSize: 21
-                                    color: parent.hovered || parent.activeFocus ? "#ffffff" : inventorySearchField.color
+                                    color: parent.hovered ? "#ffffff" : inventorySearchField.color
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
@@ -894,19 +854,21 @@ Page {
                             id: addProductButton
                             anchors.right: parent.right
                             width: Math.min(168, Math.max(126, contentItem.implicitWidth + 36))
-                            height: 40
+                            height: 34
                             text: qsTr("+ Add Item")
                             Accessible.name: text
                             hoverEnabled: true
                             background: Rectangle {
                                 radius: 5
-                                color: parent.down ? "#445f12" : parent.hovered ? "#58751c" : "#506d13"
-                                border.color: parent.activeFocus ? "#a89ad2" : "transparent"
+                                color: parent.hovered ? sellerHub.primaryHoverColor : NeroshopComponents.Style.neroshopPurpleColor
+                                border.color: parent.visualFocus ? sellerHub.focusColor : "transparent"
                                 border.width: 2
                             }
                             contentItem: Text {
                                 text: parent.text
                                 color: "#ffffff"
+                                font.pointSize: 10
+                                font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
@@ -916,24 +878,23 @@ Page {
                         Button {
                             id: removeInventorySelection
                             anchors.right: addProductButton.left
-                            anchors.rightMargin: 12
-                            width: Math.min(188, Math.max(164, contentItem.implicitWidth + 24))
-                            height: 40
+                            anchors.rightMargin: 8
+                            width: Math.min(188, Math.max(148, contentItem.implicitWidth + 28))
+                            height: 34
                             text: qsTr("Remove selection")
                             Accessible.name: text
                             enabled: inventoryTable.selectionCount > 0
                             hoverEnabled: true
-                            readonly property bool dark: NeroshopComponents.Style.darkTheme
                             background: Rectangle {
                                 radius: 5
-                                color: parent.down ? "#7f292b" : parent.hovered && parent.enabled ? "#9c3338" : "transparent"
-                                border.color: parent.enabled ? (parent.dark ? "#ed9295" : "#872629") : (parent.dark ? "#525259" : "#89898f")
-                                border.width: parent.activeFocus ? 2 : 1
+                                color: parent.hovered && parent.enabled ? NeroshopComponents.Style.errorBgColor : "transparent"
+                                border.color: parent.visualFocus ? sellerHub.focusColor : parent.hovered && parent.enabled ? sellerHub.errorColor : sellerHub.borderColor
+                                border.width: parent.visualFocus ? 2 : 1
                             }
                             contentItem: Text {
                                 text: parent.text
-                                color: !parent.enabled ? (parent.dark ? "#a7a7af" : "#4e4e54") :
-                                       parent.hovered || parent.down ? "#ffffff" : parent.dark ? "#ffb0b1" : "#78171b"
+                                color: !parent.enabled ? sellerHub.subColor : parent.hovered ? NeroshopComponents.Style.errorTextColor : sellerHub.textColor
+                                font.pointSize: 10
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
@@ -952,7 +913,8 @@ Page {
                             shapeType: NeroshopComponents.CheckBox.ShapeType.Block
                             text: qsTr("Show out of stock items")
                             Accessible.name: text
-                            textColor: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+                            textColor: sellerHub.textColor
+                            font.pointSize: 10
                             color: checked && NeroshopComponents.Style.darkTheme ? "#e8ddfa" : "transparent"
                             checked: true
                             MouseArea {
@@ -967,13 +929,15 @@ Page {
                         Label {
                             Layout.rightMargin: 16
                             visible: inventoryTable.selectionCount > 0
-                            color: NeroshopComponents.Style.darkTheme ? "#dcd6ed" : "#39304f"
+                            color: sellerHub.textColor
+                            font.pointSize: 9.5
                             text: qsTr("%1 selected").arg(inventoryTable.selectionCount)
                         }
                         Label {
                             objectName: "inventoryResultCount"
                             Layout.alignment: Qt.AlignRight
-                            color: NeroshopComponents.Style.darkTheme ? "#c6c6d0" : "#363640"
+                            color: sellerHub.textColor
+                            font.pointSize: 9.5
                             text: qsTr("%1 of %2").arg(inventoryTable.list.count).arg(inventoryTable.totalCount)
                         }
                     }
@@ -982,9 +946,9 @@ Page {
                         Layout.fillWidth: true
                         Layout.preferredHeight: inventoryTable.implicitHeight + topPadding + bottomPadding
                         background: Rectangle {
-                            radius: 3
-                            color: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#181a1b") : "#c9c9cd"
-                            border.color: inventoryTable.columnBorderColor
+                            radius: 6
+                            color: sellerHub.cardColor
+                            border.color: sellerHub.borderColor
                         }
                         NeroshopComponents.InventoryTable {
                             id: inventoryTable
@@ -1044,9 +1008,9 @@ Page {
                 focus: true
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                 background: Rectangle {
-                    radius: 8
+                    radius: 5
                     color: sellerHub.cardColor
-                    border.color: sellerHub.subColor
+                    border.color: sellerHub.borderColor
                 }
                 contentItem: Column {
                     spacing: 4
@@ -1055,6 +1019,8 @@ Page {
                             return !statusPopup.delivered || c.group !== "open" || c.status === statusPopup.delivered
                         })
                         NeroshopComponents.EscrowButton {
+                            id: choiceButton
+                            Component.onCompleted: sellerHub.skin(choiceButton)
                             width: statusPopup.availableWidth
                             text: modelData.text
                             highlighted: statusPopup.current === modelData.text
@@ -1069,7 +1035,7 @@ Page {
                         topPadding: 4
                         text: qsTr("Only you see this status. It is saved on this computer.")
                         wrapMode: Text.Wrap
-                        font.pixelSize: 12
+                        font.pointSize: 9
                         color: sellerHub.subColor
                     }
                 }
@@ -1077,10 +1043,10 @@ Page {
             ColumnLayout {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(parent.width, 1400); height: parent.height
-                spacing: 15
+                spacing: 12
 
                 RowLayout {
-                    spacing: 10
+                    spacing: 8
                     Repeater {
                         model: [
                             { group: "all", text: qsTr("All (%1)") },
@@ -1089,6 +1055,8 @@ Page {
                             { group: "cancelled", text: qsTr("Cancelled (%1)") } // declined, stopped and refunded too
                         ]
                         NeroshopComponents.EscrowButton {
+                            id: groupButton
+                            Component.onCompleted: sellerHub.skin(groupButton)
                             text: modelData.text.arg(sellerHub.ordersIn(modelData.group).length)
                             highlighted: customerOrdersTab.group === modelData.group
                             onClicked: customerOrdersTab.group = modelData.group
@@ -1096,11 +1064,15 @@ Page {
                     }
                     Item { Layout.fillWidth: true }
                     NeroshopComponents.EscrowButton {
+                        id: ordersRefresh
+                        Component.onCompleted: sellerHub.skin(ordersRefresh)
                         text: qsTr("Refresh")
                         enabled: sellerHub.reviewsLoaded
                         onClicked: sellerHub.refresh()
                     }
                     NeroshopComponents.EscrowButton {
+                        id: manageButton
+                        Component.onCompleted: sellerHub.skin(manageButton)
                         text: qsTr("Manage orders")
                         highlighted: true
                         onClicked: {
@@ -1114,20 +1086,21 @@ Page {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: sellerHub.cardColor
-                    radius: 15
+                    border.color: sellerHub.borderColor
+                    radius: 6
 
                     Text {
                         anchors.centerIn: parent
                         visible: customerOrderList.count === 0
                         text: !sellerHub.ordersLoaded ? qsTr("Loading...") : sellerHub.customerOrders.length === 0 ? qsTr("No orders yet") : qsTr("No orders here")
+                        font.pointSize: 10
                         color: sellerHub.subColor
                     }
 
                     ListView {
                         id: customerOrderList
                         anchors.fill: parent
-                        anchors.leftMargin: 20; anchors.rightMargin: anchors.leftMargin
-                        anchors.topMargin: 5; anchors.bottomMargin: 10
+                        anchors.margins: 1
                         clip: true
                         model: customerOrdersTab.orders
                         ScrollBar.vertical: ScrollBar {}
@@ -1140,12 +1113,14 @@ Page {
                         headerPositioning: ListView.OverlayHeader
                         header: Rectangle {
                             z: 2
-                            width: customerOrderList.width; height: 40
-                            color: sellerHub.cardColor
+                            width: customerOrderList.width; height: 36
+                            color: sellerHub.panelColor
+                            radius: 5
                             visible: customerOrderList.count > 0
                             RowLayout {
                                 anchors.fill: parent
-                                spacing: 15
+                                anchors.leftMargin: 16; anchors.rightMargin: 16
+                                spacing: 12
                                 Repeater {
                                     model: [
                                         { title: qsTr("Order"), size: customerOrderList.orderWidth },
@@ -1158,7 +1133,9 @@ Page {
                                         Layout.fillWidth: modelData.size === 0
                                         Layout.preferredWidth: modelData.size
                                         horizontalAlignment: modelData.right ? Text.AlignRight : Text.AlignLeft
+                                        font.bold: true
                                         text: modelData.title
+                                        font.pointSize: 9
                                         color: sellerHub.subColor
                                     }
                                 }
@@ -1178,18 +1155,21 @@ Page {
                             }
                             RowLayout {
                                 anchors.fill: parent
-                                spacing: 15
+                                anchors.leftMargin: 16; anchors.rightMargin: 16
+                                spacing: 12
                                 Column {
                                     Layout.preferredWidth: customerOrderList.orderWidth
                                     spacing: 3
                                     Text {
                                         text: "#" + modelData.id.slice(0, 8)
+                                        font.pointSize: 10
                                         textFormat: Text.PlainText
                                         font.bold: true
                                         color: sellerHub.textColor
                                     }
                                     Text {
                                         text: sellerHub.date(modelData.created_at)
+                                        font.pointSize: 9
                                         color: sellerHub.subColor
                                     }
                                 }
@@ -1202,6 +1182,7 @@ Page {
                                         text: customerOrder.customerName !== modelData.customer_id ? customerOrder.customerName : customerOrder.shortId
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
+                                        font.pointSize: 10
                                         font.underline: customerMouse.containsMouse || customerMouse.activeFocus
                                         color: sellerHub.accentColor
                                         MouseArea {
@@ -1227,12 +1208,14 @@ Page {
                                         visible: customerLink.text !== customerOrder.shortId
                                         text: customerOrder.shortId
                                         textFormat: Text.PlainText
+                                        font.pointSize: 9
                                         color: sellerHub.subColor
                                     }
                                 }
                                 Text {
                                     Layout.fillWidth: true
                                     text: customerOrder.items
+                                    font.pointSize: 10
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                     maximumLineCount: 2
@@ -1246,6 +1229,7 @@ Page {
                                     textFormat: Text.PlainText
                                     fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
                                     font.bold: true
+                                    font.pointSize: 10
                                     color: sellerHub.textColor
                                 }
                                 Text {
@@ -1256,6 +1240,7 @@ Page {
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     font.bold: true
+                                    font.pointSize: 9
                                     color: modelData.statusColor
                                 }
                                 // The app can't see a direct payment, so the seller sets the status
@@ -1265,6 +1250,7 @@ Page {
                                     Layout.preferredHeight: statusButton.implicitHeight
                                     NeroshopComponents.EscrowButton {
                                         id: statusButton
+                                        Component.onCompleted: sellerHub.skin(statusButton)
                                         anchors.right: parent.right
                                         ink: modelData.statusColor
                                         text: modelData.statusText + "  ▾"
