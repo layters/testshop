@@ -15,27 +15,277 @@ Page {
     background: Rectangle {
         color: "transparent"//"#0a0a0a"
     }
-    
+
+    readonly property bool compact: height < 650
+    property string textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
+    property string secondaryTextColor: (NeroshopComponents.Style.darkTheme) ? "#d0d0d0" : "#464646"
+    property string baseColor: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"
+    property string borderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
+    property string receivedColor: (NeroshopComponents.Style.darkTheme) ? "#2cba78" : "#116345"
+    property string sentColor: (NeroshopComponents.Style.darkTheme) ? "#ff6b7a" : "#a3192a"
+    property real radius: 15
+
+    // History
+    property var transfers: []
+    property string historyState: "loading" // loading, ok, offline, failed
+    property string transfersJson: ""
+    property int txFilter: 0 // all, received, sent
+    readonly property var shownTransfers: txFilter == 0 ? transfers : transfers.filter(function(tx) { return tx.is_incoming === (txFilter == 1) })
+    property var expanded: ({}) // by transfer key, rows are recreated while scrolling
+
+    // Receive
+    property var subaddresses: []
+    property int addressFilter: 0 // all, used, unused
+    readonly property var shownSubaddresses: addressFilter == 0 ? subaddresses : subaddresses.filter(function(a) { return addressFilter == 1 ? a.used : !a.used && !a.order })
+    property int selectedIndex: 0
+    readonly property var selectedAddress: subaddresses.filter(function(a) { return a.index === selectedIndex })[0] || null
+
+    function loadTransfers() {
+        if (Wallet.opened) Wallet.loadTransfers(transfersJson === "")
+        else showTransfers([], false)
+    }
+    function showTransfers(list, connected) {
+        historyState = connected ? "ok" : "offline"
+        const json = JSON.stringify(list)
+        if (json === transfersJson) return
+        const position = txList.contentY - txList.originY
+        transfersJson = json
+        transfers = list
+        txList.forceLayout()
+        txList.contentY = txList.originY + Math.max(0, Math.min(position, txList.contentHeight - txList.height))
+    }
+    function loadSubaddresses() {
+        const position = addressList.contentY - addressList.originY
+        subaddresses = Wallet.opened ? Wallet.getSubaddresses() : []
+        addressList.forceLayout()
+        addressList.contentY = addressList.originY + Math.max(0, Math.min(position, addressList.contentHeight - addressList.height))
+    }
+    // only the visible list is loaded
+    function reload() {
+        if (tabBar.currentIndex == 0) loadTransfers()
+        else if (tabBar.currentIndex == 2) loadSubaddresses()
+    }
+    // The seed and the passwords do not stay on the screen
+    property var seedWords: []
+    property string seedError: ""
+    property string passwordMessage: ""
+    property bool passwordChanged: false
+    function hideSeed() {
+        seedWords = []
+    }
+    function clearSecurity() {
+        hideSeed()
+        seedError = ""
+        passwordMessage = ""
+        seedPasswordField.text = ""
+        currentPasswordField.text = ""
+        newPasswordField.text = ""
+        confirmPasswordField.text = ""
+    }
+    function showSeed() {
+        if (seedPasswordField.length == 0) return
+        const result = Wallet.revealSeed(seedPasswordField.text)
+        seedPasswordField.text = ""
+        seedError = result.error || ""
+        seedWords = result.words || []
+    }
+    function changePassword() {
+        if (currentPasswordField.length == 0 || newPasswordField.length == 0 || Wallet.transferBusy) return
+        passwordMessage = ""
+        Wallet.changePassword(currentPasswordField.text, newPasswordField.text, confirmPasswordField.text)
+        currentPasswordField.text = ""
+        newPasswordField.text = ""
+        confirmPasswordField.text = ""
+    }
+    onVisibleChanged: if (!visible) clearSecurity()
+    Timer {
+        interval: 60000
+        running: walletSettingsPage.seedWords.length > 0
+        onTriggered: walletSettingsPage.hideSeed()
+    }
+    // the window loses the focus when the screen is locked
+    Connections {
+        target: Qt.application
+        function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive) walletSettingsPage.hideSeed() }
+    }
+
+    function copy(text, message) {
+        Backend.copyTextToClipboard(text)
+        toast.showNotification(message)
+    }
+    function formatDate(timestamp) {
+        return timestamp > 0 ? Qt.formatDateTime(new Date(timestamp * 1000), "yyyy-MM-dd hh:mm") : ""
+    }
+    function openInBrowser(txId) {
+        let network_type = Wallet.getNetworkTypeString()
+        let url = "https://" + settingsDialog.blockExplorer
+        if(network_type != "mainnet") {
+            if(settingsDialog.blockExplorer == "xmrchain.net") {
+                url = "https://" + network_type + "." + settingsDialog.blockExplorer + "/search?value=%1".arg(txId)
+            }
+            Qt.openUrlExternally(url)
+            return
+        }
+        if(settingsDialog.blockExplorer == "xmrchain.net" ||
+           settingsDialog.blockExplorer == "monerohash.com/explorer" ||
+           settingsDialog.blockExplorer == "localmonero.co/blocks") {
+            url = url + "/tx/%1".arg(txId)
+        }
+        Qt.openUrlExternally(url)
+    }
+
+    Component.onCompleted: reload()
+    Component.onDestruction: Wallet.cancelTransfer()
+
+    Connections {
+        target: Wallet
+        function onTransfersChanged() { reloadTimer.start() }
+        function onTransfersLoaded(list, connected) { walletSettingsPage.showTransfers(list, connected) }
+        function onTransfersLoadFailed() { walletSettingsPage.historyState = "failed" } // the last list stays
+        function onBalanceChanged() { reloadTimer.start() }
+        function onPasswordChangeFinished(error) {
+            walletSettingsPage.passwordChanged = !error
+            walletSettingsPage.passwordMessage = error || qsTr("Password changed. Use the new one the next time you log in")
+        }
+        function onWalletChanged() { walletSettingsPage.clearSecurity() }
+        function onIsOpenedChanged() {
+            walletSettingsPage.clearSecurity()
+            reviewDialog.close()
+            walletSettingsPage.expanded = ({})
+            walletSettingsPage.selectedIndex = 0
+            walletSettingsPage.transfersJson = ""
+            walletSettingsPage.transfers = []
+            walletSettingsPage.historyState = "loading"
+            walletSettingsPage.reload()
+        }
+        function onTransferPrepared(details) {
+            if (!reviewDialog.opened || reviewDialog.step != "preparing") return
+            reviewDialog.details = details
+            reviewDialog.step = "ready"
+            if (settingsDialog.requirePasswordOnWithdrawal) passwordField.forceActiveFocus()
+            else cancelButton.forceActiveFocus()
+        }
+        function onTransferSent(txIds) {
+            reviewDialog.step = ""
+            reviewDialog.close()
+            recipientModel.clear()
+            recipientModel.append({})
+            toast.showNotification(qsTr("Transaction sent"))
+        }
+        function onTransferFailed(message) {
+            if (!reviewDialog.opened) return
+            reviewDialog.error = message
+            reviewDialog.step = "failed"
+            cancelButton.forceActiveFocus()
+        }
+    }
+    // Many signals arrive while syncing. The timer also updates the confirmations
+    Timer {
+        id: reloadTimer
+        interval: 500
+        onTriggered: walletSettingsPage.reload()
+    }
+    Timer {
+        interval: 30000
+        repeat: true
+        running: walletSettingsPage.visible && Wallet.opened && tabBar.currentIndex != 1
+        onTriggered: walletSettingsPage.reload()
+    }
+
+    // Small outlined button
+    component PlainButton: Button {
+        id: plainButton
+        property bool marked: false
+        property string fill: "transparent"
+        implicitHeight: 32
+        implicitWidth: Math.max(32, contentItem.implicitWidth + 20)
+        padding: 0
+        hoverEnabled: true
+        Accessible.name: text
+        Keys.onReturnPressed: if (!event.isAutoRepeat) clicked()
+        Keys.onEnterPressed: if (!event.isAutoRepeat) clicked()
+        background: Rectangle {
+            color: plainButton.marked ? NeroshopComponents.Style.moneroOrangeColor : plainButton.fill
+            border.color: plainButton.visualFocus ? walletSettingsPage.textColor : plainButton.hovered ? walletSettingsPage.borderColor : plainButton.fill != "transparent" || plainButton.marked ? "transparent" : walletSettingsPage.borderColor
+            border.width: plainButton.visualFocus ? 2 : 1
+            radius: 8
+        }
+        contentItem: Text {
+            text: plainButton.text
+            color: plainButton.marked || plainButton.fill != "transparent" ? "#ffffff" : walletSettingsPage.textColor
+            opacity: plainButton.enabled ? 1 : 0.5
+            font.bold: plainButton.marked
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        MouseArea {
+            anchors.fill: parent
+            onPressed: mouse.accepted = false
+            cursorShape: Qt.PointingHandCursor
+        }
+    }
+    component IconButton: PlainButton {
+        id: iconButton
+        property string glyph
+        implicitWidth: 32
+        contentItem: Text {
+            text: iconButton.glyph
+            font.family: FontAwesome.fontFamily
+            font.bold: true
+            font.pixelSize: 14
+            color: walletSettingsPage.textColor
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        NeroshopComponents.Hint {
+            visible: iconButton.hovered
+            height: contentHeight + 20; width: contentWidth + 20
+            text: iconButton.text
+            pointer.visible: false
+            delay: 500
+        }
+    }
+    component PasswordField: TextField {
+        implicitHeight: 36
+        echoMode: TextInput.Password
+        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhHiddenText
+        color: walletSettingsPage.textColor
+        placeholderTextColor: walletSettingsPage.secondaryTextColor
+        Accessible.name: placeholderText
+        selectByMouse: true
+        background: Rectangle {
+            color: walletSettingsPage.baseColor
+            border.color: parent.activeFocus ? walletSettingsPage.textColor : walletSettingsPage.borderColor
+            radius: 8
+        }
+    }
+    // Selectable text that never interprets what it shows
+    component ValueText: TextEdit {
+        readOnly: true
+        selectByMouse: true
+        textFormat: TextEdit.PlainText
+        wrapMode: TextEdit.WrapAnywhere
+        color: walletSettingsPage.textColor
+        Accessible.name: text
+    }
+
     ColumnLayout {
         id: balanceTxColumn
-        anchors.margins: 20
-        anchors.fill: parent
-        spacing: 30
-        //property real numberTextFontSize: 48//24
-        property string textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-        property string baseColor: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"
-        property string borderColor: (NeroshopComponents.Style.darkTheme) ? "#404040" : "#4d4d4d"
-        property real radius: 15
-                    
+        anchors.top: parent.top; anchors.bottom: parent.bottom
+        anchors.topMargin: walletSettingsPage.compact ? 10 : 20
+        anchors.bottomMargin: anchors.topMargin
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 40, 1200)
+        spacing: walletSettingsPage.compact ? 10 : 20
+
         // Balance
         Rectangle {
             id: balanceDisplay
-            Layout.fillWidth: true//Layout.preferredWidth: parent.width - 200
-            Layout.preferredHeight: 200
-            radius: parent.radius//5
-            color: balanceTxColumn.baseColor
-            border.color: balanceTxColumn.borderColor
-                        
+            Layout.fillWidth: true
+            Layout.preferredHeight: walletSettingsPage.compact ? 90 : 160
+            radius: walletSettingsPage.radius
+            color: walletSettingsPage.baseColor
+            border.color: walletSettingsPage.borderColor
             Column {
                 anchors.centerIn: parent
                 spacing: 0
@@ -48,8 +298,8 @@ Page {
                         property double balance: !Wallet.opened ? 0.000000000000 : Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
                         font.bold: true
-                        font.pointSize: 48
-                        color: balanceTxColumn.textColor
+                        font.pointSize: walletSettingsPage.compact ? 30 : 44
+                        color: walletSettingsPage.textColor
                         readOnly: true
                         selectByMouse: true
                         background: Rectangle {
@@ -100,8 +350,8 @@ Page {
                         property double balance: !Wallet.opened || (Wallet.balanceLocked == Wallet.balanceUnlocked) ? 0.000000000000 : Wallet.balanceLocked - Wallet.balanceUnlocked
                         text: balance.toFixed(settingsDialog.balanceAmountPrecision)
                         font.bold: !balanceUnlockedText.visible ? true : false
-                        font.pointSize: !balanceUnlockedText.visible ? 48 : 24
-                        color: balanceTxColumn.textColor
+                        font.pointSize: !balanceUnlockedText.visible ? (walletSettingsPage.compact ? 30 : 44) : (walletSettingsPage.compact ? 16 : 22)
+                        color: walletSettingsPage.textColor
                         readOnly: true
                         selectByMouse: true
                         background: Rectangle {
@@ -121,228 +371,204 @@ Page {
                 }                               
             }
         }
-                    
+
         NeroshopComponents.TabBar {
             id: tabBar
             Layout.alignment: Qt.AlignHCenter
-            model: ["Transactions", "Send", "Receive"/*, "Change"*/]
+            model: [qsTr("Transactions"), qsTr("Send"), qsTr("Receive"), qsTr("Security")]
+            buttonHeight: walletSettingsPage.compact ? 40 : 50
             color0: NeroshopComponents.Style.moneroOrangeColor
             Component.onCompleted: {
                 buttonAt(0).checked = true
             }
-        }               
-        
-        StackLayout { 
+            onCurrentIndexChanged: {
+                walletSettingsPage.clearSecurity()
+                walletSettingsPage.reload()
+            }
+        }
+
+        StackLayout {
             id: walletStack
             Layout.fillWidth: true
-            Layout.preferredHeight: 300//500//Layout.fillHeight: true
+            Layout.fillHeight: true
             currentIndex: tabBar.currentIndex
             // Transactions
             Item {
                 id: txsDisplay
-                // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
-                            
-                Flickable {
+                ColumnLayout {
                     anchors.fill: parent
-                    contentWidth: parent.width; contentHeight: (75 * txList.count) + (txList.spacing * (txList.count - 1))
-                    clip: true
-                    ScrollBar.vertical: ScrollBar {
-                        policy: ScrollBar.AsNeeded//AlwaysOff
+                    spacing: 8
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Repeater {
+                            model: [qsTr("All"), qsTr("Received"), qsTr("Sent")]
+                            delegate: PlainButton {
+                                text: modelData
+                                marked: walletSettingsPage.txFilter == index
+                                onClicked: walletSettingsPage.txFilter = index
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: walletSettingsPage.shownTransfers.length === 1 ? qsTr("1 transaction") : qsTr("%1 transactions").arg(walletSettingsPage.shownTransfers.length)
+                            color: walletSettingsPage.secondaryTextColor
+                            visible: Wallet.opened
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: Wallet.opened && txList.count > 0 && (walletSettingsPage.historyState == "offline" || walletSettingsPage.historyState == "failed")
+                        text: walletSettingsPage.historyState == "failed" ? qsTr("The history could not be updated") : qsTr("Not connected to a node. New payments are not shown")
+                        wrapMode: Text.Wrap
+                        color: walletSettingsPage.secondaryTextColor
                     }
                     ListView {
                         id: txList
-                        anchors.fill: parent
-                        //width: parent.contentWidth/*parent.width*/; height: parent.contentHeight//childrenRect.height * txRepeater.count//width: parent.contentWidth//; height: parent.height
-                        //anchors.centerIn: parent//anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 7
-                        Component.onCompleted: console.log("tx count", /*txRepeater.*/count)
-                        model: Wallet.transfers
-                        delegate: Item {
-                            width: txList.width
-                            height: txDetailsRect.visible ? (txRect.height + txDetailsRect.height) : txRect.height
-                            Column {
-                                anchors.fill: parent
-                                Rectangle {
-                                    id: txRect
-                                    Accessible.role: Accessible.StaticText
-                                    Accessible.name: (!Wallet.opened) ? "" : (modelData.is_incoming ? qsTr("Received %1 XMR") : qsTr("Sent %1 XMR")).arg(modelData.amount.toFixed(12))
-                                    color: balanceTxColumn.baseColor
-                                    width: parent.width; height: 75
-                                    radius: 5
-                                    Rectangle {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        anchors.left: parent.left; anchors.leftMargin: 20
-                                        width: childrenRect.width; height: childrenRect.height
-                                        color: "transparent"
-                                        //border.color: balanceTxColumn.borderColor
-                                    
-                                        Text {
-                                            text: modelData.is_incoming ? "\uf063" : "\uf062"
-                                            color: (!Wallet.opened) ? "#ffffff" : (modelData.is_incoming ? "#2cba78" : "#c32235")
-                                            font.bold: true; font.family: FontAwesome.fontFamily
-                                            font.pixelSize: 32
-                                        }
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 6
+                        boundsBehavior: Flickable.StopAtBounds
+                        cacheBuffer: 400
+                        model: walletSettingsPage.shownTransfers
+                        ScrollBar.vertical: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            visible: txList.count == 0
+                            text: !Wallet.opened ? qsTr("No wallet is open") : walletSettingsPage.historyState == "loading" ? qsTr("Loading\u2026") : walletSettingsPage.historyState == "failed" ? qsTr("The history could not be read") : walletSettingsPage.historyState == "offline" ? qsTr("Not connected to a node") : walletSettingsPage.txFilter == 1 ? qsTr("Nothing received yet") : walletSettingsPage.txFilter == 2 ? qsTr("Nothing sent yet") : qsTr("No transactions yet")
+                            color: walletSettingsPage.secondaryTextColor
+                        }
+                        delegate: Rectangle {
+                            id: txRect
+                            readonly property var tx: modelData
+                            property bool open: walletSettingsPage.expanded[tx.key] === true
+                            readonly property string accent: tx.is_incoming ? walletSettingsPage.receivedColor : walletSettingsPage.sentColor
+                            readonly property string status: tx.failed ? qsTr("Failed") : tx.pending ? qsTr("Pending") : (tx.confirmations === 1 ? qsTr("1 confirmation") : qsTr("%1 confirmations").arg(tx.confirmations)) + (tx.locked ? qsTr(", locked") : "")
+                            width: txList.width - 12
+                            height: 56 + (open ? details.height + 12 : 0)
+                            color: walletSettingsPage.baseColor
+                            border.color: walletSettingsPage.borderColor
+                            radius: 8
+
+                            function toggle() {
+                                open = !open
+                                walletSettingsPage.expanded[tx.key] = open
+                            }
+
+                            RowLayout {
+                                x: 15
+                                width: parent.width - 25
+                                height: 56
+                                spacing: 12
+                                Text {
+                                    text: txRect.tx.is_incoming ? "\uf063" : "\uf062"
+                                    color: txRect.accent
+                                    font.bold: true; font.family: FontAwesome.fontFamily
+                                    font.pixelSize: 22
+                                }
+                                Column {
+                                    Layout.preferredWidth: 170
+                                    Text {
+                                        text: txRect.tx.is_incoming ? qsTr("Received") : qsTr("Sent")
+                                        color: walletSettingsPage.textColor
+                                        font.bold: true
                                     }
-                                    Column {
-                                        anchors.left: parent.children[0].right; anchors.leftMargin: 20
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 1
-                                        Text {
-                                            text: modelData.is_incoming ? qsTr("Received") : qsTr("Sent")
-                                            color: balanceTxColumn.textColor
-                                        }
-                                        Text {
-                                            text: "2024-01-01 00:00" // TODO: get actual tx date and time
-                                            color: "#777"
-                                            font.pointSize: 10
-                                            visible: false // <- hide this for now
-                                        }
-                                    }
-                                    Column {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        Text {
-                                            text: (!Wallet.opened) ? "" : qsTr("%1 %2").arg(modelData.is_incoming ? "+" : "-").arg(modelData.amount.toFixed(12))
-                                            color: (!Wallet.opened) ? "#ffffff" : (modelData.is_incoming ? "#2cba78" : "#c32235")
-                                            font.bold: true
-                                        }
-                                        Text {
-                                            text: (!Wallet.opened) ? "" : qsTr("%1 %2%3 %4").arg(modelData.is_incoming ? "+" : "-").arg(Backend.getCurrencySign(priceDisplayText.currency)).arg(CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency) * modelData.amount.toFixed(12)).arg(priceDisplayText.currency.toUpperCase())
-                                            color: "#777"
-                                            font.pointSize: 10
-                                            visible: (Wallet.getWalletType() == 0 && priceDisplayText.currency != "XMR" && CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency) > 0)
-                                        }
-                                    }
-                                    Row {
-                                        anchors.right: parent.right; anchors.rightMargin: 20
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 10
-                                        Button {
-                                            width: contentItem.contentWidth + 20; height: contentItem.contentHeight + 20
-                                            text: qsTr("Open in browser")
-                                            display: AbstractButton.IconOnly
-                                            icon.source: "qrc:/assets/images/external_link.png"
-                                            icon.color: balanceTxColumn.textColor
-                                            hoverEnabled: true
-                                            background: Rectangle {
-                                                color: "transparent"
-                                                border.color: parent.hovered ? balanceTxColumn.borderColor : color
-                                                radius: 3
-                                            }
-                                            onClicked: {
-                                                let network_type = Wallet.getNetworkTypeString()
-                                                let url = "https://" + settingsDialog.blockExplorer
-                                                if(network_type != "mainnet") {
-                                                    if(settingsDialog.blockExplorer == "xmrchain.net") {
-                                                        url = "https://" + network_type + "." + settingsDialog.blockExplorer + "/search?value=%1".arg(modelData.tx_id)
-                                                    }
-                                                    Qt.openUrlExternally(url)
-                                                    return
-                                                }
-                                                
-                                                if(settingsDialog.blockExplorer == "xmrchain.net" ||
-                                                   settingsDialog.blockExplorer == "monerohash.com/explorer" ||
-                                                   settingsDialog.blockExplorer == "localmonero.co/blocks") {
-                                                    url = url + "/tx/%1".arg(modelData.tx_id)
-                                                }
-                                                
-                                                Qt.openUrlExternally(url)
-                                            }
-                                            MouseArea { 
-                                                anchors.fill: parent
-                                                onPressed: mouse.accepted = false // without this, Button.onClicked won't work
-                                                cursorShape: Qt.PointingHandCursor
-                                            }
-                                            NeroshopComponents.Hint {
-                                                visible: parent.hovered
-                                                height: contentHeight + 20; width: contentWidth + 20
-                                                text: parent.text
-                                                pointer.visible: false
-                                                timeout: 1000; delay: 0
-                                            }
-                                        }
-                                        // Show more button
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: txDetailsRect.visible ? qsTr(FontAwesome.chevronUp) : qsTr(FontAwesome.chevronDown)
-                                            color: balanceTxColumn.textColor
-                                            font.bold: true
-                                            font.family: FontAwesome.fontFamily
-                                            font.pointSize: 16
-                                            property bool hovered: false
-                                            MouseArea {
-                                                Accessible.role: Accessible.Button
-                                                Accessible.name: txDetailsRect.visible ? qsTr("Hide transaction details") : qsTr("Show transaction details")
-                                                Accessible.onPressAction: clicked(null)
-                                                activeFocusOnTab: true
-                                                onActiveFocusChanged: activeFocus ? entered() : exited() // same highlight and hint as hover
-                                                Keys.onSpacePressed: if (!event.isAutoRepeat) clicked(null)
-                                                Keys.onReturnPressed: if (!event.isAutoRepeat) clicked(null)
-                                                Keys.onEnterPressed: if (!event.isAutoRepeat) clicked(null) // keypad
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onEntered: parent.hovered = true
-                                                onExited: parent.hovered = false
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    if(!txDetailsRect.visible) {
-                                                        txDetailsRect.visible = true
-                                                        return
-                                                    }
-                                                    if(txDetailsRect.visible) {
-                                                        txDetailsRect.visible = false
-                                                        return
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    Text {
+                                        text: walletSettingsPage.formatDate(txRect.tx.timestamp)
+                                        color: walletSettingsPage.secondaryTextColor
+                                        font.pointSize: 9
                                     }
                                 }
-                                // TX details rect
-                                Rectangle {
-                                    id: txDetailsRect
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: parent.width - 10
-                                    height: 225
-                                    color: balanceTxColumn.baseColor
-                                    visible: false
-                                    Column {
-                                        anchors.fill: parent
-                                        anchors.margins: 20
-                                        spacing: 15
-                                        Text {
-                                            Accessible.role: Accessible.StaticText
-                                            Accessible.name: text
-                                            text: qsTr("Fee: %1").arg(modelData.fee)
-                                            color: balanceTxColumn.textColor
-                                        }
-                                        Text {
-                                            Accessible.role: Accessible.StaticText
-                                            Accessible.name: text
-                                            text: qsTr("Transaction ID: %1").arg(modelData.tx_id)
-                                            color: balanceTxColumn.textColor
-                                        }
-                                        /*Text {
-                                            text: qsTr("Destination address: %1").arg("")
-                                            color: balanceTxColumn.textColor
-                                            visible: !modelData.is_incoming
-                                        }
-                                        Text {
-                                            text: qsTr("Block height: %1").arg("")
-                                            color: balanceTxColumn.textColor
-                                        }
-                                        Text {
-                                            text: qsTr("Notes: %1").arg("")
-                                            color: balanceTxColumn.textColor
-                                        }
-                                        Text {
-                                            text: qsTr("Timestamp: %1").arg("")
-                                            color: balanceTxColumn.textColor
-                                        }*/
+                                Column {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: txRect.tx.amount ? "%1 %2 XMR".arg(txRect.tx.is_incoming ? "+" : "-").arg(txRect.tx.amount) : ""
+                                        color: txRect.accent
+                                        font.bold: true
+                                    }
+                                    Text {
+                                        readonly property double rate: CurrencyExchangeRates.getXmrPrice(priceDisplayText.currency)
+                                        visible: Wallet.opened && Wallet.getWalletType() == 0 && priceDisplayText.currency != "XMR" && rate > 0 && txRect.tx.amount != ""
+                                        text: visible ? "%1 %2%3 %4".arg(txRect.tx.is_incoming ? "+" : "-").arg(Backend.getCurrencySign(priceDisplayText.currency)).arg((rate * Number(txRect.tx.amount)).toFixed(Backend.getCurrencyDecimals(priceDisplayText.currency))).arg(priceDisplayText.currency.toUpperCase()) : ""
+                                        color: walletSettingsPage.secondaryTextColor
+                                        font.pointSize: 9
                                     }
                                 }
-                            } // Column
-                        } // Item delegate
+                                Text {
+                                    text: txRect.status
+                                    color: txRect.tx.failed ? walletSettingsPage.sentColor : walletSettingsPage.secondaryTextColor
+                                    font.bold: txRect.tx.pending
+                                }
+                                IconButton {
+                                    text: qsTr("Open in browser")
+                                    glyph: "\uf35d"
+                                    enabled: txRect.tx.tx_id != ""
+                                    onClicked: walletSettingsPage.openInBrowser(txRect.tx.tx_id)
+                                    onActiveFocusChanged: if (activeFocus) txList.positionViewAtIndex(index, ListView.Contain)
+                                }
+                                IconButton {
+                                    text: txRect.open ? qsTr("Hide transaction details") : qsTr("Show transaction details")
+                                    glyph: txRect.open ? FontAwesome.chevronUp : FontAwesome.chevronDown
+                                    onClicked: txRect.toggle()
+                                    onActiveFocusChanged: if (activeFocus) txList.positionViewAtIndex(index, ListView.Contain)
+                                }
+                            }
+                            // TX details
+                            Loader {
+                                id: details
+                                active: txRect.open
+                                x: 15; y: 56
+                                width: parent.width - 30
+                                sourceComponent: GridLayout {
+                                    columns: 2
+                                    columnSpacing: 15
+                                    rowSpacing: 6
+
+                                    Text { text: txRect.tx.is_incoming ? qsTr("Received on") : qsTr("Destination"); color: walletSettingsPage.secondaryTextColor; Layout.alignment: Qt.AlignTop }
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        Repeater {
+                                            model: txRect.tx.destinations
+                                            delegate: Column {
+                                                width: parent.width
+                                                ValueText { width: parent.width; text: modelData.address; font.family: "monospace" }
+                                                ValueText { width: parent.width; visible: txRect.tx.destinations.length > 1 && modelData.amount != ""; text: "%1 XMR".arg(modelData.amount); color: walletSettingsPage.secondaryTextColor }
+                                            }
+                                        }
+                                    }
+
+                                    Text { text: qsTr("Transaction ID"); color: walletSettingsPage.secondaryTextColor; Layout.alignment: Qt.AlignTop }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        ValueText { Layout.fillWidth: true; text: txRect.tx.tx_id; font.family: "monospace" }
+                                        IconButton {
+                                            text: qsTr("Copy transaction ID")
+                                            glyph: "\uf0c5"
+                                            visible: txRect.tx.tx_id != ""
+                                            onClicked: walletSettingsPage.copy(txRect.tx.tx_id, qsTr("Transaction ID copied"))
+                                        }
+                                    }
+
+                                    Text { text: txRect.tx.is_incoming ? qsTr("Fee (paid by sender)") : qsTr("Fee"); color: walletSettingsPage.secondaryTextColor }
+                                    ValueText { Layout.fillWidth: true; text: txRect.tx.fee ? "%1 XMR".arg(txRect.tx.fee) : "" }
+
+                                    Text { text: qsTr("Block height"); color: walletSettingsPage.secondaryTextColor }
+                                    ValueText { Layout.fillWidth: true; text: txRect.tx.height }
+
+                                    Text { text: qsTr("Timestamp"); color: walletSettingsPage.secondaryTextColor }
+                                    ValueText { Layout.fillWidth: true; text: walletSettingsPage.formatDate(txRect.tx.timestamp) }
+
+                                    Text { text: qsTr("Notes"); color: walletSettingsPage.secondaryTextColor; Layout.alignment: Qt.AlignTop }
+                                    ValueText { Layout.fillWidth: true; text: txRect.tx.note }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -358,43 +584,47 @@ Page {
                     resolver: OpenAliasResolver {}
                 }
 
-                // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
                 Flickable {
+                    id: sendFlickable
                     anchors.fill: parent
-                    contentWidth: width; contentHeight: sendTabColumn.childrenRect.height
+                    contentWidth: width; contentHeight: sendTabColumn.height
                     clip: true
+                    boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {
                         policy: ScrollBar.AsNeeded
                     }
                     Column {
                         id: sendTabColumn
-                        anchors.fill: parent
-                        spacing: 20 // spacing between each item inside the column
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 20, 800)
+                        spacing: 15 // spacing between each item inside the column
                         ListModel {
                             id: recipientModel
-                            ListElement {}
+                            Component.onCompleted: append({}) // one empty recipient
                         }
                         Repeater {
                             id: recipientRepeater
                             onItemRemoved: if (aliasDialog && aliasDialog.visible) aliasDialog.close()
                             model: recipientModel
-                            delegate: Row {
-                                anchors.horizontalCenter: parent.horizontalCenter
+                            delegate: RowLayout {
+                                property alias address: addressField.text
+                                property alias amount: amountField.text
+                                width: sendTabColumn.width
                                 spacing: 5
                                 // addressField
                                 TextField {
                                     id: addressField
                                     Accessible.name: placeholderText
-                                    width: 450/*parent.width*/; height: 50
+                                    Layout.fillWidth: true; Layout.preferredHeight: 50
                                     placeholderText: qsTr("Receiver address")
-                                    color: balanceTxColumn.textColor
+                                    color: walletSettingsPage.textColor
                                     selectByMouse: true
                                     inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                                     background: Rectangle { 
-                                        color: balanceTxColumn.baseColor
-                                        border.color: balanceTxColumn.borderColor
+                                        color: walletSettingsPage.baseColor
+                                        border.color: walletSettingsPage.borderColor
                                         border.width: parent.activeFocus ? 2 : 1
-                                        radius: balanceTxColumn.radius
+                                        radius: walletSettingsPage.radius
                                     }
                                     rightPadding: resolveButton.visible ? (15 + resolveButton.width) : leftPadding
                                     Button {
@@ -407,6 +637,7 @@ Page {
                                         visible: aliasDialog.resolver.isAlias(addressField.text)
                                         enabled: Wallet.opened
                                         onClicked: aliasDialog.begin(addressField)
+                                        Keys.onReturnPressed: clicked()
                                         background: Rectangle {
                                             color: NeroshopComponents.Style.moneroGrayColor
                                             radius: 10
@@ -428,16 +659,16 @@ Page {
                                 TextField {
                                     id: amountField
                                     Accessible.name: placeholderText
-                                    width: 200/*parent.width*/; height: addressField.height
+                                    Layout.preferredWidth: 220; Layout.preferredHeight: 50
                                     placeholderText: qsTr("Amount")//0.000000000000
-                                    color: balanceTxColumn.textColor
+                                    color: walletSettingsPage.textColor
                                     selectByMouse: true
-                                    validator: RegExpValidator{ regExp: new RegExp("^-?[0-9]+(\\.[0-9]{1," + Number(12) + "})?$") }
+                                    validator: RegExpValidator{ regExp: /^[0-9]{1,8}(\.[0-9]{1,12})?$/ }
                                     background: Rectangle { 
-                                        color: balanceTxColumn.baseColor
-                                        border.color: balanceTxColumn.borderColor
+                                        color: walletSettingsPage.baseColor
+                                        border.color: walletSettingsPage.borderColor
                                         border.width: parent.activeFocus ? 2 : 1
-                                        radius: balanceTxColumn.radius
+                                        radius: walletSettingsPage.radius
                                     }
                                     rightPadding: 15 + allButton.width
                                     Button {
@@ -449,7 +680,7 @@ Page {
                                         anchors.verticalCenter: parent.verticalCenter
                                         implicitWidth: 32; implicitHeight: 24
                                         hoverEnabled: true
-                                        onClicked: amountField.text = Wallet.getBalanceUnlocked().toFixed(12)
+                                        onClicked: amountField.text = Wallet.getSpendableBalanceText()
                                         background: Rectangle {
                                             color: NeroshopComponents.Style.moneroGrayColor
                                             radius: 10//amountField.background.radius//5
@@ -469,247 +700,527 @@ Page {
                                         }
                                     }
                                 }
-                                //removeRecipientButton
-                                Button {
-                                    id: removeRecipientButton
-                                    Accessible.name: qsTr("Remove recipient")
-                                    width: 20; height: 20
-                                    anchors.verticalCenter: amountField.verticalCenter
-                                    text: qsTr(FontAwesome.xmark)
-                                    hoverEnabled: true
+                                IconButton {
+                                    text: qsTr("Remove recipient")
+                                    glyph: FontAwesome.xmark
                                     visible: (recipientRepeater.count > 1)
-                                    
-                                    background: Rectangle {
-                                        color: "transparent"//parent.hovered ? "firebrick" : "transparent"
-                                        radius: 5
-                                        opacity: 0.7
-                                    }
-                                    contentItem: Text {
-                                        text: parent.text
-                                        color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                                        verticalAlignment: Text.AlignVCenter
-                                        horizontalAlignment: Text.AlignHCenter
-                                        font.bold: true
-                                        font.family: FontAwesome.fontFamily
-                                    }
-                                    onClicked: {
-                                        recipientModel.remove(index)
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onPressed: mouse.accepted = false
-                                        cursorShape: Qt.PointingHandCursor
-                                    }
+                                    onClicked: recipientModel.remove(index)
                                 }
-                            } // Row
+                            } // RowLayout
                         } // Repeater
-                        // addRecipientButton
-                        Button {
-                            id: addRecipientButton
+                        Row {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTr("+ Add Recipient")
-                            width: 140; height: contentItem.content + 30
-                            background: Rectangle {
-                                color: parent.hovered ? "#698b22" : "#506a1a"
-                                radius: 5
+                            spacing: 10
+                            PlainButton {
+                                id: addRecipientButton
+                                text: qsTr("+ Add Recipient")
+                                fill: "#506a1a"
+                                implicitHeight: 44; implicitWidth: 160
+                                enabled: recipientRepeater.count < 15 // one output is needed for the change
+                                onClicked: recipientModel.append({})
                             }
-                            contentItem: Text {
-                                text: parent.text
-                                color: "#ffffff"
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            onClicked: {
-                                recipientModel.append({})
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onPressed: mouse.accepted = false
-                                cursorShape: Qt.PointingHandCursor
+                            PlainButton {
+                                id: sendButton
+                                text: qsTr("Transfer")
+                                fill: NeroshopComponents.Style.moneroOrangeColor
+                                implicitHeight: 44; implicitWidth: 300
+                                enabled: Wallet.opened && !Wallet.transferBusy
+                                onClicked: reviewDialog.review()
                             }
                         }
-                        // sendButton
-                        Button {
-                            id: sendButton
+                        Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: 500; height: contentItem.contentHeight + 30
-                            text: qsTr("Transfer")
-                            background: Rectangle {
-                                color: parent.hovered ? "#ff7214" : NeroshopComponents.Style.moneroOrangeColor
-                                radius: balanceTxColumn.radius
-                            }
-                            contentItem: Text {
-                                text: parent.text
-                                color: "#ffffff"
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            onClicked: {
-                                if(!Wallet.isSynced()) {
-                                    messageBox.text = qsTr("wallet must be fully synced with daemon")
-                                    messageBox.open()
-                                    return
-                                }
-                                if(settingsDialog.requirePasswordOnWithdrawal) {
-                                    walletPasswordSendPrompt.open()
-                                    walletPasswordSendPrompt.editAt(1).forceActiveFocus()
-                                }
-                                else Wallet.transfer(recipientRepeater.itemAt(0).children[0].text, recipientRepeater.itemAt(0).children[1].text)
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onPressed: mouse.accepted = false
-                                cursorShape: Qt.PointingHandCursor
-                            }
+                            visible: !Wallet.opened
+                            text: qsTr("No wallet is open")
+                            color: walletSettingsPage.secondaryTextColor
                         }
                     }
                 }
-                // Enter wallet password message prompt
-                NeroshopComponents.MessageBox {
-                    id: walletPasswordSendPrompt
-                    x: mainWindow.x + (mainWindow.width - this.width) / 2
-                    y: mainWindow.y + (mainWindow.height - this.height) / 2
-                    title: qsTr("Send")
-                    text: qsTr("Please enter your wallet password")
-                    buttonModel: ["Cancel", "OK"]
-                    editModel: 2//1
-                    buttonRow.state: "centered"; buttonRow.width: editColumn.width
-                    editColumn.anchors.topMargin: 0
-                    Component.onCompleted: {
-                        //textObject.horizontalAlignment = TextEdit.AlignLeft
-                        
-                        const error_edit = editAt(0)
-                        error_edit.readOnly = true
-                        error_edit.background.color = "transparent"
-                        const password_edit = editAt(1)
-                        password_edit.echoMode = TextInput.Password
-                        password_edit.inputMethodHints = Qt.ImhSensitiveData
-                        password_edit.Accessible.description = qsTr("Wallet password") // Qt gives password fields no name            
-                        buttonAt(0).color = NeroshopComponents.Style.moneroGrayColor
-                        buttonAt(1).color = "#66578e"
-                        
-                        onCloseCallback = function() { 
-                            error_edit.color = "#353637"
-                            error_edit.text = ""
-                            password_edit.text = ""
+                // The last look before anything is sent
+                Dialog {
+                    id: reviewDialog
+                    property string step: "" // preparing, ready, sending, failed
+                    property var details: ({})
+                    property string error: ""
+                    function review() {
+                        if (!Wallet.isSynced()) {
+                            messageBox.text = qsTr("wallet must be fully synced with daemon")
+                            messageBox.open()
+                            return
                         }
-                        
-                        buttonAt(0).onClickedCallback = function() { 
-                            onCloseCallback()
-                            close()
+                        let recipients = []
+                        for (let i = 0; i < recipientRepeater.count; i++) {
+                            const row = recipientRepeater.itemAt(i)
+                            recipients.push({ address: row.address, amount: row.amount })
                         }
-                        buttonAt(1).onClickedCallback = function() {
-                            if(!Wallet.verifyPassword(password_edit.text)) {
-                                error_edit.color = "#b22222"
-                                error_edit.text = qsTr("Password is incorrect. Try again")
-                                password_edit.text = ""
-                                return;
-                            }
-                            if(recipientRepeater.count == 1) {
-                                Wallet.transfer(recipientRepeater.itemAt(0).children[0].text, recipientRepeater.itemAt(0).children[1].text)
-                            } else {
-                                let recipients = [];
-                                
-                                for (let i = 0; i < recipientRepeater.count; i++) {
-                                    let address = recipientRepeater.itemAt(i).children[0].text;
-                                    let amount = recipientRepeater.itemAt(i).children[1].text;
-                                    
-                                    // Create an object with address and amount fields
-                                    let recipientObject = {
-                                        address: address,
-                                        amount: amount
-                                    };
-
-                                    // Push the object into the recipients array
-                                    recipients.push(recipientObject);
+                        details = ({})
+                        error = ""
+                        passwordField.text = ""
+                        passwordError.visible = false
+                        step = "preparing"
+                        open()
+                        cancelButton.forceActiveFocus()
+                        Wallet.prepareTransfer(recipients)
+                    }
+                    function send() {
+                        if (step != "ready") return
+                        if (settingsDialog.requirePasswordOnWithdrawal && !Wallet.verifyPassword(passwordField.text)) {
+                            passwordField.text = ""
+                            passwordError.visible = true
+                            passwordField.forceActiveFocus()
+                            return
+                        }
+                        step = "sending" // no second click gets through
+                        passwordField.text = ""
+                        Wallet.confirmTransfer()
+                    }
+                    onClosed: {
+                        if (step != "sending") Wallet.cancelTransfer()
+                        step = ""
+                        passwordField.text = ""
+                    }
+                    parent: Overlay.overlay
+                    anchors.centerIn: parent
+                    width: 640
+                    height: Math.min(implicitHeight, parent.height - 20)
+                    padding: 20
+                    modal: true
+                    focus: true
+                    closePolicy: step == "sending" ? Popup.NoAutoClose : Popup.CloseOnEscape
+                    background: Rectangle {
+                        color: NeroshopComponents.Style.getColorsFromTheme()[0]
+                        border.color: walletSettingsPage.borderColor
+                        radius: 15
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 12
+                        Text {
+                            Layout.fillWidth: true
+                            text: reviewDialog.step == "failed" ? qsTr("Transfer failed") : qsTr("Confirm transfer")
+                            font.bold: true
+                            font.pixelSize: 18
+                            color: walletSettingsPage.textColor
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: reviewDialog.step != "ready"
+                            text: reviewDialog.step == "preparing" ? qsTr("Creating the transaction and calculating the fee…") : reviewDialog.step == "sending" ? qsTr("Sending…") : reviewDialog.error
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: reviewDialog.step == "failed" ? walletSettingsPage.sentColor : walletSettingsPage.textColor
+                        }
+                        ListView {
+                            id: reviewList
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.preferredHeight: contentHeight
+                            Layout.minimumHeight: 60
+                            visible: reviewDialog.step == "ready"
+                            clip: true
+                            spacing: 8
+                            boundsBehavior: Flickable.StopAtBounds
+                            activeFocusOnTab: contentHeight > height
+                            Keys.onUpPressed: contentY = Math.max(originY, contentY - 40)
+                            Keys.onDownPressed: contentY = Math.min(originY + Math.max(0, contentHeight - height), contentY + 40)
+                            model: reviewDialog.details.recipients || []
+                            ScrollBar.vertical: ScrollBar { policy: reviewList.contentHeight > reviewList.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+                            delegate: Rectangle {
+                                width: reviewList.width - 12
+                                height: recipientColumn.height + 16
+                                color: walletSettingsPage.baseColor
+                                radius: 5
+                                Column {
+                                    id: recipientColumn
+                                    x: 8; y: 8
+                                    width: parent.width - 16
+                                    ValueText { width: parent.width; text: modelData.address; font.family: "monospace" }
+                                    ValueText { width: parent.width; text: "%1 XMR".arg(modelData.amount); font.bold: true; horizontalAlignment: TextEdit.AlignRight }
                                 }
-                                
-                                Wallet.transfer(recipients)
                             }
-                            // TODO: clear address and amount field if transfer was successful
-                            onCloseCallback()
-                            close()
                         }
-                    }    
+                        GridLayout {
+                            Layout.fillWidth: true
+                            visible: reviewDialog.step == "ready"
+                            columns: 2
+                            Text { text: qsTr("Amount"); color: walletSettingsPage.secondaryTextColor }
+                            Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: "%1 XMR".arg(reviewDialog.details.amount); color: walletSettingsPage.textColor }
+                            Text { text: reviewDialog.details.count > 1 ? qsTr("Fee (%1 transactions)").arg(reviewDialog.details.count) : qsTr("Fee"); color: walletSettingsPage.secondaryTextColor }
+                            Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: "%1 XMR".arg(reviewDialog.details.fee); color: walletSettingsPage.textColor }
+                            Text { text: qsTr("Total"); color: walletSettingsPage.textColor; font.bold: true }
+                            Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: "%1 XMR".arg(reviewDialog.details.total); color: walletSettingsPage.textColor; font.bold: true }
+                        }
+                        TextField {
+                            id: passwordField
+                            Layout.fillWidth: true
+                            visible: reviewDialog.step == "ready" && settingsDialog.requirePasswordOnWithdrawal
+                            echoMode: TextInput.Password
+                            inputMethodHints: Qt.ImhSensitiveData
+                            placeholderText: qsTr("Wallet password")
+                            Accessible.name: placeholderText
+                            color: walletSettingsPage.textColor
+                            selectByMouse: true
+                            background: Rectangle {
+                                color: walletSettingsPage.baseColor
+                                border.color: walletSettingsPage.borderColor
+                                border.width: parent.activeFocus ? 2 : 1
+                                radius: 5
+                            }
+                        }
+                        Text {
+                            id: passwordError
+                            visible: false
+                            text: qsTr("Password is incorrect. Try again")
+                            color: walletSettingsPage.sentColor
+                        }
+                        Row {
+                            Layout.alignment: Qt.AlignRight
+                            spacing: 10
+                            PlainButton {
+                                id: cancelButton
+                                text: reviewDialog.step == "failed" ? qsTr("Close") : qsTr("Cancel")
+                                fill: NeroshopComponents.Style.moneroGrayColor
+                                implicitHeight: 40; implicitWidth: 120
+                                enabled: reviewDialog.step != "sending"
+                                onClicked: reviewDialog.close()
+                            }
+                            PlainButton {
+                                text: qsTr("Send")
+                                fill: NeroshopComponents.Style.moneroOrangeColor
+                                implicitHeight: 40; implicitWidth: 160
+                                visible: reviewDialog.step == "ready" || reviewDialog.step == "sending"
+                                enabled: reviewDialog.step == "ready" && (!settingsDialog.requirePasswordOnWithdrawal || passwordField.length > 0)
+                                onClicked: reviewDialog.send()
+                            }
+                        }
+                    }
                 }
             }
             // Receive
             Item {
                 id: receiveTab
-                // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 15
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 5
+                            Repeater {
+                                model: [qsTr("All"), qsTr("Used"), qsTr("Unused")]
+                                delegate: PlainButton {
+                                    text: modelData
+                                    marked: walletSettingsPage.addressFilter == index
+                                    onClicked: walletSettingsPage.addressFilter = index
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                            PlainButton {
+                                text: qsTr("New address")
+                                fill: "#506a1a"
+                                enabled: Wallet.opened
+                                onClicked: {
+                                    const result = Wallet.addSubaddress()
+                                    if (result.error) {
+                                        messageBox.text = result.error
+                                        messageBox.open()
+                                        return
+                                    }
+                                    walletSettingsPage.addressFilter = 0
+                                    walletSettingsPage.selectedIndex = result.index
+                                    walletSettingsPage.loadSubaddresses()
+                                    addressList.currentIndex = addressList.count - 1
+                                    addressList.positionViewAtEnd()
+                                }
+                            }
+                        }
+                        ListView {
+                            id: addressList
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 4
+                            boundsBehavior: Flickable.StopAtBounds
+                            activeFocusOnTab: true
+                            keyNavigationEnabled: true
+                            model: walletSettingsPage.shownSubaddresses
+                            Accessible.role: Accessible.List
+                            Accessible.name: qsTr("Addresses")
+                            onCurrentIndexChanged: if (activeFocus && currentItem) walletSettingsPage.selectedIndex = currentItem.entry.index
+                            ScrollBar.vertical: ScrollBar {
+                                policy: ScrollBar.AsNeeded
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: addressList.count == 0
+                                text: !Wallet.opened ? qsTr("No wallet is open") : walletSettingsPage.addressFilter == 1 ? qsTr("No used addresses") : qsTr("No unused addresses")
+                                color: walletSettingsPage.secondaryTextColor
+                            }
+                            delegate: Rectangle {
+                                readonly property var entry: modelData
+                                readonly property bool selected: entry.index === walletSettingsPage.selectedIndex
+                                width: addressList.width - 12
+                                height: 40
+                                radius: 5
+                                color: walletSettingsPage.baseColor
+                                border.color: selected ? NeroshopComponents.Style.moneroOrangeColor : walletSettingsPage.borderColor
+                                border.width: selected ? 2 : 1
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: "%1 %2".arg(entry.index).arg(entry.address)
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        walletSettingsPage.selectedIndex = entry.index
+                                        addressList.currentIndex = index
+                                    }
+                                }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10; anchors.rightMargin: 4
+                                    spacing: 10
+                                    Text {
+                                        Layout.preferredWidth: 34
+                                        text: "#%1".arg(entry.index)
+                                        color: walletSettingsPage.secondaryTextColor
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: entry.address
+                                        elide: Text.ElideMiddle
+                                        font.family: "monospace"
+                                        color: walletSettingsPage.textColor
+                                    }
+                                    Text {
+                                        Layout.preferredWidth: 90
+                                        text: entry.order ? qsTr("For an order") : entry.index === 0 ? qsTr("Primary") : entry.used ? qsTr("Used") : qsTr("Unused")
+                                        color: entry.order ? NeroshopComponents.Style.warningColor : entry.used ? walletSettingsPage.receivedColor : walletSettingsPage.secondaryTextColor
+                                    }
+                                    IconButton {
+                                        text: qsTr("Copy address")
+                                        glyph: "\uf0c5"
+                                        opacity: entry.order ? 0 : 1
+                                        enabled: !entry.order
+                                        onClicked: walletSettingsPage.copy(entry.address, qsTr("Address copied"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // The selected address
+                    Rectangle {
+                        Layout.preferredWidth: 300
+                        Layout.fillHeight: true
+                        color: walletSettingsPage.baseColor
+                        border.color: walletSettingsPage.borderColor
+                        radius: 8
+                        visible: walletSettingsPage.selectedAddress !== null
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 8
+                            readonly property var entry: walletSettingsPage.selectedAddress || ({ address: "", order: false })
+                            id: selectedColumn
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Rectangle {
+                                    readonly property real side: Math.max(0, Math.min(parent.width, parent.height, 240))
+                                    anchors.centerIn: parent
+                                    width: side; height: side
+                                    radius: 5
+                                    visible: !selectedColumn.entry.order
+                                    Image {
+                                        Accessible.role: Accessible.Graphic
+                                        Accessible.name: qsTr("QR code of the selected address")
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        source: selectedColumn.entry.address && !selectedColumn.entry.order ? "image://wallet_qr/%1".arg(selectedColumn.entry.address) : ""
+                                        sourceSize { width: 220; height: 220 }
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: false
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    width: parent.width
+                                    visible: selectedColumn.entry.order
+                                    text: qsTr("This address belongs to an order. Do not give it to anyone else.")
+                                    wrapMode: Text.Wrap
+                                    horizontalAlignment: Text.AlignHCenter
+                                    color: walletSettingsPage.textColor
+                                }
+                            }
+                            ValueText {
+                                Layout.fillWidth: true
+                                visible: !selectedColumn.entry.order
+                                text: selectedColumn.entry.address
+                                font.family: "monospace"
+                                font.pointSize: 9
+                                horizontalAlignment: TextEdit.AlignHCenter
+                            }
+                            PlainButton {
+                                Layout.alignment: Qt.AlignHCenter
+                                visible: !selectedColumn.entry.order
+                                text: qsTr("Copy address")
+                                onClicked: walletSettingsPage.copy(selectedColumn.entry.address, qsTr("Address copied"))
+                            }
+                        }
+                    }
+                }
+            }
+            // Security
+            Item {
+                id: securityTab
                 Flickable {
                     anchors.fill: parent
-                    contentWidth: width; contentHeight: receiveTabColumn.childrenRect.height
+                    contentWidth: width; contentHeight: securityColumn.height
                     clip: true
+                    boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {
                         policy: ScrollBar.AsNeeded
                     }
                     Column {
-                        id: receiveTabColumn
-                        anchors.fill: parent
-                        spacing: 20
+                        id: securityColumn
+                        readonly property bool hasFile: Wallet.opened && Wallet.hasWalletFile()
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 20, 800)
+                        spacing: 8
+                        Text {
+                            width: parent.width
+                            visible: !securityColumn.hasFile
+                            text: !Wallet.opened ? qsTr("No wallet is open") : qsTr("This wallet was opened without a wallet file, so it has no password and its seed phrase is not shown here.")
+                            wrapMode: Text.Wrap
+                            horizontalAlignment: Text.AlignHCenter
+                            color: walletSettingsPage.secondaryTextColor
+                        }
+                        Text {
+                            visible: securityColumn.hasFile
+                            text: qsTr("Seed phrase")
+                            font.bold: true
+                            color: walletSettingsPage.textColor
+                        }
                         Row {
-                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: securityColumn.hasFile && walletSettingsPage.seedWords.length == 0
+                            spacing: 8
+                            PasswordField {
+                                id: seedPasswordField
+                                width: 320
+                                placeholderText: qsTr("Password to show the seed")
+                                onAccepted: walletSettingsPage.showSeed()
+                            }
+                            PlainButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Show seed phrase")
+                                enabled: seedPasswordField.length > 0
+                                onClicked: walletSettingsPage.showSeed()
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            visible: securityColumn.hasFile && text != ""
+                            text: walletSettingsPage.seedError
+                            wrapMode: Text.Wrap
+                            color: NeroshopComponents.Style.warningColor
+                        }
+                        Text {
+                            width: parent.width
+                            visible: walletSettingsPage.seedWords.length > 0
+                            text: qsTr("Anyone who has these words can take your money. Do not show them to anyone.")
+                            wrapMode: Text.Wrap
+                            color: NeroshopComponents.Style.warningColor
+                        }
+                        Grid {
+                            id: seedGrid
+                            visible: walletSettingsPage.seedWords.length > 0
+                            columns: 5
                             spacing: 5
-                            // Primary address
-                            TextArea {
-                                id: primaryAddressField
-                                Accessible.name: qsTr("Wallet address") + (primaryAddressField.text ? ": " + primaryAddressField.text : "")
-                                width: 750; height: 50
-                                text: !Wallet.opened ? "" : Wallet.getPrimaryAddress()
-                                color: balanceTxColumn.textColor
-                                readOnly: true
-                                selectByMouse: true
-                                wrapMode: Text.Wrap
-                                background: Rectangle { 
-                                    color: balanceTxColumn.baseColor
-                                    border.color: balanceTxColumn.borderColor
-                                    border.width: parent.activeFocus ? 2 : 1
-                                    radius: 5//balanceTxColumn.radius
+                            Repeater {
+                                model: walletSettingsPage.seedWords
+                                delegate: Rectangle {
+                                    width: (securityColumn.width - 4 * seedGrid.spacing) / 5; height: 30
+                                    color: walletSettingsPage.baseColor
+                                    border.color: walletSettingsPage.borderColor
+                                    radius: 5
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: 10
+                                        textFormat: Text.PlainText
+                                        text: (index + 1) + ". " + modelData
+                                        color: walletSettingsPage.textColor
+                                    }
                                 }
-                                rightPadding: leftPadding
-                                verticalAlignment: TextEdit.AlignVCenter // align the text within the center of TextArea item's height
-                                horizontalAlignment: TextEdit.AlignHCenter
                             }
-                            Button {
-                                id: copyButton
-                                width: 50; height: primaryAddressField.height
-                                text: qsTr("Copy")
-                                display: AbstractButton.IconOnly
-                                icon.source: "qrc:/assets/images/copy.png"
-                                icon.color: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                                background: Rectangle {
-                                    color: "transparent"//"#808080"
-                                    border.color: parent.hovered ? balanceTxColumn.borderColor : "transparent"
-                                    radius: 15
-                                }
+                        }
+                        Row {
+                            visible: walletSettingsPage.seedWords.length > 0
+                            spacing: 8
+                            PlainButton {
+                                text: qsTr("Copy seed phrase")
                                 onClicked: {
-                                    primaryAddressField.selectAll()
-                                    primaryAddressField.copy()////Backend.copyTextToClipboard(primaryAddressField.text)
+                                    Wallet.copySeed()
+                                    toast.showNotification(qsTr("Copied. The clipboard is cleared after a minute"))
                                 }
                             }
-                        }
-                        // Wallet QR
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: imageSize + 50; height: this.width
-                            radius: 5
-                            property real imageSize: 200
-                            Image {
-                                Accessible.role: Accessible.Graphic
-                                Accessible.name: qsTr("QR code of the wallet address")
-                                anchors.centerIn: parent
-                                source: "image://wallet_qr/%1".arg(!Wallet.opened ? "" : Wallet.getPrimaryAddress())////"image://wallet_qr/%1".arg(Wallet.getPrimaryAddress())
-                                sourceSize {
-                                    width: parent.imageSize
-                                    height: parent.imageSize
-                                }
+                            PlainButton {
+                                text: qsTr("Hide")
+                                onClicked: walletSettingsPage.hideSeed()
                             }
                         }
-                        // TODO: add subaddress list
+                        Text {
+                            width: parent.width
+                            visible: walletSettingsPage.seedWords.length > 0
+                            text: qsTr("The words are hidden again after a minute. Clipboard history tools may keep a copy.")
+                            wrapMode: Text.Wrap
+                            color: walletSettingsPage.secondaryTextColor
+                        }
+                        // Change password
+                        Column {
+                            visible: securityColumn.hasFile && walletSettingsPage.seedWords.length == 0
+                            width: parent.width
+                            topPadding: 10
+                            spacing: 8
+                            Text {
+                                text: qsTr("Change password")
+                                font.bold: true
+                                color: walletSettingsPage.textColor
+                            }
+                            PasswordField {
+                                id: currentPasswordField
+                                width: 320
+                                placeholderText: qsTr("Current password")
+                                onAccepted: walletSettingsPage.changePassword()
+                            }
+                            PasswordField {
+                                id: newPasswordField
+                                width: 320
+                                placeholderText: qsTr("New password (at least 8 characters)")
+                                onAccepted: walletSettingsPage.changePassword()
+                            }
+                            PasswordField {
+                                id: confirmPasswordField
+                                width: 320
+                                placeholderText: qsTr("New password again")
+                                onAccepted: walletSettingsPage.changePassword()
+                            }
+                            PlainButton {
+                                text: qsTr("Change password")
+                                enabled: !Wallet.transferBusy && currentPasswordField.length > 0 && newPasswordField.length > 0
+                                onClicked: walletSettingsPage.changePassword()
+                            }
+                            Text {
+                                width: parent.width
+                                visible: text != ""
+                                text: walletSettingsPage.passwordMessage
+                                wrapMode: Text.Wrap
+                                color: walletSettingsPage.passwordChanged ? walletSettingsPage.receivedColor : NeroshopComponents.Style.warningColor
+                            }
+                        }
                     }
                 }
             }
-        }    
+        }
     } // root Layout
 }
