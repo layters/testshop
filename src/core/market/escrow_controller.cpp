@@ -180,6 +180,11 @@ std::optional<EscrowController::Row> EscrowController::load(const std::string& r
     return row;
 }
 
+std::string EscrowController::escrow_buyer_key(const std::string& ref) {
+    const auto row = load(ref);
+    return row ? row->keys.value(row->terms.buyer_id, "") : "";
+}
+
 void EscrowController::save(const Row& row) {
     execute("INSERT OR REPLACE INTO escrow_session(order_id, buyer_id, user_id, role, stage, terms, keys, offer, session, state, address, alarm, error, notice, confirm, done, warning, phase) "
         "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18);",
@@ -786,6 +791,15 @@ bool EscrowController::receive(const EscrowEnvelope& e, const std::vector<std::s
         mark_read(keys);
         return true;
     }
+    if(type == "order-shipped-v1" || type == "order-received-v1") {
+        if(!direct) return false;
+        bool consumed = false;
+        // A failed reply or read marker must leave the entire shipment retryable.
+        return transaction([&] {
+            consumed = !usable_key(e.sender_key) || receive_shipping(e, digest);
+            if(consumed) mark_read(keys);
+        }) && consumed;
+    }
     if(type == "direct-address-v1" || type == "direct-receipt-v1") {
         if(!direct || !receive_direct(e, digest)) return false;
         mark_read(keys);
@@ -908,6 +922,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
     if(!factory && !direct) return true;
     if(direct) {
         if(!read_orders(interrupted)) return false;
+        update_shipping();
         have_orders = true;
     }
     const std::string now = std::to_string(clock()), old = std::to_string(clock() - limits.message_ttl);
@@ -1001,6 +1016,7 @@ bool EscrowController::poll(const std::function<bool()>& interrupted) {
         const auto row = row_for(item.envelope.message);
         if(row && !row->finished()) set_error(ref_of(row->terms), "another participant uses a newer version of neroshop, update to go on");
     }
+    if(direct) update_shipping(); // inbox, acknowledgements and live escrow state
     if(!std::exchange(started, true)) hurry(""); // we were away ourselves, and the acknowledgements from then are read now
     deadline = clock() + limits.round_budget;
     ok = flush(interrupted) && ok;
@@ -1049,6 +1065,7 @@ std::optional<EscrowRecord> EscrowController::find(const std::string& ref) {
         const auto live = current->second->status();
         record.status.actions = live.actions;
         record.status.hint = live.hint;
+        record.status.may_ship = live.may_ship && refreshed.count(record.ref) && row->error.empty();
     } else if(record.finished && record.status.phase == "settled" && escrow_text::has_ruling(record.status.state)) {
         record.status.hint = "ruling";
     }

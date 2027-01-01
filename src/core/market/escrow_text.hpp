@@ -11,14 +11,17 @@ namespace escrow_text {
 
 // Closed wallets have no live status. The saved summary is the only outcome available
 // for all three participants, including an observer who never signed the payout.
+inline constexpr char refund[] = " (Refund to the buyer)";
 inline constexpr char ruling_buyer[] = " (Ruling for the buyer)";
 inline constexpr char ruling_seller[] = " (Ruling for the seller)";
+inline constexpr char ship[] = " You can ship.";
+
+inline bool ends_with(const std::string& summary, const std::string& suffix) {
+    return summary.size() >= suffix.size() && summary.compare(summary.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
 
 inline bool has_ruling(const std::string& summary) {
-    const auto ends_with = [&](const std::string& suffix) {
-        return summary.size() >= suffix.size() && summary.compare(summary.size() - suffix.size(), suffix.size(), suffix) == 0;
-    };
-    return ends_with(ruling_buyer) || ends_with(ruling_seller);
+    return ends_with(summary, ruling_buyer) || ends_with(summary, ruling_seller);
 }
 
 // Anything that is not a known code is returned unchanged, unknown codes get a general warning

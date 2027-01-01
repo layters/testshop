@@ -206,14 +206,30 @@ def large_fonts(record):
     cases["orders_photo"] = (ORDERS, {"orders": [
         order(option="Finalize", direct="paid", total="184467.440737095516",
               counterparty_name="Kestrel " + "x"*80, items=[dict(key="tea", quantity=1, name="Tea")])]})
+    cases["orders_ship"] = (ORDERS, {"orders": [
+        order("seller", option="Finalize", direct="paid", content_id="sale", canShip=True)]})
+    cases["orders_shipped"] = (ORDERS, {"orders": [
+        order(option="Finalize", direct="paid", content_id="purchase", canReceive=True,
+              shippingStatus="shipped", tracking="Parcel Post\nAA 1234 5678")]})
+    cases["tracking_dialog"] = cases["orders_ship"]
+    cases["receipt_dialog"] = cases["orders_shipped"]
+    dialogs = {"tracking_dialog": "Mark as shipped", "receipt_dialog": "I received it"}
     cases["checkout"] = (CHECKOUT, {})
     for width, scale, dark, name in product((420, 540), (125, 150), (True, False), cases):
         key = f"{name}_{width}_{scale}_{'dark' if dark else 'light'}"
         path, scenario = cases[name]
         page = Page(path, (width, 640), dark=dark, **scenario)
+        # Measure a modal separately from the page it covers.
+        root = None
+        if name in dialogs:
+            page.click(dialogs[name])
+            root = page.button("Go back").parentItem().parentItem()
+            if name == "tracking_dialog":
+                page.window.activeFocusItem().setProperty("text", "Parcel Post\nAA 1234 5678")
+        items = list(page.items(root))
         # Scaling the whole window would leave the same space for each label.
         # Change the rendered text itself, including labels with fixed pixel sizes.
-        labels = [i for i in page.items() if i.property("text") and i.property("textFormat") is not None]
+        labels = [i for i in items if i.property("text") and i.property("textFormat") is not None]
         for item in labels:
             font = item.property("font")
             if font.pixelSize() > 0:
@@ -226,7 +242,11 @@ def large_fonts(record):
         for item in labels:
             painted = item.property("paintedWidth") or item.property("contentWidth") or 0
             assert painted <= item.width() + 1, (key, item.property("text"), painted, item.width())
-        for group in (labels, page.buttons()):
+        buttons = page.buttons()
+        if root:
+            assert QRectF(0, 0, width, 640).contains(box(root)), key
+            buttons = [b for b in buttons if b in items]
+        for group in (labels, buttons):
             for a, b in combinations(group, 2):
                 assert not box(a).intersects(box(b)), (key, a.property("text"), b.property("text"))
         for card in (i for i in page.items() if i.objectName() == "orderCard"):
@@ -469,7 +489,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
     def markup(name):
         return 'x <img src="http://127.0.0.1:%d/%s">' % (server.server_port if server else 80, name)
-    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address")})
+    sale = dict(order("seller"), **{f: markup("order_" + f) for f in ("id", "status", "created_at", "shipping_address", "tracking")})
     offer = escrow("seller", stage="offered", **{f: markup(f) for f in ("title", "state", "error", "notice", "arbiter_id")})
     page = Page(ORDERS, (1024, 2200), network=network, orders=[sale],
                 escrows=[offer, dict(offer, order_id="alarm", alarm=markup("alarm")),
@@ -479,7 +499,7 @@ def main():
             button.toggle()
             button.toggled.emit()
     wait(400)
-    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "title",
+    for field in ("order_id", "order_status", "order_created_at", "order_shipping_address", "order_tracking", "title",
                   "state", "error", "notice", "arbiter_id", "alarm"):
         assert page.shows(markup(field)), field
     for item in page.items():

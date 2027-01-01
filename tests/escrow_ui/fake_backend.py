@@ -96,6 +96,22 @@ class User(QObject):
     def escrowError(self, order_id):
         return ""
 
+    def _submit_shipping(self, method, content_id, *args):
+        # A successful submit reserves the order before the queued change signal arrives.
+        reason = self._call(method, content_id, *args)
+        if not reason:
+            self.orders = [dict(o, shippingBusy=True) if o.get("content_id") == content_id else o
+                           for o in self.orders]
+        return reason
+
+    @pyqtSlot(str, str, result=str)
+    def markAsShipped(self, content_id, tracking):
+        return self._submit_shipping("markAsShipped", content_id, tracking)
+
+    @pyqtSlot(str, result=str)
+    def confirmReceived(self, content_id):
+        return self._submit_shipping("confirmReceived", content_id)
+
     @pyqtSlot(str, result=str)
     def escrowBackup(self, order_id):
         seed = "restore height 3210000\n" + "0123456789abcdef" * 30
