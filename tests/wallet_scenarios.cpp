@@ -124,6 +124,23 @@ void connectionsTest() {
     }
 }
 
+void retryFirstProbe() {
+    WalletManager m;
+    auto t = openWallet(m);
+    t->offline = true;
+    m.nodeConnect("127.0.0.1", "38089", "test", "example");
+    until([] { return !connections.empty(); });
+    assert(!connections.front() && !m.isConnectedToDaemon());
+    t->offline = false;
+    until([&] { return m.isSynced(); });
+    assert(t->uri == "http://127.0.0.1:38089" && t->user == "test" && t->password == "example");
+    assert(connections == std::vector<bool>({false,true}));
+    const int before = t->probes;
+    until([&] { return t->probes > before; });
+    assert(messages.empty() && !t->broadcasts);
+    finish(m);
+}
+
 void connectionLoss() {
     for (bool throws : {false, true}) {
         WalletManager m;
@@ -137,12 +154,11 @@ void connectionLoss() {
         t->probeError = throws;
         t->offline = true;
         refresh();
-        refresh();
-        tick();
+        until([&] { return !m.isConnectedToDaemon(); });
         assert(!m.isConnectedToDaemon() && !m.isSynced() && !m.isDaemonSynced());
         assert(messages.size() == 1 && !m.getWallet()->session_synced());
+        // No callback or manual reconnect after the drop.
         t->offline = t->probeError = false;
-        refresh();
         until([&] { return m.isSynced(); });
         assert(m.isConnectedToDaemon() && m.isDaemonSynced());
         assert(connections.size() == 1 && messages.size() == 1);
@@ -602,6 +618,7 @@ int main() {
     offlinePage();
     incompleteSnapshot();
     windowClose();
+    retryFirstProbe();
     connectionLoss();
     queuedPaymentOnDisconnect();
     switchDuringSync();

@@ -3,6 +3,7 @@
 #include "../core/wallet/wallet.hpp"
 
 #include <QVariant>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -41,7 +42,7 @@ public:
         if (closing) return generation;
         wallet->cancel_payment = true;
         probe = std::move(next);
-        waitingSince = Clock::now();
+        waitingSince.reset();
         ++generation;
         changed.notify_all();
         return generation;
@@ -199,6 +200,7 @@ private:
         std::lock_guard<std::mutex> lock(mutex);
         if (closing || id != generation) return;
         waitingSince.reset();
+        online = event.kind == Event::Updated;
         wallet->ready = event.synced;
         events.push_back(std::move(event));
         if (!wallet->ready) cancelQueuedPayment();
@@ -214,12 +216,18 @@ private:
     // Drive sync here instead of starting a second library thread. Only the
     // worker waits for the backend. Never wait for it under the command mutex.
     void run() {
+        using namespace std::chrono;
+        Probe endpoint;
+        auto nextSync = Clock::time_point::max();
+        auto backoff = seconds(5);
+        bool announced = false;
         std::unique_lock<std::mutex> lock(mutex);
         while (true) {
-            auto requested = [&] { return closing || probe || payment || dirty; };
-            if (online) changed.wait_for(lock, std::chrono::seconds(5), requested);
-            else changed.wait(lock, [&] { return closing || probe; });
-            if (closing || probe) {
+            auto requested = [&] { return closing || probe || (online && (payment || dirty)); };
+            if (endpoint) changed.wait_until(lock, nextSync, requested);
+            else changed.wait(lock, requested);
+            const bool first = bool(probe);
+            if (closing || first) {
                 wallet->ready = online = false;
                 cancelQueuedPayment();
                 if (id) {
@@ -232,22 +240,27 @@ private:
                 wallet->cancel_payment = false;
                 id = generation;
                 needHistory = true;
+                endpoint = std::exchange(probe, {});
+                backoff = seconds(5);
+                announced = false;
+                nextSync = Clock::now();
             }
-            auto attempt = std::exchange(probe, {});
+            const bool attempt = !online;
             auto send = std::exchange(payment, {});
             paying = bool(send);
-            const bool sync = attempt || (!dirty && !send);
+            const bool sync = attempt || (!send && Clock::now() >= nextSync);
             needHistory = needHistory || dirty || paying;
             dirty = false;
-            if (!attempt && !send) waitingSince = Clock::now();
+            if (!send) waitingSince = Clock::now();
             lock.unlock();
             {
                 std::lock_guard<std::mutex> access(wallet->backend_mutex);
                 if (attempt && !wallet->cancel_payment) {
-                    on_sync_progress(0, 0, 0, 0, "");
-                    try { online = attempt(*wallet); } catch (...) { online = false; }
-                    post({online ? Event::Connected : Event::Offline, id});
-                    attempt = {};
+                    if (first) on_sync_progress(0, 0, 0, 0, "");
+                    try { online = endpoint(*wallet); } catch (...) { online = false; }
+                    if (first || (online && !announced))
+                        post({online ? Event::Connected : Event::Offline, id});
+                    announced = announced || online;
                 }
                 if (send) {
                     wallet->payment_result = PaymentResult::NotSent;
@@ -259,6 +272,14 @@ private:
                 if (online && !wallet->cancel_payment) update(sync);
             }
             lock.lock();
+            // Retry only the endpoint. A send is consumed once, even on disconnect.
+            if (!online) {
+                nextSync = Clock::now() + backoff;
+                backoff = std::min(backoff * 2, seconds(30));
+            } else if (sync) {
+                nextSync = Clock::now() + seconds(5);
+                backoff = seconds(5);
+            }
         }
         lock.unlock();
         if (!retained) {
