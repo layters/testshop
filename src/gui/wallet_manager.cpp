@@ -359,7 +359,7 @@ QVariantMap neroshop::WalletManager::revealSeed(const QString& password) const {
     }
     try {
         const QStringList words = QString::fromStdString(_wallet->get_seed()).split(' ');
-        if(!words.isEmpty()) return {{"words", words}};
+        if(words.size() > 1) return {{"words", words}}; // an empty seed still gives one empty word
     } catch(const std::exception& e) { neroshop::log_error("{}", e.what()); }
     return {{"error", tr("This wallet has no seed phrase. It is view-only or was restored from keys")}};
 }
