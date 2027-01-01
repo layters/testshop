@@ -86,6 +86,8 @@ public:
     // What the seller set for incoming orders: { "order id@customer id": status }. Kept on this computer
     Q_INVOKABLE QVariantMap getSaleStatuses() const;
     Q_INVOKABLE bool setSaleStatus(const QString& order_ref, const QString& status);
+    Q_INVOKABLE QString markAsShipped(const QString& content_id, const QString& tracking);
+    Q_INVOKABLE QString confirmReceived(const QString& content_id);
     Q_INVOKABLE QString escrowOpen(const QString& order_id);
     Q_INVOKABLE QString escrowAccept(const QString& order_id);
     Q_INVOKABLE QString escrowDecline(const QString& order_id);

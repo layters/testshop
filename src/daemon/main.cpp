@@ -168,8 +168,7 @@ void ipc_server(Node& node) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
-        struct pollfd pfd = { server.get_socket(), POLLIN, 0 };
-        if (::poll(&pfd, 1, 500) <= 0 || !server.accept()) continue;
+        if (sockets::wait(server.get_socket(), POLLIN, 500) <= 0 || !server.accept()) continue;
         had_client = true;
         ++connections;
         std::thread([&node, &connections, client = server.take_client()]() mutable {

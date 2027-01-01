@@ -366,7 +366,17 @@ QVariantList neroshop::UserManager::getOrders() const {
             QVariantMap object;
             object.insert("id", QString::fromStdString(order.at("id").get<std::string>()));
             object.insert("role", role);
-            object.insert("content_id", QString::fromStdString(escrow_hash(view.value)));
+            const auto& content_id = view.content_id;
+            object.insert("content_id", QString::fromStdString(content_id));
+            object.insert("shippingStatus", QString::fromStdString(view.shipping_status));
+            object.insert("tracking", QString::fromStdString(view.tracking));
+            object.insert("canShip", view.can_ship);
+            object.insert("canReceive", view.can_receive);
+            object.insert("shippingPending", view.shipping_pending);
+            object.insert("shippingBusy", snapshot.pending.count(content_id) > 0);
+            const auto error = snapshot.errors.find(content_id);
+            object.insert("shippingError", error == snapshot.errors.end() ? QString()
+                : QString::fromStdString(escrow_text::explain(error->second)));
             // The buyer wrote the status. It never changes afterwards, so to the seller an order that says "Paid" is just new
             object.insert("status", role == "seller" ? QString("New") : QString::fromStdString(order.at("status").get<std::string>()));
             object.insert("created_at", QString::fromStdString(order.at("created_at").get<std::string>()));
@@ -560,7 +570,11 @@ QVariantList neroshop::UserManager::getEscrows() const {
         object.insert("refund_amount", receives(EscrowPath::Refund, EscrowRole::Buyer));
         object.insert("ruling_amount", receives(EscrowPath::Ruling, EscrowRole::Buyer)); // the same for the seller
         object.insert("stage", QString::fromStdString(record.stage));
-        object.insert("state", QString::fromStdString(record.status.state));
+        // The card derives its shipping instruction from the live permission
+        // and the shipment, so a saved summary must not tell it to ship twice.
+        auto state = record.status.state;
+        if(escrow_text::ends_with(state, escrow_text::ship)) state.resize(state.size() - (sizeof(escrow_text::ship) - 1));
+        object.insert("state", QString::fromStdString(state));
         object.insert("address", QString::fromStdString(record.status.address));
         object.insert("alarm", QString::fromStdString(escrow_text::explain(record.status.alarm)));
         object.insert("error", QString::fromStdString(escrow_text::explain(error != snapshot.errors.end() ? error->second : record.error)));
@@ -572,6 +586,7 @@ QVariantList neroshop::UserManager::getEscrows() const {
         for(const auto& action : record.status.actions) actions.append(QString::fromStdString(action));
         object.insert("actions", actions);
         object.insert("finished", record.finished);
+        object.insert("refunded", record.finished && record.status.phase == "settled" && escrow_text::ends_with(record.status.state, escrow_text::refund));
         object.insert("pending", snapshot.pending.count(record.ref) > 0);
         list.append(object);
     }
@@ -594,6 +609,22 @@ QString neroshop::UserManager::submitEscrow(const QString& order_id, EscrowWorke
     return escrow_worker->submit(order_id.toStdString(), std::move(action)) ? "" : "Still working on your last action. Wait a moment.";
 }
 //----------------------------------------------------------------
+QString neroshop::UserManager::markAsShipped(const QString& content_id, const QString& tracking) {
+    if (!escrow_worker) return "Orders are unavailable. Sign in again.";
+    const auto id = content_id.toStdString();
+    return escrow_worker->submit(id, [id, text = tracking.toStdString()](EscrowController& controller) {
+        return controller.mark_as_shipped(id, text);
+    }) ? "" : "Wait for the previous update to finish.";
+}
+
+QString neroshop::UserManager::confirmReceived(const QString& content_id) {
+    if (!escrow_worker) return "Orders are unavailable. Sign in again.";
+    const auto id = content_id.toStdString();
+    return escrow_worker->submit(id, [id](EscrowController& controller) {
+        return controller.confirm_received(id);
+    }) ? "" : "Wait for the previous update to finish.";
+}
+
 QString neroshop::UserManager::escrowOpen(const QString& order_id) {
     if (!_user) return "You are not logged in. Log in and try again.";
     // Purchases are stored locally, so this does not touch the network

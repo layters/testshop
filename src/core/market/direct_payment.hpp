@@ -40,6 +40,11 @@ struct OrderView : OrderValue {
     bool signed_order = false;
     std::string direct, address;
     uint64_t received = 0, extra = 0, locked = 0;
+    std::string content_id; // exact order displayed on the card
+    std::string escrow_ref; // a shipment and escrow actions share this reference
+    std::string order_hash; // canonical signed order, empty for ambiguous or ineligible orders
+    std::string shipping_status, tracking;
+    bool can_ship = false, can_receive = false, shipping_pending = false;
 };
 
 }
