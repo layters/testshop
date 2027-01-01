@@ -25,7 +25,6 @@ class WalletManager : public QObject, public monero_wallet_listener
     Q_PROPERTY(bool opened READ isOpened NOTIFY isOpenedChanged);
     Q_PROPERTY(double balanceLocked READ getBalanceLocked NOTIFY balanceChanged);
     Q_PROPERTY(double balanceUnlocked READ getBalanceUnlocked NOTIFY balanceChanged);
-    Q_PROPERTY(QVariantList transfers READ getTransfers NOTIFY transfersChanged);
     Q_PROPERTY(bool transferBusy READ isTransferBusy NOTIFY transferBusyChanged);
     //Q_PROPERTY(<type> <variable_name> READ <get_function_name> NOTIFY)
 public:
@@ -74,7 +73,7 @@ public:
     Q_INVOKABLE double getBalanceUnlocked() const;
     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index) const;
     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index, unsigned int subaddress_index) const;
-    Q_INVOKABLE QVariantList getTransfers() const;
+    Q_INVOKABLE void loadTransfers(bool quick = false); // the history comes with transfersLoaded
     Q_INVOKABLE neroshop::Wallet * getWallet() const;
     bool isTransferBusy() const;
     
@@ -107,6 +106,8 @@ signals:
     void balanceChanged();
     void transfersChanged();
     void transferBusyChanged();
+    void transfersLoaded(const QVariantList& transfers, bool connected);
+    void transfersLoadFailed();
     void transferPrepared(const QVariantMap& details); // {recipients: [{address, amount}], amount, fee, total, count}
     void transferSent(const QString& tx_ids);
     void transferFailed(const QString& message);
@@ -116,6 +117,9 @@ private:
     std::vector<std::shared_ptr<monero::monero_tx_wallet>> _pending_txs;
     unsigned int _transfer_generation = 0;
     bool _transfer_busy = false;
+    std::future<void> _history_job; // reads the history, away from the window
+    bool _history_busy = false, _history_again = false;
+    unsigned int _history_generation = 0;
     std::future<void> _transfer_job; // declared after _wallet so that it is waited for first
     void dropTransfer();
     void setTransferBusy(bool busy);

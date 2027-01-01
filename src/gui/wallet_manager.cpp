@@ -146,6 +146,9 @@ void neroshop::WalletManager::setTransferBusy(bool busy) {
 // Waits for a running transfer and forgets the unconfirmed one. Called before the wallet changes
 void neroshop::WalletManager::dropTransfer() {
     if(_transfer_job.valid()) _transfer_job.wait();
+    if(_history_job.valid()) _history_job.wait();
+    ++_history_generation;
+    _history_busy = _history_again = false;
     ++_transfer_generation;
     freeTxs(_pending_txs);
     setTransferBusy(false);
@@ -157,36 +160,41 @@ void neroshop::WalletManager::prepareTransfer(const QVariantList &recipients) {
     const unsigned int generation = ++_transfer_generation;
     monero_wallet_full * wallet = _wallet->get_monero_wallet();
     if(!wallet) { emit transferFailed(tr("No wallet is open")); return; }
-    if(!wallet->is_synced()) { emit transferFailed(tr("The wallet must be fully synced with the daemon")); return; }
-
     monero_tx_config config;
     config.m_account_index = 0;
     config.m_relay = false;
     QVariantList shown;
     uint64_t total = 0;
-    for(int i = 0; i < recipients.size(); i++) {
-        const QVariantMap recipient = recipients[i].toMap();
-        const QString address = recipient["address"].toString().trimmed();
-        uint64_t amount = 0;
-        // Never skip a recipient: one bad entry stops the whole transfer
-        if(!monero_utils::is_valid_address(address.toStdString(), wallet->get_network_type())) {
-            emit transferFailed(tr("Recipient %1: this is not a valid address for this network").arg(i + 1)); return;
+    bool sweep = false;
+    try {
+        if(!wallet->is_synced()) { emit transferFailed(tr("The wallet must be fully synced with the daemon")); return; }
+
+        for(int i = 0; i < recipients.size(); i++) {
+            const QVariantMap recipient = recipients[i].toMap();
+            const QString address = recipient["address"].toString().trimmed();
+            uint64_t amount = 0;
+            // Never skip a recipient: one bad entry stops the whole transfer
+            if(!monero_utils::is_valid_address(address.toStdString(), wallet->get_network_type())) {
+                emit transferFailed(tr("Recipient %1: this is not a valid address for this network").arg(i + 1)); return;
+            }
+            if(!piconeroFromString(recipient["amount"].toString(), amount) || amount == 0 || amount > UINT64_MAX - total) {
+                emit transferFailed(tr("Recipient %1: enter an amount above zero with at most 12 decimals").arg(i + 1)); return;
+            }
+            total += amount;
+            config.m_destinations.push_back(std::make_shared<monero_destination>(address.toStdString(), amount));
+            shown.append(QVariantMap{{"address", address}, {"amount", piconeroToString(amount)}});
         }
-        if(!piconeroFromString(recipient["amount"].toString(), amount) || amount == 0 || amount > UINT64_MAX - total) {
-            emit transferFailed(tr("Recipient %1: enter an amount above zero with at most 12 decimals").arg(i + 1)); return;
+        if(shown.isEmpty()) { emit transferFailed(tr("There is no recipient")); return; }
+        const uint64_t unlocked = wallet->get_unlocked_balance(0);
+        if(total > unlocked) { emit transferFailed(tr("The unlocked balance is not enough")); return; }
+        // The whole balance: sweep, so that the fee is taken out of the amount
+        sweep = (shown.size() == 1 && total == unlocked);
+        if(sweep) {
+            config.m_address = config.m_destinations[0]->m_address;
+            config.m_destinations.clear();
         }
-        total += amount;
-        config.m_destinations.push_back(std::make_shared<monero_destination>(address.toStdString(), amount));
-        shown.append(QVariantMap{{"address", address}, {"amount", piconeroToString(amount)}});
-    }
-    if(shown.isEmpty()) { emit transferFailed(tr("There is no recipient")); return; }
-    const uint64_t unlocked = wallet->get_unlocked_balance(0);
-    if(total > unlocked) { emit transferFailed(tr("The unlocked balance is not enough")); return; }
-    // The whole balance: sweep, so that the fee is taken out of the amount
-    const bool sweep = (shown.size() == 1 && total == unlocked);
-    if(sweep) {
-        config.m_address = config.m_destinations[0]->m_address;
-        config.m_destinations.clear();
+    } catch(const std::exception& e) {
+        emit transferFailed(QString::fromStdString(e.what())); return;
     }
 
     setTransferBusy(true);
@@ -206,8 +214,13 @@ void neroshop::WalletManager::prepareTransfer(const QVariantList &recipients) {
             if(!error.isEmpty()) { emit transferFailed(error); return; }
             uint64_t fee = 0, sent = 0;
             for(const auto& tx : txs) {
-                fee += tx->m_fee.get();
-                for(const auto& destination : tx->m_outgoing_transfer->m_destinations) sent += destination->m_amount.get();
+                bool complete = tx && tx->m_fee && tx->m_outgoing_transfer;
+                if(complete) for(const auto& destination : tx->m_outgoing_transfer->m_destinations) {
+                    if(destination->m_amount) sent += *destination->m_amount;
+                    else complete = false;
+                }
+                if(!complete) { emit transferFailed(tr("The created transaction could not be checked. Nothing was sent")); return; }
+                fee += *tx->m_fee;
             }
             QVariantList list = shown;
             if(sweep) {
@@ -264,7 +277,10 @@ void neroshop::WalletManager::cancelTransfer() {
 
 QString neroshop::WalletManager::getSpendableBalanceText() const {
     monero_wallet_full * wallet = _wallet->get_monero_wallet();
-    return wallet ? piconeroToString(wallet->get_unlocked_balance(0)) : QString();
+    try {
+        if(wallet) return piconeroToString(wallet->get_unlocked_balance(0));
+    } catch(const std::exception& e) { neroshop::log_error("{}", e.what()); }
+    return QString();
 }
 
 // Addresses the app has labelled for an order or an escrow payout start with this
@@ -276,23 +292,26 @@ QVariantList neroshop::WalletManager::getSubaddresses() const {
     QVariantList list;
     monero_wallet_full * wallet = _wallet->get_monero_wallet();
     if(!wallet) return list;
-    for(const auto& subaddress : wallet->get_subaddresses(0, {})) {
-        const std::string label = subaddress.m_label ? *subaddress.m_label : "";
-        list.append(QVariantMap{{"index", subaddress.m_index.get()},
-            {"address", QString::fromStdString(subaddress.m_address.get())},
-            {"label", QString::fromStdString(label)},
-            {"used", subaddress.m_is_used && *subaddress.m_is_used},
-            {"order", isOrderLabel(label)}});
-    }
+    try {
+        for(const auto& subaddress : wallet->get_subaddresses(0, {})) {
+            if(!subaddress.m_index || !subaddress.m_address) continue;
+            const std::string label = subaddress.m_label ? *subaddress.m_label : "";
+            list.append(QVariantMap{{"index", *subaddress.m_index},
+                {"address", QString::fromStdString(*subaddress.m_address)},
+                {"label", QString::fromStdString(label)},
+                {"used", subaddress.m_is_used && *subaddress.m_is_used},
+                {"order", isOrderLabel(label)}});
+        }
+    } catch(const std::exception& e) { neroshop::log_error("{}", e.what()); }
     return list;
 }
 
 QVariantMap neroshop::WalletManager::addSubaddress() {
     monero_wallet_full * wallet = _wallet->get_monero_wallet();
     if(!wallet) return {{"error", tr("No wallet is open")}};
-    // an unsynced wallet can hand out an address that already received money
-    if(!wallet->is_synced()) return {{"error", tr("The wallet must be fully synced with the daemon")}};
     try {
+        // an unsynced wallet can hand out an address that already received money
+        if(!wallet->is_synced()) return {{"error", tr("The wallet must be fully synced with the daemon")}};
         // Direct order payments stop after a long run of unused addresses, so don't let it grow
         int unused = 0;
         for(const auto& subaddress : wallet->get_subaddresses(0, {})) {
@@ -473,14 +492,11 @@ double neroshop::WalletManager::getBalanceUnlocked(unsigned int account_index, u
 
 
 // Newest first. A field the wallet does not know stays empty
-QVariantList neroshop::WalletManager::getTransfers() const {
-    if (!_wallet.get()) throw std::runtime_error("neroshop::Wallet is not initialized");
-    QVariantList transfers_list;
-    monero_wallet_full * wallet = _wallet->get_monero_wallet();
-    if (!wallet) return transfers_list;
+using HistoryRows = std::vector<std::pair<std::pair<uint64_t, uint64_t>, QVariantMap>>; // {height, time}, row
 
-    const auto transfers = wallet->get_transfers(monero_transfer_query());
-    std::vector<std::pair<std::pair<uint64_t, uint64_t>, QVariantMap>> rows; // {height, time}, row
+// Adds the transfers that meet the query. Only a query that includes incoming pool payments asks the node
+static void readTransfers(monero_wallet_full * wallet, const monero_transfer_query& query, HistoryRows& rows) {
+    const auto transfers = wallet->get_transfers(query);
     std::set<std::shared_ptr<monero_tx_wallet>> txs;
     for (const auto& transfer : transfers) {
         const auto tx = transfer->m_tx;
@@ -529,10 +545,81 @@ QVariantList neroshop::WalletManager::getTransfers() const {
         rows.push_back({{confirmed ? height : UINT64_MAX, timestamp}, row});
     }
     for (const auto& tx : txs) monero_utils::free(std::static_pointer_cast<monero_tx>(tx));
+}
 
+static QVariantList sortedRows(HistoryRows rows) {
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& row : rows) transfers_list.append(row.second);
-    return transfers_list;
+    QVariantList list;
+    for (const auto& row : rows) list.append(row.second);
+    return list;
+}
+
+// What the wallet file knows: everything sent from this wallet, and the payments that are in a block
+static HistoryRows readStoredTransfers(monero_wallet_full * wallet) {
+    HistoryRows rows;
+    monero_transfer_query sent;
+    sent.m_is_incoming = false;
+    readTransfers(wallet, sent, rows);
+
+    const auto received = std::make_shared<monero_transfer_query>();
+    received->m_is_incoming = true;
+    received->m_tx_query = std::make_shared<monero_tx_query>();
+    received->m_tx_query->m_is_confirmed = true;
+    received->m_tx_query->m_transfer_query = received;
+    readTransfers(wallet, *received, rows);
+    monero_utils::free(std::static_pointer_cast<monero_tx>(received->m_tx_query));
+    return rows;
+}
+
+// Payments to this wallet that are not in a block yet
+static void readPoolTransfers(monero_wallet_full * wallet, HistoryRows& rows) {
+    const auto query = std::make_shared<monero_transfer_query>();
+    query->m_is_incoming = true;
+    query->m_tx_query = std::make_shared<monero_tx_query>();
+    query->m_tx_query->m_in_tx_pool = true;
+    query->m_tx_query->m_transfer_query = query;
+    readTransfers(wallet, *query, rows);
+    monero_utils::free(std::static_pointer_cast<monero_tx>(query->m_tx_query));
+}
+
+// The node may be slow or gone, so this runs in the background. "quick" hands over the stored history first
+void neroshop::WalletManager::loadTransfers(bool quick) {
+    monero_wallet_full * wallet = _wallet->get_monero_wallet();
+    if(!wallet) { emit transfersLoaded(QVariantList(), false); return; }
+    if(_history_busy) { _history_again = true; return; }
+    _history_busy = true;
+    const unsigned int generation = _history_generation;
+    _history_job = std::async(std::launch::async, [this, wallet, generation, quick]() {
+        // hands a result over to the window's thread
+        auto deliver = [this, generation](const QVariantList& list, bool connected, bool failed, bool done) {
+            QMetaObject::invokeMethod(this, [this, generation, list, connected, failed, done]() {
+                if(generation != _history_generation) return; // another wallet by now
+                if(done) _history_busy = false;
+                if(failed) emit transfersLoadFailed();
+                else emit transfersLoaded(list, connected);
+                if(done && _history_again) { _history_again = false; loadTransfers(); }
+            }, Qt::QueuedConnection);
+        };
+        HistoryRows rows;
+        try {
+            rows = readStoredTransfers(wallet);
+        } catch(const std::exception& e) {
+            neroshop::log_error("{}", e.what());
+            deliver(QVariantList(), false, true, true); return;
+        }
+        // not known yet whether there is a node, so the window is told that there is one
+        if(quick && !rows.empty()) deliver(sortedRows(rows), true, false, false);
+        bool connected = false;
+        try {
+            if(wallet->is_connected_to_daemon()) {
+                readPoolTransfers(wallet, rows);
+                connected = true;
+            }
+        } catch(const std::exception& e) {
+            neroshop::log_error("{}", e.what());
+        }
+        deliver(sortedRows(rows), connected, false, true);
+    });
 }
 
 

@@ -27,6 +27,7 @@ Page {
 
     // History
     property var transfers: []
+    property string historyState: "loading" // loading, ok, offline, failed
     property string transfersJson: ""
     property int txFilter: 0 // all, received, sent
     readonly property var shownTransfers: txFilter == 0 ? transfers : transfers.filter(function(tx) { return tx.is_incoming === (txFilter == 1) })
@@ -40,7 +41,11 @@ Page {
     readonly property var selectedAddress: subaddresses.filter(function(a) { return a.index === selectedIndex })[0] || null
 
     function loadTransfers() {
-        const list = Wallet.opened ? Wallet.getTransfers() : []
+        if (Wallet.opened) Wallet.loadTransfers(transfersJson === "")
+        else showTransfers([], false)
+    }
+    function showTransfers(list, connected) {
+        historyState = connected ? "ok" : "offline"
         const json = JSON.stringify(list)
         if (json === transfersJson) return
         const position = txList.contentY - txList.originY
@@ -91,11 +96,16 @@ Page {
     Connections {
         target: Wallet
         function onTransfersChanged() { reloadTimer.start() }
+        function onTransfersLoaded(list, connected) { walletSettingsPage.showTransfers(list, connected) }
+        function onTransfersLoadFailed() { walletSettingsPage.historyState = "failed" } // the last list stays
         function onBalanceChanged() { reloadTimer.start() }
         function onIsOpenedChanged() {
             reviewDialog.close()
             walletSettingsPage.expanded = ({})
             walletSettingsPage.selectedIndex = 0
+            walletSettingsPage.transfersJson = ""
+            walletSettingsPage.transfers = []
+            walletSettingsPage.historyState = "loading"
             walletSettingsPage.reload()
         }
         function onTransferPrepared(details) {
@@ -339,6 +349,13 @@ Page {
                             visible: Wallet.opened
                         }
                     }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: Wallet.opened && txList.count > 0 && (walletSettingsPage.historyState == "offline" || walletSettingsPage.historyState == "failed")
+                        text: walletSettingsPage.historyState == "failed" ? qsTr("The history could not be updated") : qsTr("Not connected to a node. New payments are not shown")
+                        wrapMode: Text.Wrap
+                        color: walletSettingsPage.secondaryTextColor
+                    }
                     ListView {
                         id: txList
                         Layout.fillWidth: true
@@ -354,7 +371,7 @@ Page {
                         Text {
                             anchors.centerIn: parent
                             visible: txList.count == 0
-                            text: !Wallet.opened ? qsTr("No wallet is open") : walletSettingsPage.txFilter == 1 ? qsTr("Nothing received yet") : walletSettingsPage.txFilter == 2 ? qsTr("Nothing sent yet") : qsTr("No transactions yet")
+                            text: !Wallet.opened ? qsTr("No wallet is open") : walletSettingsPage.historyState == "loading" ? qsTr("Loading\u2026") : walletSettingsPage.historyState == "failed" ? qsTr("The history could not be read") : walletSettingsPage.historyState == "offline" ? qsTr("Not connected to a node") : walletSettingsPage.txFilter == 1 ? qsTr("Nothing received yet") : walletSettingsPage.txFilter == 2 ? qsTr("Nothing sent yet") : qsTr("No transactions yet")
                             color: walletSettingsPage.secondaryTextColor
                         }
                         delegate: Rectangle {
@@ -516,7 +533,7 @@ Page {
                         spacing: 15 // spacing between each item inside the column
                         ListModel {
                             id: recipientModel
-                            ListElement {}
+                            Component.onCompleted: append({}) // one empty recipient
                         }
                         Repeater {
                             id: recipientRepeater
