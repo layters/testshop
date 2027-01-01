@@ -58,6 +58,15 @@ Popup {
     property int lastUsedListingSorting: 0
     
     property bool manualConnection: false
+    property bool pendingRemoteSync: false
+    onManualConnectionChanged: if (manualConnection) pendingRemoteSync = false
+    onMoneroDaemonAutoSyncChanged: if (!moneroDaemonAutoSync) pendingRemoteSync = false
+    onMoneroNodeTypeChanged: pendingRemoteSync = false
+
+    function resumeRemoteSync() {
+        if (pendingRemoteSync && moneroDaemonAutoSync && moneroNodeType === 0)
+            connectRemoteNode(true)
+    }
 
     function nodeAddress(host, port) {
         // Keep the scheme and bracketed IPv6 host together. Reject inline logins.
@@ -85,21 +94,28 @@ Popup {
         const custom = !automatic && moneroNodeIPField.text.length > 0
         const address = custom ? nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
                                : nodeAddress(moneroRemoteNodeList.selectedNode, "")
-        if (!address || (automatic && lastSelectedNode && nodeKey(lastSelectedNode) !== nodeKey(address))) {
+        // The login timer can fire before the directory or the saved row arrives.
+        pendingRemoteSync = automatic && (!address || (!!lastSelectedNode && nodeKey(lastSelectedNode) !== nodeKey(address)))
+        if (pendingRemoteSync) return
+        if (!address) {
             messageBox.text = qsTr("Choose a remote node or enter a valid address and port.")
             messageBox.open()
             return
         }
         if (!automatic) manualConnection = true
         const split = address.lastIndexOf(":")
-        const useLogin = remoteLogin.loginNode === address && remoteLogin.node === address
+        const useLogin = nodeKey(remoteLogin.loginNode) === nodeKey(address) &&
+                         nodeKey(remoteLogin.node) === nodeKey(address)
         Wallet.nodeConnect(address.slice(0, split), address.slice(split + 1),
                            useLogin ? remoteUsername.text : "", useLogin ? remotePassword.text : "")
     }
 
     Connections {
         target: Wallet
-        function onIsOpenedChanged() { settingsDialog.manualConnection = false }
+        function onIsOpenedChanged() {
+            settingsDialog.manualConnection = false
+            settingsDialog.pendingRemoteSync = false
+        }
     }
 
     function resetScrollBar() {
@@ -1142,6 +1158,8 @@ Item {
 
                 NeroshopComponents.NodeList {
                     id: moneroRemoteNodeList
+                    // Let the selection handler finish saving the address first.
+                    onSelectedNodeChanged: if (selectedNode) Qt.callLater(settingsDialog.resumeRemoteSync)
                     anchors.fill: parent
                 }
             }
@@ -1232,6 +1250,9 @@ Item {
                         : settingsDialog.nodeAddress(moneroRemoteNodeList.selectedNode, "")
                     property string loginNode: ""
                     onNodeChanged: {
+                        // A directory update can temporarily hide the saved row.
+                        const key = settingsDialog.nodeKey(node || (!moneroNodeIPField.text ? settingsDialog.lastSelectedNode : ""))
+                        if (key && key === settingsDialog.nodeKey(loginNode)) return
                         loginNode = ""
                         if (remoteUsername) remoteUsername.clear()
                         if (remotePassword) remotePassword.clear()

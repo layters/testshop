@@ -77,7 +77,16 @@ ctx.save()
 assert.ok(writes.length > 1)
 assert.doesNotMatch(JSON.stringify(writes), /example|local-pass|local-user/)
 ctx.remoteUsername.clear = ctx.remotePassword.clear = function () { this.text = '' }
-vm.runInContext(settings.match(/onNodeChanged: \{([^}]+)\}/)[1], ctx)
+function changeNode(node) {
+    ctx.node = node
+    ctx.loginNode = ctx.remoteLogin.loginNode
+    vm.runInContext('(function(){' + settings.match(/onNodeChanged: \{([^}]+)\}/)[1] + '})()', ctx)
+}
+ctx.moneroNodeIPField.text = ''
+changeNode('')
+changeNode(saved)
+assert.equal(ctx.remotePassword.text, 'example')
+changeNode('http://127.0.0.1:38081')
 assert.equal(ctx.remoteUsername.text + ctx.remotePassword.text, '')
 ctx.manualConnection = false
 ctx.moneroNodeType = 1

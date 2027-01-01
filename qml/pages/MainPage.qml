@@ -24,7 +24,10 @@ Page {
     }
     Connections {
         target: Wallet
-        function onWalletChanged() { walletSeedRepeater.model = null }
+        function onWalletChanged() {
+            syncDelayTimer.stop()
+            walletSeedRepeater.model = null
+        }
     }
     Timer {
         id: syncDelayTimer
