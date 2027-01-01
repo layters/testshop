@@ -282,7 +282,8 @@ void neroshop::ProxyManager::watchTorLog()
     if (m_watchingTorLog)
         return;
 
-    if (!QFile::exists(torLogPath)) {
+    QFile file(torLogPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         // If tor log does not exist yet, retry in one second
         QTimer::singleShot(1000, this, &ProxyManager::watchTorLog); // one-time timer
         return;
@@ -298,6 +299,19 @@ void neroshop::ProxyManager::watchTorLog()
                 this,
                 &ProxyManager::onTorLogChanged);
     }
+
+    // Replay only the latest bootstrap line from the current session.
+    QString lastBootstrap;
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine());
+        if (line.contains("opening log file") || line.contains("opening new log file"))
+            lastBootstrap.clear();
+        else if (line.contains("Bootstrapped"))
+            lastBootstrap = line;
+    }
+    torLogPosition = file.pos();
+    if (!lastBootstrap.isEmpty() && isTorRunning())
+        parseTorLine(lastBootstrap);
 }
 
 void neroshop::ProxyManager::parseTorLine(const QString& line)
@@ -409,7 +423,8 @@ void neroshop::ProxyManager::stopTorDaemon() {
 }
 
 void neroshop::ProxyManager::waitTorDaemon() {
-    watchTorLog();
+    // Let QML finish connecting to torReady.
+    QTimer::singleShot(0, this, &ProxyManager::watchTorLog);
 }
 
 void neroshop::ProxyManager::setExternalProcess(bool externalProcess) {
