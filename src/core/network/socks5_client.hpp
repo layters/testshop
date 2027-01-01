@@ -5,9 +5,7 @@
 
 #include <cstddef>
 #include <cstdint> // uint16_t
-#if defined(__gnu_linux__)
-#include <sys/types.h> // ssize_t
-#endif
+#include "socket_compat.hpp"
 #include <memory> // std::unique_ptr
 #include <string>
 #include <atomic>
@@ -30,13 +28,13 @@ public:
     void connect(const char* dest_host, uint16_t dest_port, const std::function<bool()>& stop = {});
     ssize_t send(const void* buf, size_t len, int flags = 0, const std::function<bool()>& stop = {});
     ssize_t recv(void* buf, size_t len, int flags = 0);
-    void adopt_socket(int fd); // ???
+    void adopt_socket(sockets::Handle fd); // ???
     void close();
     void retire(); // Fails current and later sends. The last owner closes the socket
     
     void set_tor_manager(std::shared_ptr<neroshop::TorManager> tor_manager);
     
-    int get_socket() const noexcept;
+    sockets::Handle get_socket() const noexcept;
     uint16_t get_socks_port() const noexcept;
     int get_tor_progress() const noexcept;
     std::string get_tor_address() const noexcept;
@@ -51,7 +49,7 @@ private:
     uint16_t reserve_available_port(uint16_t preferred_port);
     std::string socks_host_;
     uint16_t socks_port_;
-    int sockfd_ = -1;
+    sockets::Handle sockfd_ = -1;
     std::shared_ptr<neroshop::TorManager> tor_manager;
     uint16_t port_ = 0; // Client P2P port / HiddenServicePort (not SocksPort)
     std::atomic<bool> connected_{false};

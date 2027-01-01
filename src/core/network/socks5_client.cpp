@@ -2,14 +2,6 @@
 
 #include "tor_manager.hpp"
 #include "../tools/logger.hpp"
-
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#include <fcntl.h>      // fcntl, F_GETFL, F_SETFL, O_NONBLOCK
-#include <poll.h>       // poll, pollfd, POLLOUT
-#include <errno.h>      // errno
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -58,11 +50,11 @@ Socks5Client::~Socks5Client() {
 bool Socks5Client::socks5_handshake(const char* dest_host, uint16_t dest_port) {
     // 1. Send greeting (no authentication)
     unsigned char greeting[3] = {0x05, 0x01, 0x00}; // SOCKS5, 1 method, no auth
-    if (::send(sockfd_, greeting, 3, 0) != 3) return false;
+    if (sockets::send(sockfd_, greeting, 3, 0) != 3) return false;
 
     // 2. Receive method selection
     unsigned char method_select[2];
-    if (::recv(sockfd_, method_select, 2, 0) != 2) return false;
+    if (sockets::recv(sockfd_, method_select, 2, 0) != 2) return false;
     if (method_select[1] != 0x00) { // 0x00 = no auth
         std::cerr << "SOCKS5 proxy requires unsupported auth method\n";
         return false;
@@ -83,7 +75,7 @@ bool Socks5Client::socks5_handshake(const char* dest_host, uint16_t dest_port) {
     req[5 + host_len] = (dest_port >> 8) & 0xFF; // port high byte
     req[6 + host_len] = dest_port & 0xFF;        // port low byte
 
-    if (::send(sockfd_, req, req_len, 0) != (ssize_t)req_len) {
+    if (sockets::send(sockfd_, req, req_len, 0) != (ssize_t)req_len) {
         delete[] req;
         return false;
     }
@@ -92,7 +84,7 @@ bool Socks5Client::socks5_handshake(const char* dest_host, uint16_t dest_port) {
     // 4. Receive server response
     // Response: VER(1), REP(1), RSV(1), ATYP(1), BND.ADDR, BND.PORT
     unsigned char resp[10];
-    ssize_t n = ::recv(sockfd_, resp, sizeof(resp), 0);
+    ssize_t n = sockets::recv(sockfd_, resp, sizeof(resp), 0);
     if (n < 7 || resp[1] != 0x00) { // 0x00 = succeeded
         neroshop::log_error("SOCKS5 proxy connection failed, REP={}", (int)resp[1]);
         return false;
@@ -107,11 +99,11 @@ bool Socks5Client::socks5_handshake(const char* dest_host, uint16_t dest_port) {
 bool Socks5Client::socks5_handshake_auth(const char* dest_host, uint16_t dest_port) { // untested
     // 1. Send greeting with no-auth and username/password
     unsigned char greeting[4] = {0x05, 0x02, 0x00, 0x02}; // SOCKS5, 2 methods: no auth, username/password
-    if (::send(sockfd_, greeting, 4, 0) != 4) return false;
+    if (sockets::send(sockfd_, greeting, 4, 0) != 4) return false;
 
     // 2. Receive method selection
     unsigned char method_select[2];
-    if (::recv(sockfd_, method_select, 2, 0) != 2) return false;
+    if (sockets::recv(sockfd_, method_select, 2, 0) != 2) return false;
     if (method_select[1] == 0x02) {
         // Username/password auth selected
         // Build auth packet
@@ -125,11 +117,11 @@ bool Socks5Client::socks5_handshake_auth(const char* dest_host, uint16_t dest_po
         auth_packet[2 + username.size()] = (unsigned char)password.size();
         memcpy(&auth_packet[3 + username.size()], password.data(), password.size());
 
-        ::send(sockfd_, auth_packet.data(), auth_packet.size(), 0);
+        sockets::send(sockfd_, auth_packet.data(), auth_packet.size(), 0);
 
         // Receive auth response
         unsigned char auth_resp[2];
-        ::recv(sockfd_, auth_resp, 2, 0);
+        sockets::recv(sockfd_, auth_resp, 2, 0);
         if (auth_resp[1] != 0x00) {
             // Auth failed
             return false;
@@ -154,7 +146,7 @@ bool Socks5Client::socks5_handshake_auth(const char* dest_host, uint16_t dest_po
     req[5 + host_len] = (dest_port >> 8) & 0xFF; // port high byte
     req[6 + host_len] = dest_port & 0xFF;        // port low byte
 
-    if (::send(sockfd_, req, req_len, 0) != (ssize_t)req_len) {
+    if (sockets::send(sockfd_, req, req_len, 0) != (ssize_t)req_len) {
         delete[] req;
         return false;
     }
@@ -163,7 +155,7 @@ bool Socks5Client::socks5_handshake_auth(const char* dest_host, uint16_t dest_po
     // 4. Receive server response
     // Response: VER(1), REP(1), RSV(1), ATYP(1), BND.ADDR, BND.PORT
     unsigned char resp[10];
-    ssize_t n = ::recv(sockfd_, resp, sizeof(resp), 0);
+    ssize_t n = sockets::recv(sockfd_, resp, sizeof(resp), 0);
     if (n < 7 || resp[1] != 0x00) { // 0x00 = succeeded
         neroshop::log_error("SOCKS5 proxy connection failed, REP={}", (int)resp[1]);
         return false;
@@ -180,27 +172,34 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
     
     // Test range: 50882-50889
     for (uint16_t port = start_port; port <= start_port + 7; ++port) {
-        int sockfd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockets::Handle sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
         if (sockfd < 0) continue;
 
+        #ifndef _WIN32
         // A restart must get the same port back, because the hidden service only forwards that one.
         // Without this, connections left in TIME_WAIT by the previous run make bind() fail
         int opt = 1;
         ::setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        #endif
         
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
+        #ifdef _WIN32
+        // Probe the address that run_tor() will bind. A wildcard bind can succeed while loopback is taken.
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        #else
         addr.sin_addr.s_addr = INADDR_ANY;//inet_addr("127.0.0.1");
+        #endif
         
-        if (::bind(sockfd, (sockaddr*)&addr, sizeof(addr)) == 0) {
+        if (sockets::bind(sockfd, (sockaddr*)&addr, sizeof(addr)) == 0) {
             socklen_t addrlen = sizeof(addr);
             getsockname(sockfd, (sockaddr*)&addr, &addrlen);
             uint16_t assigned_port = ntohs(addr.sin_port);
-            ::close(sockfd);
+            sockets::close(sockfd);
             return assigned_port;  // Found available port
         }
-        ::close(sockfd);
+        sockets::close(sockfd);
     }
     
     return 0;  // No ports available
@@ -212,10 +211,9 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
 void Socks5Client::wait_io(short events, int timeout_ms, const std::function<bool()>& stop) {
     using namespace std::chrono;
     const auto end = steady_clock::now() + milliseconds(timeout_ms);
-    pollfd pfd{sockfd_, events, 0};
     while (steady_clock::now() < end) {
         if (stop && stop()) throw std::runtime_error("Tor request cancelled");
-        const int ready = poll(&pfd, 1, stop ? 50 : timeout_ms);
+        const int ready = sockets::wait(sockfd_, events, stop ? 50 : timeout_ms);
         if (ready > 0) return;
         if (ready < 0 && errno != EINTR) break;
     }
@@ -234,12 +232,16 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port, const std:
 
     close();  // Clean slate
     
-    sockfd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockfd_ = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd_ < 0) throw std::runtime_error("socket() failed");
 
     // Non-blocking connect for timeout
+    #ifdef _WIN32
+    if (sockets::set_nonblocking(sockfd_, true) < 0) throw std::runtime_error("Cannot enable nonblocking connect");
+    #else
     int flags = fcntl(sockfd_, F_GETFL, 0);
     fcntl(sockfd_, F_SETFL, flags | O_NONBLOCK);
+    #endif
 
     sockaddr_in proxy_addr{};
     proxy_addr.sin_family = AF_INET;
@@ -248,7 +250,7 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port, const std:
         throw std::runtime_error("Invalid SOCKS proxy IP: " + socks_host_);
     }
 
-    if (::connect(sockfd_, (sockaddr*)&proxy_addr, sizeof(proxy_addr)) < 0) {
+    if (sockets::connect(sockfd_, (sockaddr*)&proxy_addr, sizeof(proxy_addr)) < 0) {
         if (errno != EINPROGRESS) {
             throw std::runtime_error("connect() failed: " + std::string(strerror(errno)));
         }
@@ -257,14 +259,18 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port, const std:
         wait_io(POLLOUT, CONNECT_TIMEOUT_MS, stop);
         int err;
         socklen_t len = sizeof(err);
-        getsockopt(sockfd_, SOL_SOCKET, SO_ERROR, &err, &len);
+        sockets::getsockopt(sockfd_, SOL_SOCKET, SO_ERROR, &err, &len);
         if (err != 0) {
             throw std::runtime_error("Connect failed: " + std::string(strerror(err)));
         }
     }
 
     // Back to blocking
+    #ifdef _WIN32
+    if (sockets::set_nonblocking(sockfd_, false) < 0) throw std::runtime_error("Cannot restore blocking mode");
+    #else
     fcntl(sockfd_, F_SETFL, flags);
+    #endif
     set_socket_timeout(IO_TIMEOUT_MS);
 
     // === PHASE 1: Greeting ===
@@ -372,7 +378,7 @@ ssize_t Socks5Client::send_all(const void* buf, size_t len, int flags, int timeo
     while (sent < len) {
         set_socket_timeout(timeout_ms);
         if (stop) wait_io(POLLOUT, timeout_ms, stop);
-        ssize_t rv = ::send(sockfd_, ptr + sent, len - sent, flags);
+        ssize_t rv = sockets::send(sockfd_, ptr + sent, len - sent, flags);
         if (rv <= 0) return rv;
         sent += rv;
     }
@@ -403,7 +409,7 @@ ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms,
     while (received < len) {
         set_socket_timeout(timeout_ms);
         if (stop) wait_io(POLLIN, timeout_ms, stop);
-        ssize_t rv = ::recv(sockfd_, ptr + received, len - received, flags);
+        ssize_t rv = sockets::recv(sockfd_, ptr + received, len - received, flags);
         if (rv <= 0) return rv;
         received += rv;
     }
@@ -412,8 +418,8 @@ ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms,
 
 //-----------------------------------------------------------------------------
 
-void Socks5Client::adopt_socket(int fd) {
-    if (sockfd_ != -1) ::close(sockfd_);
+void Socks5Client::adopt_socket(sockets::Handle fd) {
+    if (sockfd_ != -1) sockets::close(sockfd_);
     sockfd_ = fd;
     connected_.store(fd != -1); // so that send() can be used to reply
 }
@@ -422,7 +428,7 @@ void Socks5Client::adopt_socket(int fd) {
 
 void Socks5Client::close() {
     if (sockfd_ != -1) { 
-        ::close(sockfd_);
+        sockets::close(sockfd_);
         sockfd_ = -1;
         connected_.store(false);
     }
@@ -458,8 +464,8 @@ bool Socks5Client::set_socket_timeout(int timeout_ms) {
     struct timeval tv;
     tv.tv_sec = timeout_ms / 1000;
     tv.tv_usec = (timeout_ms % 1000) * 1000;
-    return setsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0 &&
-           setsockopt(sockfd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == 0;
+    return sockets::setsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0 &&
+           sockets::setsockopt(sockfd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -471,7 +477,7 @@ void Socks5Client::set_tor_manager(std::shared_ptr<neroshop::TorManager> tm) {
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
-int Socks5Client::get_socket() const noexcept { return sockfd_; }
+sockets::Handle Socks5Client::get_socket() const noexcept { return sockfd_; }
 
 //-----------------------------------------------------------------------------
 

@@ -35,7 +35,7 @@ public:
     void remove_from_cart(const std::string& listing_key, int quantity = 1);
     void clear_cart();
     // order-related stuff (50% complete - order class still needs some more work)
-    void create_order(const std::string& shipping_address);// const;//void create_order();
+    void create_order(const std::string& shipping_address, PaymentOption payment_option = PaymentOption::Escrow, const OrderListings& listings = {});
     // favorite-or-wishlist-related stuff (100% complete)
     void add_to_favorites(const std::string& listing_key);
     void remove_from_favorites(const std::string& listing_key);
@@ -96,6 +96,7 @@ public:
     friend class UserManager;
     friend class Serializer;
     friend class Seller;
+    friend class UserEscrowIdentity;
     void set_id(const std::string& id);
     void set_name(const std::string& name); // the same for every derived class
 protected: // can only be accessed by classes that inherit from class User (even instants of the bass class User cannot call these functions unless you dynamically cast them into a derived class)
@@ -106,7 +107,8 @@ protected: // can only be accessed by classes that inherit from class User (even
     void load_cart();
     void load_orders(); // on login, load all orders this user has made so far (this function is called only once per login)
     void load_favorites(); // on login, load favorites (this function is called only once per login)
-	// Make wallet a non-owning raw pointer or maybe use std::weak_ptr if shared ownership is needed
+    // Keep the controller-owned wallet alive across an asynchronous close.
+    std::shared_ptr<const Wallet> wallet_owner;
 	neroshop::Wallet* wallet;
 private:
     std::string id;

@@ -1,10 +1,13 @@
 #include "wallet.hpp"
+#include "monero/signature.hpp"
 
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
 ////#include "../tools/process.hpp" // for monerod daemon process
 #include "../settings.hpp" // language
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 
@@ -16,21 +19,70 @@ Wallet::Wallet(WalletType wallet_type) : wallet_type(wallet_type), monero_wallet
 //-------------------------------------------------------
 neroshop::WalletNetworkType Wallet::network_type(WalletNetworkType::Stagenet);
 //-------------------------------------------------------
-Wallet::~Wallet() 
-{
-    if (monero_wallet_obj) {
-        monero_wallet_obj->remove_listener (*this);//int listener_count = monero_wallet_obj->get_listeners().size();if(listener_count > 0) { std::cout << NEROSHOP_TAG "still need to delete listeners (" << listener_count << ")" << std::endl; }
-        monero_wallet_obj->close(false);
-        // no reset() here; wallet will be destroyed automatically
+Wallet::~Wallet() {
+    if (!monero_wallet_obj) return;
+    try {
+        close(false);
+    } catch (...) {
+        neroshop::log_error("Could not close the wallet");
     }
-    // no reset() for process; destroyed automatically
-    password_hash.clear();
-#ifdef NEROSHOP_DEBUG    
-    std::cout << "wallet deleted\n";
-#endif    
 }
+
 //-------------------------------------------------------
-//-------------------------------------------------------
+// Only run before publishing the wallet or starting its session. Import both
+// secrets so a non-deterministic wallet keeps its actual view key.
+int Wallet::init_keys(const std::string& password, bool require_seed) {
+    clear_keys();
+    if (!monero_wallet_obj) return static_cast<int>(WalletError::IsNotOpened);
+    try {
+        auto& full = *monero_wallet_obj;
+        monero::monero_wallet_config config;
+        config.m_network_type = full.get_network_type();
+        const auto address = full.get_primary_address();
+        config.m_primary_address = address;
+        config.m_private_view_key = full.get_private_view_key();
+        const auto spend_key = full.is_view_only() ? std::string{} : full.get_private_spend_key();
+        if (!spend_key.empty()) {
+            config.m_private_spend_key = spend_key;
+            config.m_language = full.get_seed_language();
+        }
+        std::unique_ptr<monero::monero_wallet_keys> local(
+            monero::monero_wallet_keys::create_wallet_from_keys(config));
+        if (!local || address.empty() || local->get_primary_address() != address ||
+            local->is_view_only() != spend_key.empty())
+            throw std::runtime_error("Wallet address mismatch");
+        if (!local->is_view_only()) {
+            // Check both directions against the linked wallet2 before accepting signatures.
+            const auto spend = monero_message_signature_type::SIGN_WITH_SPEND_KEY;
+            auto signature = local->sign_message(password, spend, 0, 0);
+            if (signature.empty() || !full.verify_message(password, address, signature).m_is_good ||
+                !local->verify_message(address, address, full.sign_message(address, spend, 0, 0)).m_is_good)
+                throw std::runtime_error("Incompatible wallet signatures");
+            // Keys alone can encode a spend key even when it cannot restore this wallet.
+            try {
+                const auto seed = full.get_seed();
+                has_seed = !seed.empty() && seed == local->get_seed();
+            } catch (const std::exception&) {}
+            password_hash = std::move(signature);
+        }
+        if (require_seed && !has_seed) throw std::runtime_error("Seed unavailable");
+        keys = std::move(local);
+        return static_cast<int>(WalletError::Ok);
+    } catch (...) {
+        clear_keys();
+        monero_wallet_obj.reset();
+        neroshop::log_error("Could not initialize local wallet keys");
+        return static_cast<int>(WalletError::IsNotOpened);
+    }
+}
+
+void Wallet::clear_keys() {
+    std::lock_guard<std::mutex> lock(keys_mutex);
+    keys.reset();
+    password_hash.clear();
+    has_seed = false;
+}
+
 // 	Thought: account creation date could be used as the wallet's restore height
 //-------------------------------------------------------
 // Reminder: path is the path and name of the wallet without the .keys extension
@@ -68,12 +120,7 @@ int Wallet::create_random(const std::string& password, const std::string& confir
     }
     
     monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
-    if(monero_wallet_obj.get()) std::cout << "\033[1;35;49m" << "created wallet \"" << path << ".keys\"" << "\033[0m" << std::endl;
-    // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
-    password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
-    
-    return static_cast<int>(WalletError::Ok);
+    return init_keys(password, true);
 }
 //-------------------------------------------------------
 int Wallet::create_from_seed(const std::string& seed, const std::string& password, const std::string& confirm_pwd, const std::string& path) {
@@ -94,13 +141,7 @@ int Wallet::create_from_seed(const std::string& seed, const std::string& passwor
     wallet_config_obj.m_seed = seed;
     
     monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
-    if(!monero_wallet_obj.get()) return static_cast<int>(WalletError::IsNotOpened);
-    std::cout << "\033[1;35;49m" << "created wallet \"" << path << ".keys\" (from seed)" << "\033[0m" << std::endl;
-    // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
-    password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
-        
-    return static_cast<int>(WalletError::Ok);
+    return init_keys(password, true);
 }
 //-------------------------------------------------------
 // To restore a view-only wallet, leave the spend key blank
@@ -124,13 +165,7 @@ int Wallet::create_from_keys(const std::string& primary_address, const std::stri
     wallet_config_obj.m_private_spend_key = spend_key;
     
     monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
-    if(!monero_wallet_obj.get()) return static_cast<int>(WalletError::IsNotOpened);
-    std::cout << "\033[1;35;49m" << "created wallet \"" << path << ".keys\" (from keys)" << "\033[0m" << std::endl;
-    // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
-    password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
-        
-    return static_cast<int>(WalletError::Ok);
+    return init_keys(password, false);
 }
 //-------------------------------------------------------
 int Wallet::restore_from_seed(const std::string& seed, uint64_t restore_height) 
@@ -146,17 +181,12 @@ int Wallet::restore_from_seed(const std::string& seed, uint64_t restore_height)
         monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
     } catch (const std::exception& e) {
         std::string error_msg = e.what();
-        std::cerr << "\033[1;91m" << error_msg << "\033[0m\n";
         if(neroshop::string_tools::contains(error_msg, "Invalid mnemonic")) {
             return static_cast<int>(WalletError::InvalidMnemonic);
         }
+        return static_cast<int>(WalletError::IsNotOpened);
     }
-    if(!monero_wallet_obj.get()) return static_cast<int>(WalletError::IsNotOpened);
-    std::cout << "\033[1;35;49m" << "restored in-memory wallet (from seed)" << "\033[0m" << std::endl;    
-    
-    password_hash = sign_message(wallet_config_obj.m_password.get(), monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    
-    return static_cast<int>(WalletError::Ok);
+    return init_keys("", true);
 }
 //-------------------------------------------------------
 int Wallet::restore_from_keys(const std::string& primary_address, const std::string& view_key, const std::string& spend_key)
@@ -176,12 +206,7 @@ int Wallet::restore_from_keys(const std::string& primary_address, const std::str
     wallet_config_obj.m_private_spend_key = spend_key;
     
     monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));    
-    if(!monero_wallet_obj.get()) return static_cast<int>(WalletError::IsNotOpened);
-    std::cout << "\033[1;35;49m" << "restored in-memory wallet (from keys)" << "\033[0m" << std::endl;
-    
-    password_hash = sign_message(wallet_config_obj.m_password.get(), monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    
-    return static_cast<int>(WalletError::Ok);
+    return init_keys("", false);
 }
 //-------------------------------------------------------
 int Wallet::open(const std::string& path, const std::string& password) { 
@@ -193,7 +218,6 @@ int Wallet::open(const std::string& path, const std::string& password) {
         monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero::monero_wallet_full::open_wallet(path, password, static_cast<monero::monero_network_type>(Wallet::network_type)));
     } catch (const std::exception& e) {
         std::string error_msg = e.what();
-        std::cerr << "\033[1;91m" << error_msg << "\033[0m\n";//tools::error::invalid_password
         if(neroshop::string_tools::contains(error_msg, "wallet cannot be opened as")) {
             return static_cast<int>(WalletError::BadNetworkType);
         } else if(neroshop::string_tools::contains(error_msg, "invalid password")) {
@@ -204,23 +228,22 @@ int Wallet::open(const std::string& path, const std::string& password) {
             return static_cast<int>(WalletError::IsOpenedByAnotherProgram);
         }
     }
-    if(!monero_wallet_obj.get()) { 
-        return static_cast<int>(WalletError::IsNotOpened);
-    }
-    std::cout << "\033[1;35;49m" << "opened wallet \"" << path << "\"\033[0m" << std::endl;
-    // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
-    password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
-        
-    return static_cast<int>(WalletError::Ok);
+    return init_keys(password, false);
 }
 //-------------------------------------------------------
 void Wallet::close(bool save) 
 {
+    clear_keys();
+    std::lock_guard<std::mutex> lock(backend_mutex);
     switch(wallet_type) {
         case WalletType::Monero:
             if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-            monero_wallet_obj->close(save);
+            // Release the backend here even if close throws. Its final destructor
+            // must not fall back to the thread that drains the completion event.
+            {
+                auto backend = std::move(monero_wallet_obj);
+                backend->close(save);
+            }
             break;
         case WalletType::Wownero:
             break;
@@ -247,8 +270,12 @@ void Wallet::close(bool save)
 }*/
 //-------------------------------------------------------
 bool Wallet::verify_password(const std::string& password) const {
-    assert(!password_hash.empty());
-    return verify_message(password, password_hash);
+    std::string signature;
+    {
+        std::lock_guard<std::mutex> lock(keys_mutex);
+        signature = password_hash;
+    }
+    return !signature.empty() && verify_message(password, signature);
 }
 //-------------------------------------------------------
 bool Wallet::change_password(const std::string& old_password, const std::string& new_password) {
@@ -259,9 +286,15 @@ bool Wallet::change_password(const std::string& old_password, const std::string&
                 std::cout << "\033[1;91mOld password is incorrect\033[0m\n";
                 return false;
             }
-            monero_wallet_obj->change_password(old_password, new_password);
-            password_hash = sign_message(new_password, monero_message_signature_type::SIGN_WITH_SPEND_KEY); // Update password hash
-            return true;
+            {
+                auto signature = sign_message(new_password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+                if (signature.empty()) return false;
+                monero_wallet_obj->change_password(old_password, new_password);
+                std::lock_guard<std::mutex> lock(keys_mutex);
+                if (!keys) return false;
+                password_hash = std::move(signature);
+                return true;
+            }
         case WalletType::Wownero:
             return false;
         default:
@@ -271,103 +304,89 @@ bool Wallet::change_password(const std::string& old_password, const std::string&
 //-------------------------------------------------------
 // refer to https://woodser.github.io/monero-cpp/doxygen/structmonero_1_1monero__tx__config.html
 //-------------------------------------------------------
-void Wallet::transfer(const std::string& address, double amount) {
-    if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-    if(!monero_wallet_obj.get()->is_synced()) throw std::runtime_error("wallet is not synced with a daemon");
-    std::packaged_task<void(void)> transfer_task([this, address, amount]() -> void {
-    // Check if address is valid
-    if(!monero_utils::is_valid_address(address, monero_wallet_obj->get_network_type())) {
-        neroshop::log_error("Monero address is invalid"); return;
-    }
-    // Convert monero to piconero
-    uint64_t monero_to_piconero = amount / PICONERO; //std::cout << neroshop::string_tools::precision(amount, 12) << " xmr to piconero: " << monero_to_piconero << "\n";
-    // TODO: for the 2-of-3 escrow system, take 0.5% of order total in piconeros
-    // Check if amount is zero or too low
-    if((amount < PICONERO) || (monero_to_piconero == 0)) {
-        neroshop::log_error("Nothing to send (amount is zero)"); return;
-    }
-    // Check if balance is sufficient
-    std::cout << "Wallet balance (spendable): " << monero_wallet_obj->get_unlocked_balance() << " (picos)\n";
-    std::cout << "Amount to send: " << monero_to_piconero << " (picos)\n";
-    if(monero_wallet_obj->get_unlocked_balance() < monero_to_piconero) {
-        neroshop::log_error("Wallet balance is insufficient"); return;
-    }
-    // Send funds from this wallet to the specified address
-    monero_tx_config config; // Configures a transaction to send, sweep, or create a payment URI.
-    config.m_account_index = 0; // withdraw funds from account at index 0
-    config.m_address = address; // address that will be receiving the funds
-    config.m_amount = monero_to_piconero;
-    config.m_relay = true;
-    // Sweep unlocked balance?
-    if(monero_wallet_obj->get_unlocked_balance() == monero_to_piconero) {
-        neroshop::log_error("Sweeping unlocked balance ...");
-        config.m_amount = boost::none;
-        monero_wallet_obj->sweep_unlocked(config);return;
-    }    
-    // Create the transaction
-    std::shared_ptr<monero_tx_wallet> sent_tx = monero_wallet_obj->create_tx(config);
-    bool in_pool = sent_tx->m_in_tx_pool.get();  // true
-    // Get tx fee and hash    
-    uint64_t fee = sent_tx->m_fee.get(); // "Are you sure you want to send ...?"
-    std::cout << "Estimated fee: " << (fee * PICONERO) << "\n";
-    //uint64_t deducted_amount = (monero_to_piconero + fee);
-    std::string tx_hash = monero_wallet_obj->relay_tx(*sent_tx); // recipient receives notification within 5 seconds    
-    std::cout << "Tx hash: " << tx_hash << "\n";
-    monero_utils::free(sent_tx);
-    });
-    
-    std::future<void> future_result = transfer_task.get_future();
-    // move the task (function) to a separate thread to prevent blocking of the main thread
-    std::thread worker(std::move(transfer_task));
-    worker.detach(); // join may block but detach won't//void transfer_result = future_result.get();
-}
-//-------------------------------------------------------
-void Wallet::transfer(const std::vector<std::pair<std::string, double>>& payment_addresses) { 
-    if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-    if(!monero_wallet_obj.get()->is_synced()) throw std::runtime_error("wallet is not synced with a daemon");
-    
-    monero_tx_config tx_config = monero_tx_config();
-    tx_config.m_account_index = 0; // withdraw funds from this account
-    tx_config.m_relay = false; // create transaction and relay to the network if true
-    
-    // Calculate the total amount owed
-    double total_amount = 0.000000000000;
-    for (const auto& recipient : payment_addresses) {
-        total_amount += recipient.second;
-    }
-    std::cout << "Total amount to pay: " << std::fixed << std::setprecision(12) << total_amount << " (xmr)\n";
-    // Check if balance is sufficient
-    uint64_t total_to_piconero = total_amount / PICONERO;
-    std::cout << "Wallet balance (spendable): " << monero_wallet_obj->get_unlocked_balance() << " (picos)\n";
-    std::cout << "Amount to send: " << total_to_piconero << " (picos)\n";
-    if(monero_wallet_obj->get_unlocked_balance() < total_to_piconero) {
-        neroshop::log_error("Wallet balance is insufficient"); return;
-    }
-    // Add each destination
-    std::vector<std::shared_ptr<monero_destination>> destinations; // specify the recipients and their amounts
-    for(const auto& recipient : payment_addresses) {
-        // Check if address is valid
-        if(!monero_utils::is_valid_address(recipient.first, monero_wallet_obj->get_network_type())) {
-            neroshop::log_error(recipient.first + " is not a valid Monero address");
-            continue; // skip to the next address
+// Called only by the session worker. A result is final even if cleanup fails.
+void Wallet::start_transfer(std::function<bool(bool&)> send) {
+    bool broadcasting = false;
+    payment_result = PaymentResult::NotSent;
+    try {
+        if (monero_wallet_obj && !cancel_payment && monero_wallet_obj->is_synced() && send(broadcasting)) {
+            payment_result = PaymentResult::Sent;
+            return;
         }
-        // Convert monero to piconero
-        uint64_t monero_to_piconero = recipient.second / PICONERO; //std::cout << neroshop::string_tools::precision(recipient.second, 12) << " xmr to piconero: " << monero_to_piconero << "\n";
-        destinations.push_back(std::make_shared<monero_destination>(recipient.first, monero_to_piconero));
-        // Print address and amount
-        std::cout << "Address: " << recipient.first << ", Amount: " << recipient.second << std::endl;
+    } catch (...) {
+        // The daemon can accept a transaction and then lose the reply.
     }
-    tx_config.m_destinations = destinations;
-    if(tx_config.m_destinations.empty()) {
-        std::cerr << "\033[1;91mNo destinations for this transfer" << "\033[0m\n";
-        return;
+    if (broadcasting) payment_result = PaymentResult::Unknown;
+}
+
+static uint64_t atomic_amount(double amount) {
+    if (!std::isfinite(amount) || amount < PICONERO) return 0;
+    const double units = amount / PICONERO;
+    if (units >= std::ldexp(1.0, 64)) return 0;
+    return static_cast<uint64_t>(units);
+}
+
+struct PaymentTransactions {
+    std::vector<std::shared_ptr<monero_tx_wallet>> items;
+    ~PaymentTransactions() {
+        for (auto& tx : items) {
+            if (!tx) continue;
+            try { monero_utils::free(tx); } catch (...) {}
+        }
     }
-    
-    // Create the transaction, confirm with the user, and relay to the network
-    std::shared_ptr<monero_tx_wallet> created_tx = monero_wallet_obj->create_tx(tx_config);
-    uint64_t fee = created_tx->m_fee.get(); // "Are you sure you want to send ...?"
-    monero_wallet_obj->relay_tx(*created_tx); // recipient receives notification within 5 seconds
-    monero_utils::free(created_tx);
+};
+
+void Wallet::transfer(const std::string& address, double amount) {
+    start_transfer([&](bool& broadcasting) {
+        const auto units = atomic_amount(amount);
+        if (!units || !monero_utils::is_valid_address(address, monero_wallet_obj->get_network_type())) return false;
+        const auto balance = monero_wallet_obj->get_unlocked_balance();
+        if (balance < units) return false;
+        monero_tx_config config;
+        config.m_account_index = 0;
+        config.m_address = address;
+        if (balance == units) {
+            config.m_amount = boost::none;
+            config.m_relay = false;
+            PaymentTransactions sweep{monero_wallet_obj->sweep_unlocked(config)};
+            if (sweep.items.empty()) return false;
+            for (const auto& tx : sweep.items) if (!tx) return false;
+            // A sweep may split into several transactions. A partial relay is uncertain.
+            for (const auto& tx : sweep.items) {
+                if (cancel_payment) return false;
+                broadcasting = true;
+                if (monero_wallet_obj->relay_tx(*tx).empty()) return false;
+            }
+            return true;
+        }
+        config.m_amount = units;
+        return relay_payment(config, broadcasting);
+    });
+}
+
+void Wallet::transfer(const std::vector<std::pair<std::string, double>>& payment_addresses) {
+    start_transfer([this, &payment_addresses](bool& broadcasting) {
+        monero_tx_config config;
+        config.m_account_index = 0;
+        uint64_t remaining = monero_wallet_obj->get_unlocked_balance();
+        for (const auto& recipient : payment_addresses) {
+            const auto units = atomic_amount(recipient.second);
+            if (!units || units > remaining) return false;
+            if (!monero_utils::is_valid_address(recipient.first, monero_wallet_obj->get_network_type())) return false;
+            remaining -= units;
+            config.m_destinations.push_back(std::make_shared<monero_destination>(recipient.first, units));
+        }
+        return !config.m_destinations.empty() && relay_payment(config, broadcasting);
+    });
+}
+
+bool Wallet::relay_payment(monero_tx_config& config, bool& broadcasting) {
+    config.m_relay = false;
+    PaymentTransactions payment{{monero_wallet_obj->create_tx(config)}};
+    auto& tx = payment.items.front();
+    if (!tx || cancel_payment) return false;
+    broadcasting = true;
+    return !monero_wallet_obj->relay_tx(*tx).empty();
 }
 //-------------------------------------------------------
 void Wallet::transfer(const std::string& uri) {
@@ -432,34 +451,37 @@ void Wallet::transfer(const std::string& uri) {
 //-------------------------------------------------------
 //-------------------------------------------------------
 std::string Wallet::sign_message(const std::string& message, monero_message_signature_type signature_type) const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-            return monero_wallet_obj->sign_message(message, signature_type, 0, 0);
-        case WalletType::Wownero:
-            return "";
-        default:
-            return "";
-    }
+    return with_keys([&] {
+        if (keys->is_view_only()) return std::string{};
+        return keys->sign_message(message, signature_type, 0, 0);
+    });
 }
-//-------------------------------------------------------
+
 bool Wallet::verify_message(const std::string& message, const std::string& signature) const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-            return monero_wallet_obj->verify_message(message, monero_wallet_obj.get()->get_primary_address(), signature).m_is_good;
-        case WalletType::Wownero:
-            return false;
-        default:
-            return false;
-    }
+    return with_keys([&] {
+        return keys->verify_message(message, keys->get_primary_address(), signature).m_is_good;
+    });
 }
-//-------------------------------------------------------
-//-------------------------------------------------------
+
+bool Wallet::verify_spend_key(const std::string& message, const std::string& address, const std::string& signature) const {
+    return with_keys([&] {
+        return is_signed_by(*keys, monero_utils::is_valid_address, message, address, signature);
+    });
+}
+
+bool Wallet::verify_sender(const std::string& message, const std::string& address, const std::string& signature) const {
+    // Reject aliases before the library can attempt DNS resolution.
+    return with_keys([&] {
+        return monero_utils::is_valid_address(address, keys->get_network_type()) &&
+               keys->verify_message(message, address, signature).m_is_good;
+    });
+}
+
 monero::monero_subaddress Wallet::create_subaddress(unsigned int account_idx, const std::string & label) const {
     if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
     monero_subaddress subaddress = monero_wallet_obj->create_subaddress(account_idx, label);
     // we have to make sure that each newly generated subaddress is unique (meaning it has never been used)
+    if(!subaddress.m_is_used || !subaddress.m_address || subaddress.m_address.get().empty()) throw std::runtime_error("Incomplete subaddress");
     if(subaddress.m_is_used.get()) {
         throw std::runtime_error("subaddress " + subaddress.m_address.get() + " was previously used. Is your wallet node properly synced?");////neroshop::print("subaddress " + subaddress.m_address.get() + " was previously used");
     }    
@@ -567,15 +589,9 @@ std::vector<monero::monero_subaddress> Wallet::get_addresses_unused(unsigned int
 
 //-------------------------------------------------------
 std::vector<std::shared_ptr<monero_transfer>> Wallet::get_transfers() {
-    std::promise<std::vector<std::shared_ptr<monero_transfer>>> my_promise;
-    auto async_future = std::async(std::launch::async, [&my_promise, this]() -> void/*std::vector<std::shared_ptr<monero_transfer>>*/ {
-        monero_transfer_query transfer_query; // optional
-        auto transfers = monero_wallet_obj->get_transfers(transfer_query);
-        my_promise.set_value(transfers);
-        ////return transfers;
-    });
-    return my_promise.get_future().get(); // return value inside promise
-    ////return async_future.get();//.wait() for function that returns void
+    if (!monero_wallet_obj) return {};
+    monero_transfer_query query;
+    return monero_wallet_obj->get_transfers(query);
 }
 //-------------------------------------------------------
 //-------------------------------------------------------
@@ -787,78 +803,39 @@ void Wallet::daemon_open(const std::string& daemon_dir, bool confirm_external_bi
     std::cout << "\033[1;90;49m" << "started monerod (ID:" << monerod << ")\033[0m" << std::endl;*/
 }
 //-------------------------------------------------------
-bool Wallet::daemon_connect_local(const std::string& username, const std::string& password) { // connect to a running daemon (node)
-    if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-    
-    auto wallet_network_type = get_wallet_network_type();
-    const std::string port = WalletNetworkPortMap[wallet_network_type][0];
-	const std::string daemon_uri = "http://127.0.0.1:" + port;
-	monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(daemon_uri, username, password)); // connect to the daemon
-    std::cout << "\033[1;90;49m" << "waiting for daemon" << "\033[0m" << std::endl;
-    
-    bool connected = false; bool synced = false;
-    while(!connected) {
-        if(monero_wallet_obj.get()->is_connected_to_daemon()) {          
-            connected = true;
-            // once connected to daemon, listen to sync progress (use this only on a detached daemon)
-            std::cout << "\033[1;90;49m" << "sync in progress .." << "\033[0m" << std::endl;
-            // it is not safe to connect to a daemon that has not fully synced, so listen to the sync progress before attempting to do anything else
-            // wallet height is 938308 (2021-10-07) - will store all txs/balances but takes longer to sync //std::cout << "syncing from wallet height: " << monero_wallet_obj->get_height() << std::endl;
-            // daemon height is 1070393 (most recent) - will only store the most recent txs/balances and syncs almost instantly //std::cout << "syncing from daemon height: " << monero_wallet_obj->get_daemon_height() << std::endl;
-            // if height is wallet's height then it will sync from the time of the wallet's creation date to the current date which takes longer to sync
-            // if height is daemon height, it will sync instantly but balances will not be updated and you will not be able to generate unique addresses
-            // if height is zero, then it will sync from 80% but will still take long to sync
-            std::packaged_task<void(void)> sync_job([this]() {
-                // monero_wallet_obj->get_daemon_height() is the height that the wallet's daemon is currently synced to
-                monero_wallet_obj->sync(monero_wallet_obj->get_restore_height()/*monero_wallet_obj->get_daemon_height()*/, *this);////monero_wallet_obj->sync(0, *this);// 0 = start_height	is the start height to sync from (ignored if less than last processed block) //(sync_listener);//monero_sync_result sync_result = monero_wallet_obj->sync(sync_listener); // synchronize the wallet with the daemon as a one-time synchronous process//if(sync_result.m_received_money) {neroshop::print(std::string("blocks fetched: ") + std::to_string(sync_result.m_num_blocks_fetched));neroshop::print("you have received money");}
-            // continue syncing in order to receive tx notifications
-            std::cout << "\033[1;90;49m" << "starting background sync" << "\033[0m" << std::endl;
-            monero_wallet_obj->start_syncing(5000); // begin syncing the wallet constantly in the background (every 5 seconds)
-            
-            // check if wallet's daemon is synced with the network
-            if(monero_wallet_obj.get()->is_daemon_synced()) {
-                //synced = true;
-                std::cout << "\033[1;90;49m" << "daemon is now fully synced with the network" << "\033[0m" << std::endl;
-                // add new listener when done syncing
-                monero_wallet_obj->add_listener(*this); // add wallet_listener 
-            }   
-            });
-            
-            std::future<void> job_value = sync_job.get_future();
-            std::thread worker(std::move(sync_job)); // move the task (function) to a separate thread
-            worker.detach();//worker.join();
-        }
-    }
-    return synced;
+// These single probes run on the session worker. Only a successful probe can start sync.
+bool Wallet::daemon_connect_local(const std::string& username, const std::string& password) {
+    if (!monero_wallet_obj) return false;
+    const auto port = WalletNetworkPortMap.at(get_wallet_network_type()).at(0);
+    const auto uri = "http://127.0.0.1:" + port;
+    monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(uri, username, password));
+    return monero_wallet_obj->is_connected_to_daemon();
 }
 //-------------------------------------------------------
-void Wallet::daemon_connect_remote(const std::string& ip, const std::string& port, const std::string& username, const std::string& password, const monero_wallet_listener* listener) {
+bool Wallet::daemon_connect_remote(const std::string& ip, const std::string& port, const std::string& username, const std::string& password) {
     if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
     
-    const std::string node_uri = "http://" + ip + ":" + port;
-    monero_wallet_obj->set_daemon_connection(std::make_shared<monero::monero_rpc_connection>(node_uri));//, username, password));
+    std::string host = ip;
+    const auto scheme = host.find("://");
+    if (scheme == std::string::npos) {
+        host = "http://" + host;
+    } else {
+        std::transform(host.begin(), host.begin() + scheme, host.begin(),
+                       [](unsigned char ch) { return std::tolower(ch); });
+    }
+    const auto name = host.substr(host.find("://") + 3);
+    if ((host.rfind("http://", 0) != 0 && host.rfind("https://", 0) != 0) ||
+        name.empty() || name.find_first_of("@/?# \t\r\n") != std::string::npos ||
+        (name.find(':') != std::string::npos && (name.front() != '[' || name.back() != ']')) ||
+        port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos ||
+        std::stoi(port) < 1 || std::stoi(port) > 65535) throw std::invalid_argument("Invalid node address");
+    const auto node_uri = host + ":" + port;
+    auto connection = username.empty() && password.empty()
+        ? std::make_shared<monero::monero_rpc_connection>(node_uri)
+        : std::make_shared<monero::monero_rpc_connection>(node_uri, username, password);
+    monero_wallet_obj->set_daemon_connection(connection);
     
-    if(monero_wallet_obj.get()->is_connected_to_daemon()) {
-        std::cout << "\033[1;90;49m" << "connected to daemon" << "\033[0m" << std::endl;
-        
-            std::packaged_task<void(void)> sync_job([this, listener]() {
-                std::cout << "\033[1;90;49m" << "sync in progress ..." << "\033[0m" << std::endl;
-                monero_wallet_obj->sync(monero_wallet_obj->get_restore_height(), (listener != nullptr) ? *const_cast<monero_wallet_listener*>(listener) : *this);//*this); // a start_height of 0 is ignored // get_restore_height() is the height of the first block that the wallet scans// get_daemon_height() is the height that the wallet's daemon is currently synced to (will sync instantly but will not guarantee unique subaddress generation)
-                // begin syncing the wallet constantly in the background (every 5 seconds) in order to receive tx notifications
-                monero_wallet_obj->start_syncing(5000);
-                
-                // check if wallet's daemon is synced with the network
-                if(monero_wallet_obj.get()->is_daemon_synced()) {////if(monero_wallet_obj->get_daemon_height() == monero_wallet_obj->get_daemon_max_peer_height()) {
-                    std::cout << "\033[1;90;49m" << "daemon is now fully synced with the network" << "\033[0m" << std::endl;
-                    // add new wallet_listener when done syncing
-                    monero_wallet_obj->add_listener((listener != nullptr) ? *const_cast<monero_wallet_listener*>(listener) : *this);//(*this);
-                }   
-            });
-            
-            std::future<void> job_value = sync_job.get_future();
-            std::thread node_worker(std::move(sync_job)); // move the task (function) to a separate thread to prevent blocking of the main thread
-            node_worker.detach();
-    }  
+    return monero_wallet_obj->is_connected_to_daemon();
 }
 //-------------------------------------------------------
 void Wallet::daemon_close() {
@@ -914,15 +891,8 @@ neroshop::WalletType Wallet::get_wallet_type() const {
 }
 //-------------------------------------------------------
 neroshop::WalletNetworkType Wallet::get_wallet_network_type() const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(!monero_wallet_obj.get()) return network_type;
-            return static_cast<WalletNetworkType>(monero_wallet_obj->get_network_type());
-        case WalletType::Wownero:
-            return network_type;
-        default:
-            return network_type;
-    }
+    std::lock_guard<std::mutex> lock(keys_mutex);
+    return keys ? static_cast<WalletNetworkType>(keys->get_network_type()) : network_type;
 }
 //-------------------------------------------------------
 neroshop::WalletNetworkType Wallet::get_network_type() {
@@ -953,7 +923,7 @@ std::string Wallet::get_network_port() const {
     auto wallet_network_type = get_wallet_network_type();
     switch(wallet_type) {
         case WalletType::Monero:
-            return WalletNetworkPortMap[wallet_network_type][0];
+            return WalletNetworkPortMap.at(wallet_network_type).at(0);
         case WalletType::Wownero:
             return WalletNetworkPortMap[wallet_network_type][2];
         default:
@@ -989,15 +959,7 @@ std::string Wallet::get_sync_message() const {
 //-------------------------------------------------------
 //-------------------------------------------------------
 std::string Wallet::get_primary_address() const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-            return monero_wallet_obj->get_primary_address(); // same as: monero_wallet_obj->get_account(0, true).m_primary_address.get();
-        case WalletType::Wownero:
-            return "";
-        default:
-            return "";
-    }
+    return with_keys([&] { return keys->get_primary_address(); });
 }
 //-------------------------------------------------------
 std::string Wallet::get_address(unsigned int index) const {
@@ -1281,29 +1243,13 @@ std::pair<std::string, std::string> Wallet::get_spend_keys() const {
 }
 //-------------------------------------------------------
 std::string Wallet::get_seed() const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-            return monero_wallet_obj->get_seed();
-        case WalletType::Wownero:
-            return "";
-        default:
-            return "";
-    }
+    return with_keys([&] { return has_seed ? keys->get_seed() : std::string{}; });
 }
-//-------------------------------------------------------
+
 std::string Wallet::get_seed_language() const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            if(!monero_wallet_obj.get()) throw std::runtime_error("monero_wallet_full is not opened");
-            return monero_wallet_obj->get_seed_language();
-        case WalletType::Wownero:
-            return "";
-        default:
-            return "";
-    }
+    return with_keys([&] { return keys->get_seed_language(); });
 }
-//-------------------------------------------------------
+
 std::vector<std::string> Wallet::get_seed_languages() const {
     switch(wallet_type) {
         case WalletType::Monero:
@@ -1402,14 +1348,8 @@ monero_wallet_full * Wallet::get_monero_wallet() const
 //-------------------------------------------------------
 //-------------------------------------------------------
 bool Wallet::is_opened() const {
-    switch(wallet_type) {
-        case WalletType::Monero:
-            return (monero_wallet_obj != nullptr);
-        case WalletType::Wownero:
-            return false;
-        default:
-            return false;
-    }
+    std::lock_guard<std::mutex> lock(keys_mutex);
+    return bool(keys);
 }
 //-------------------------------------------------------
 bool Wallet::is_connected_to_daemon() const {

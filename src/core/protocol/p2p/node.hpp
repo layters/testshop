@@ -21,6 +21,7 @@ class ThreadPool;
 namespace neroshop {
 
 //class Reticulum;
+class DhtMessage;
 class SamClient;
 class Socks5Client;
 class RoutingTable;
@@ -160,6 +161,9 @@ private:
     std::string get_reticulum_address() const;
     std::string get_lxmf_address() const;
     ////std::string get_clearnet_address() const;
+    enum class PingResult { Pong, Error, NoReply };
+    PingResult ping_peer(const std::string& destination, uint16_t port);
+    void handle_reply(const DhtMessage& msg, const std::vector<uint8_t>& message);
     // Callbacks
     void on_ping(const std::vector<uint8_t>& buffer, const std::string& destination);
     void on_map(const std::vector<uint8_t>& buffer, const std::string& destination);

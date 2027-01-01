@@ -1,3 +1,4 @@
+#include "core/network/socket_compat.hpp"
 // Exercise run_tor's select/read loop without a listener, wallet or protobuf.
 #include "core/protocol/p2p/node.hpp"
 #include "core/tools/thread_pool.hpp"
@@ -72,7 +73,7 @@ void Node::handle_tor_message(const std::shared_ptr<TorFrames::Frame>& frame, co
 #define log_warn(...)
 #define log_error(...)
 #define log_info(...)
-#define select(...) (++selects, ::select(__VA_ARGS__))
+#define select(n, ...) select((++selects, (n)), __VA_ARGS__)
 #include "tor_reader.inc"
 }
 using namespace neroshop;

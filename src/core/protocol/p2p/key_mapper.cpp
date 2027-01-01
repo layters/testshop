@@ -409,9 +409,9 @@ void KeyMapper::sync() {
         for (const std::string& key : keys) {
             // Ignore any empty keys
             if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
+            // Check if the record already exists, of the same kind
+            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ? AND content = ?;";
+            bool exists = database->get_integer_params(select_query, { search_term, key, content });
             
             // If no duplicate record found, perform insertion
             if(!exists) {
@@ -429,9 +429,9 @@ void KeyMapper::sync() {
         for (const std::string& key : keys) {
             // Ignore any empty keys
             if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ?;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
+            // Check if the record already exists, of the same kind
+            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ? AND key = ? AND content = ?;";
+            bool exists = database->get_integer_params(select_query, { search_term, key, content });
             
             // If no duplicate record found, perform insertion
             if(!exists) {
@@ -510,9 +510,9 @@ void KeyMapper::sync() {
         for (const std::string& key : keys) {
             // Ignore any empty keys
             if(key.empty() || key.length() != 64) continue;
-            // Check if the record already exists
-            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ?1 AND key = ?2;";
-            bool exists = database->get_integer_params(select_query, { search_term, key });
+            // Check if the record already exists, of the same kind
+            std::string select_query = "SELECT COUNT(*) FROM mappings WHERE search_term = ?1 AND key = ?2 AND content = ?3;";
+            bool exists = database->get_integer_params(select_query, { search_term, key, content });
             
             // If no duplicate record found, perform insertion
             if(!exists) {

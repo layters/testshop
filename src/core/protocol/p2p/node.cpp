@@ -1,14 +1,18 @@
 #include "node.hpp"
 
 //#include "../../network/reticulum.hpp"
+#include "../../network/socket_compat.hpp"
 #include "../../network/sam_client.hpp"
 #include "../../network/socks5_client.hpp"
 #include "../../network/tor_manager.hpp"
 #include "../../version.hpp"
 #include "routing_table.hpp"
+#include "dht_rescode.hpp"
 #include "key_mapper.hpp"
 #include "signed_text.hpp"
 #include "../../crypto/sha3.hpp"
+#include "../../market/order_seal.hpp"
+#include "../../wallet/monero/signature.hpp"
 #include "../rpc/msgpack.hpp"
 #include "../rpc/protobuf.hpp"
 #include "../rpc/image_rpc.hpp"
@@ -29,6 +33,7 @@
 #include <csignal> // std::signal, SIGPIPE
 #include <cstring> // memset
 #include <future>
+#include <random>
 #include <iomanip> // std::set*
 #include <cassert>
 #include <thread>
@@ -326,6 +331,21 @@ std::vector<std::shared_ptr<Node>> Node::find_node(const std::string& target, in
 
 //-----------------------------------------------------------------------------
 
+// These never change, and their key is the hash of the value
+static bool is_order_or_message(const std::string& value) {
+    const auto json = nlohmann::json::parse(value, nullptr, false);
+    return json.is_object() && json.contains("metadata") && (json["metadata"] == "order" || json["metadata"] == "message");
+}
+
+// Listings and users keep their key when they change, so theirs need not be the hash. The key of a known order
+// or message holds nothing else
+static bool is_misplaced(const std::string& key, const std::string& value) {
+    return key != neroshop::crypto::sha3_256(value) && (is_order_or_message(value) || neroshop::get_database()->get_integer_params(
+        "SELECT EXISTS(SELECT key FROM mappings WHERE key = ?1 AND content IN ('order', 'message'))", { key }) == 1);
+}
+
+//-----------------------------------------------------------------------------
+
 bool Node::put(const std::string& key, const std::string& value) {
     // If data is a duplicate, skip it and return success (true)
     {
@@ -344,6 +364,11 @@ bool Node::put(const std::string& key, const std::string& value) {
     {
         std::unique_lock<std::shared_mutex> write_lock(data_mutex); // exclusive lock for both read & write
         if ((data.count(key) > 0) && data[key] != value) {
+            // The key of an order or a message is its hash, so what is there now does not belong there
+            if(is_order_or_message(value)) {
+                data[key] = value;
+                return true;
+            }
             log_info("Updating value for key {} ...", key);
             return set(key, value);
         }
@@ -607,7 +632,9 @@ void Node::rebuild_routing_table() {
 
     // Now safe to call public API methods like execute_params()
     for (const auto& [address, port] : addresses_and_ports) {
-        if (!ping(address, port)) {
+        auto result = ping_peer(address, port);
+        if (result == PingResult::Error) continue;
+        if (result == PingResult::NoReply) {
             log_error("rebuild_routing_table: failed to ping node {}:{}", address, port);
             database->execute_params("DELETE FROM routing_table WHERE address = ?1 AND port = ?2;", { address, std::to_string(port) });
             continue;
@@ -787,6 +814,10 @@ bool Node::send_tor_reply(const std::weak_ptr<Socks5Client>& connection, const s
 //-----------------------------------------------------------------------------
 
 bool Node::send_ping(const std::string& destination, uint16_t port) {
+    return ping_peer(destination, port) == PingResult::Pong;
+}
+
+Node::PingResult Node::ping_peer(const std::string& destination, uint16_t port) {
     // Generate transaction ID
     std::string transaction_id = generate_transaction_id();
 
@@ -922,7 +953,7 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
         log_error("send_query: {}", e.what());
         std::scoped_lock lock(pending_mutex);
         pending_requests.erase(transaction_id);
-        return false;
+        return PingResult::NoReply;
     }
 
     // Wait for a response
@@ -931,7 +962,7 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
         log_warn("send_ping: Timeout occurred. No response received for transaction ID: {}", transaction_id);
         std::scoped_lock lock(pending_mutex);
         pending_requests.erase(transaction_id);
-        return false;
+        return PingResult::NoReply;
     }
     auto end = std::chrono::steady_clock::now();
     auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
@@ -940,7 +971,13 @@ bool Node::send_ping(const std::string& destination, uint16_t port) {
     // Get the result
     std::vector<uint8_t> pong_message = future.get();
 
-    return true;
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    DhtMessage pong;
+    if (!pong.ParseFromArray(pong_message.data(), pong_message.size()) || !pong.has_response()) {
+        return PingResult::Error;
+    }
+    #endif
+    return PingResult::Pong;
 }
 
 //-----------------------------------------------------------------------------
@@ -1215,7 +1252,8 @@ int Node::send_put(const std::string& key, const std::string& value) {
     std::shuffle(closest_nodes.begin(), closest_nodes.end(), rng);
     //-----------------------------------------------
     // Keep track of the number of nodes to which put messages have been sent
-    size_t nodes_sent_count = 0;
+    size_t nodes_sent_count = 0; // Nodes that answered
+    int nodes_stored_count = 0; // Nodes that accepted the record
     std::unordered_set<std::shared_ptr<Node>> sent_nodes;
     std::unordered_set<std::shared_ptr<Node>> failed_nodes;
     // Send put message to the closest nodes
@@ -1276,6 +1314,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
             // TODO: upload file to new provider's hardware then only add them as provider once they receive the file
             //send_upload();
             add_provider(key, { node->get_address(), node_port });
+            ++nodes_stored_count;
         }
 
         node->announce_retry.store(true); // It is online, so what it missed need not wait for the heartbeat
@@ -1284,7 +1323,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
     }
     //-----------------------------------------------
     // Handle the case when there are fewer closest nodes than NEROSHOP_DHT_REPLICATION_FACTOR - this most likely means that there are not enough nodes in the network
-    if (closest_nodes.size() < NEROSHOP_DHT_REPLICATION_FACTOR) return nodes_sent_count;
+    if (closest_nodes.size() < NEROSHOP_DHT_REPLICATION_FACTOR) return nodes_stored_count;
     //-----------------------------------------------
     // If the desired number of nodes is not reached due to non-responses, replace failed nodes with new nodes and continue sending put messages
     if (nodes_sent_count < NEROSHOP_DHT_REPLICATION_FACTOR) {
@@ -1365,6 +1404,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
                     // TODO: upload file to new provider's hardware then only add them as provider once they receive the file
                     //send_upload();
                     add_provider(key, { replacement_node->get_address(), node_port });
+                    ++nodes_stored_count;
                 }
 
                 nodes_sent_count++;
@@ -1372,7 +1412,7 @@ int Node::send_put(const std::string& key, const std::string& value) {
         }
     }
     //-----------------------------------------------
-    return nodes_sent_count;
+    return nodes_stored_count;
 }
 
 //-----------------------------------------------------------------------------
@@ -1401,10 +1441,10 @@ std::string Node::send_get(const std::string& key) {
     #endif
 
     // First, check to see if we have the key before performing any other operations
-    if(has_key(key)) { return get(key); }
+    if(const std::string value = get(key); !value.empty() && !is_misplaced(key, value)) { return value; }
 
-    if(has_key_cached(key)) {
-        return get_cached(key); // Validate is slow so don't validate our cached hash table (for now)
+    if(const std::string value = has_key_cached(key) ? get_cached(key) : ""; !value.empty() && !is_misplaced(key, value)) {
+        return value; // Validate is slow so don't validate our cached hash table (for now)
     }
     //-----------------------------------------------
     // Second option is to check our providers to see if any holds the key we are looking for
@@ -1467,8 +1507,10 @@ std::string Node::send_get(const std::string& key) {
                 continue;
             }
             // Handle error or response
-            if(res_msg.has_error()) { // "Key not found"
-                remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+            if (res_msg.has_error()) {
+                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) {
+                    remove_provider(key, peer.address, peer.port);
+                }
                 continue;
             }
             else if (res_msg.has_response()) {
@@ -1548,8 +1590,10 @@ std::string Node::send_get(const std::string& key) {
                 continue;
             }
             // Handle error or response
-            if(res_msg.has_error()) { // "Key not found"
-                remove_provider(key, peer.address, peer.port); // Data is lost, remove peer from providers
+            if (res_msg.has_error()) {
+                if (res_msg.error().code() == static_cast<int>(DhtResultCode::RetrieveFailed)) {
+                    remove_provider(key, peer.address, peer.port);
+                }
                 continue;
             }
             else if (res_msg.has_response()) {
@@ -1717,6 +1761,10 @@ void Node::send_map(const std::string& destination, uint16_t port) {
         std::vector<uint8_t> map_response_message;
         try {
             map_response_message = future.get();
+            #if defined(NEROSHOP_USE_PROTOBUF)
+            DhtMessage reply;
+            if (!reply.ParseFromArray(map_response_message.data(), map_response_message.size()) || !reply.has_response()) continue;
+            #endif
             map_sent = true;
         } catch (const std::exception& e) {
             std::cerr << "[ERROR] Failed to parse future result for node: " << destination << "\n";
@@ -1784,8 +1832,14 @@ void Node::announce() {
         for (auto& [node, key, tid, reply] : sent) {
             if (reply.wait_until(deadline) == std::future_status::ready) {
                 try {
-                    reply.get();
+                    auto bytes = reply.get();
                     node->announce_misses = 0;
+                    #if defined(NEROSHOP_USE_PROTOBUF)
+                    DhtMessage msg;
+                    if (!msg.ParseFromArray(bytes.data(), bytes.size()) || !msg.has_response()) {
+                        node->unconfirmed.push_back(key);
+                    }
+                    #endif
                     continue;
                 } catch (const std::future_error& e) {} // Another query took over the tid, so it is not ours to erase
             } else {
@@ -2107,7 +2161,7 @@ void Node::republish_once() {
     int failed_puts = 0;
     int total_data = data.size();
     for (const auto& [key, value] : data) {
-        int put_responses = send_put(key, value); // returns number of nodes that responded to PUT
+        int put_responses = send_put(key, value); // returns number of nodes that stored it
 
         if(put_responses >= NEROSHOP_DHT_REPLICATION_FACTOR) {  // A successful PUT query is one that has been responded to by the right number of nodes
             successful_puts += 1;
@@ -2162,12 +2216,23 @@ bool Node::validate(const std::string& key, const std::string& value) {
 
     // Make sure value contains a valid metadata field
     if(!json.is_object()) { return false; }
+    // Copying json is recursive, so its depth has a limit
+    if(!order_seal::is_shallow(json, 16)) {
+        log_error("validate: The value is nested too deeply");
+        return false;
+    }
     if(!json.contains("metadata")) { return false; }
     if(!json["metadata"].is_string()) { return false; }
     std::string metadata = json["metadata"].get<std::string>();
     std::vector<std::string> valid_metadatas = { "user","listing","product_rating","seller_rating","order","message", };
     if (std::find(valid_metadatas.begin(), valid_metadatas.end(), metadata) == valid_metadatas.end()) {
         log_error("validate: Invalid metadata field: {}", metadata);
+        return false;
+    }
+
+    // Orders and messages are found by their hash. If a peer answers with something else, the next one is asked
+    if(is_misplaced(key, value)) {
+        log_error("validate: The key is not the hash of the value");
         return false;
     }
 
@@ -2251,14 +2316,37 @@ bool Node::validate_fields(const std::string& value) {
 
 //-----------------------------------------------------------------------------
 
+// An empty wallet that only checks signatures. Making one takes a second or more, because it prepares 10000
+// subaddresses, so there is one for all of them. Checking changes nothing in it, so threads can share it.
+// It is never deleted, since a thread may still use it when the daemon exits
+static const monero::monero_wallet_full& signature_wallet() {
+    static const monero::monero_wallet_full * const wallet = [] {
+        monero::monero_wallet_config wallet_config_obj;
+        wallet_config_obj.m_path = "";
+        wallet_config_obj.m_password = "";
+        wallet_config_obj.m_network_type = monero_network_type::STAGENET;
+        return monero::monero_wallet_full::create_wallet(wallet_config_obj, nullptr);
+    }();
+    return *wallet;
+}
+
+// Signature of a message made with the spend key of a primary address
+static bool verify_order_signature(const std::string& message, const std::string& address, const std::string& signature) {
+    if(!monero_utils::is_valid_address(address, monero_network_type::STAGENET)) return false;
+    return neroshop::is_spend_key_signature(signature_wallet().verify_message(message, address, signature));
+}
+
+//-----------------------------------------------------------------------------
+
 bool Node::verify(const std::string& value) const {
     nlohmann::json json = nlohmann::json::parse(value);
 
     // Get required fields from the value
     std::string metadata = json["metadata"].get<std::string>();
     std::string signed_message, signing_address, signature;
-    // Messages and orders don't need to be verified by peers since they will be encrypted then decrypted and verified by the intended recipient instead
-    if(metadata == "order") { return true; }
+    // Messages don't need to be verified by peers since they will be encrypted then decrypted and verified by the intended recipient instead
+    // Orders carry the buyer's signature. Old ones without it are still accepted, as unsigned
+    if(metadata == "order") { return order_seal::check(json, verify_order_signature) != order_seal::Status::Invalid; }
     if(metadata == "message") { return true; } // Signing address is encrypted
     if(metadata == "user") {
         if(!json["monero_address"].is_string()) { return false; }
@@ -2297,20 +2385,10 @@ bool Node::verify(const std::string& value) const {
     }
 
     // Verify the signed message
-    monero::monero_wallet_config wallet_config_obj;
-    wallet_config_obj.m_path = "";
-    wallet_config_obj.m_password = "";
-    wallet_config_obj.m_network_type = network_type;
-    std::unique_ptr<monero::monero_wallet_full> monero_wallet_obj = std::unique_ptr<monero_wallet_full>(monero_wallet_full::create_wallet (wallet_config_obj, nullptr));
-    bool verified = monero_wallet_obj->verify_message(signed_message, signing_address, signature).m_is_good;
-    if(!verified) {
+    if(!signature_wallet().verify_message(signed_message, signing_address, signature).m_is_good) {
         log_error("verify: Data verification failed");
-        monero_wallet_obj->close(false);
-        monero_wallet_obj.reset();
         return false;
     }
-    monero_wallet_obj->close(false);
-    monero_wallet_obj.reset();
 
     return true;
 }
@@ -2433,9 +2511,10 @@ void Node::heartbeat() {
                 std::string node_dest = node->get_address();
                 uint16_t node_port = node->get_port();
 
-                bool pinged = ping(node_dest, node_port);
+                auto result = ping_peer(node_dest, node_port);
+                if (result == PingResult::Error) continue;
 
-                if (pinged) {
+                if (result == PingResult::Pong) {
                     node->check_counter.store(0);
                     node->announce_retry.store(true);
                     total_successes += 1; // Count this success
@@ -2679,6 +2758,30 @@ void Node::run_reticulum() {
 
 //-----------------------------------------------------------------------------
 
+#if defined(NEROSHOP_USE_PROTOBUF)
+void Node::handle_reply(const DhtMessage& msg, const std::vector<uint8_t>& message) {
+    const auto& tid = msg.has_error() ? msg.error().tid() : msg.response().tid();
+    if (tid.compare(0, 6, "image-") != 0) {
+        if (msg.has_error()) {
+            std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+        }
+        #ifdef NEROSHOP_DEBUG
+        else {
+            std::cout << "\033[32m" << msg.response().DebugString() << "\033[0m\n";
+        }
+        #endif
+    }
+    if (tid.empty()) return;
+
+    std::scoped_lock lock(pending_mutex);
+    auto it = pending_requests.find(tid);
+    if (it != pending_requests.end()) {
+        it->second.set_value(message);
+        pending_requests.erase(it);
+    }
+}
+#endif
+
 void Node::handle_reticulum_message(const std::vector<uint8_t>& message) {
     // same ParseFromArray / msgpack_unpack_next dispatch as handle_tor_message,
     // then reticulum_client->send(sender_destination_hash, response) instead of send_query()
@@ -2706,20 +2809,8 @@ void Node::handle_reticulum_message(const std::vector<uint8_t>& message) {
         on_ping(message, sender_address);
         on_map(message, sender_address);
     }
-    else if (msg.has_response()) {
-        const auto& response = msg.response();
-        std::string tid = response.tid();
-        if (!tid.empty()) {
-            std::scoped_lock lock(pending_mutex);
-            auto it = pending_requests.find(tid);
-            if (it != pending_requests.end()) {
-                it->second.set_value(message);
-                pending_requests.erase(it);
-            }
-        }
-    }
-    else if (msg.has_error()) {
-        std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+    else if (msg.has_response() || msg.has_error()) {
+        handle_reply(msg, message);
     }
     else {
         log_warn("handle_reticulum_message: Unknown protobuf message type received");
@@ -2766,7 +2857,7 @@ void Node::run_i2p() {
         timeout.tv_sec = 0;
         timeout.tv_usec = 100000; // 100 milliseconds
 
-        int ready = select(sam_client->get_socket() + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::select(sam_client->get_socket() + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             perror("select");
             break; // or continue, depending on our needs
@@ -2778,7 +2869,7 @@ void Node::run_i2p() {
         if (FD_ISSET(sam_client->get_socket(), &readfds)) {
             sockaddr_in from_addr = {};
             socklen_t addr_len = sizeof(from_addr);
-            ssize_t received_bytes = ::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
+            ssize_t received_bytes = sockets::recvfrom(sam_client->get_socket(), buffer.data(), buffer.size(), 0, (sockaddr*)&from_addr, &addr_len);
 
             if (received_bytes < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -2850,28 +2941,8 @@ void Node::run_i2p() {
                     on_ping(payload_bytes, dest_b64);
                     on_map(payload_bytes, dest_b64);
                 }
-                else if (msg.has_response()) {
-                    const neroshop::Response& response = msg.response();
-                    // Print/debug the response message
-                    #ifdef NEROSHOP_DEBUG
-                    std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
-                    #endif
-
-                    // Handle promise fulfillment by tid
-                    std::string tid = response.tid();
-                    if (!tid.empty()) {
-                        std::scoped_lock lock(pending_mutex);
-                        auto it = pending_requests.find(tid);
-                        if (it != pending_requests.end()) {
-                            // Pass raw protobuf bytes directly
-                            it->second.set_value(payload_bytes);
-                            pending_requests.erase(it);
-                        }
-                    }
-                }
-                else if (msg.has_error()) {
-                    // Print/debug the error message
-                    std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+                else if (msg.has_response() || msg.has_error()) {
+                    handle_reply(msg, payload_bytes);
                 }
                 else {
                     log_warn("run: Unknown Protobuf message type received");
@@ -2987,7 +3058,7 @@ void Node::run_i2p() {
                     datagram.insert(datagram.end(), response.begin(), response.end());
 
                     // Send back a response to the same from_addr we recvfrom (SAM UDP bridge at port 7655)
-                    int bytes_sent = ::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
+                    int bytes_sent = sockets::sendto(sam_client->get_socket(), datagram.data(), datagram.size(), 0,
                                     (sockaddr*)&from_addr, addr_len);
                     if (bytes_sent < 0) {
                         perror("sendto");
@@ -3034,7 +3105,9 @@ void Node::run_tor() {
     log_info("[run] Listening for Tor TCP framed messages...");
 
     // Writing to a connection that the other side has closed must fail with EPIPE instead of killing the daemon
+    #if defined(SIGPIPE) // Windows has no SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
+    #endif
 
     unsigned int threads = std::max(1u, std::thread::hardware_concurrency());
     TorFrames frames;
@@ -3044,27 +3117,29 @@ void Node::run_tor() {
     ThreadPool pool(threads);
 
     // --- Step 1: Setup a listening socket on localhost:50881 ---
-    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockets::Handle listen_fd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd < 0) {
         log_error("Failed to create listening socket");
         return;
     }
 
-    if (listen_fd >= FD_SETSIZE) {
-        close(listen_fd);
+    if (!sockets::selectable(listen_fd)) {
+        sockets::close(listen_fd);
         throw std::runtime_error("Tor listener exceeds select descriptor limit");
     }
 
+    #ifndef _WIN32
     int opt = 1;
     setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    #endif
 
     sockaddr_in listen_addr{};
     listen_addr.sin_family = AF_INET;
     listen_addr.sin_port = htons(get_port()); // Use already-reserved port
     listen_addr.sin_addr.s_addr = inet_addr("127.0.0.1");//INADDR_ANY;
 
-    if (::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
-        close(listen_fd);
+    if (sockets::bind(listen_fd, (sockaddr*)&listen_addr, sizeof(listen_addr)) < 0) {
+        sockets::close(listen_fd);
         throw std::runtime_error(std::string("Failed to bind to port ") + std::to_string(get_port()));
     } else {
         log_info("Listening on 127.0.0.1:{} for incoming Tor connections...", get_port());
@@ -3072,7 +3147,7 @@ void Node::run_tor() {
 
     if (::listen(listen_fd, SOMAXCONN) < 0) {
         log_error("Failed to listen on 127.0.0.1:{}", static_cast<int>(get_port()));
-        close(listen_fd);
+        sockets::close(listen_fd);
         return;
     }
 
@@ -3083,7 +3158,7 @@ void Node::run_tor() {
         FD_ZERO(&readfds);
 
         FD_SET(listen_fd, &readfds);
-        int maxfd = listen_fd;
+        sockets::Handle maxfd = listen_fd;
 
         bool paused = false;
         {
@@ -3091,13 +3166,19 @@ void Node::run_tor() {
             const auto now = TorFrames::Clock::now();
             std::vector<std::string> expired;
             for (const auto& [peer, client] : tor_peers) {
-                const int fd = client->get_socket();
+                const sockets::Handle fd = client->get_socket();
                 auto& stream = tor_buffers[peer];
-                if (fd < 0 || fd >= FD_SETSIZE || stream.expired(now)) {
+                if (!sockets::selectable(fd) || stream.expired(now)) {
                     expired.push_back(peer);
                     continue;
                 }
                 if (frames.readable(stream, now)) {
+                    #ifdef _WIN32
+                    if (readfds.fd_count >= FD_SETSIZE) {
+                        expired.push_back(peer);
+                        continue;
+                    }
+                    #endif
                     FD_SET(fd, &readfds);
                     maxfd = std::max(maxfd, fd);
                 } else paused = true;
@@ -3108,7 +3189,7 @@ void Node::run_tor() {
         // A paused socket may already be readable. Only poll it again after
         // a worker has had time to free space, even if no new data arrives.
         timeval timeout = {0, paused ? 20000 : 100000};
-        int ready = select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
+        int ready = sockets::select(maxfd + 1, &readfds, nullptr, nullptr, &timeout);
         if (ready < 0) {
             if (errno == EINTR || errno == EBADF) continue; // Interrupted, or a connection was just replaced
             log_error("select() failed: {}", strerror(errno));
@@ -3120,12 +3201,12 @@ void Node::run_tor() {
         if (FD_ISSET(listen_fd, &readfds)) {
             sockaddr_in client_addr{};
             socklen_t client_len = sizeof(client_addr);
-            int client_fd = accept(listen_fd, (sockaddr*)&client_addr, &client_len);
+            sockets::Handle client_fd = sockets::accept(listen_fd, (sockaddr*)&client_addr, &client_len);
             if (client_fd < 0) {
                 log_warn("Failed to accept incoming connection");
                 continue;
-            } else if (client_fd >= FD_SETSIZE) {
-                close(client_fd);
+            } else if (!sockets::selectable(client_fd)) {
+                sockets::close(client_fd);
             } else {
                 auto tm = socks5_client ? socks5_client->get_tor_manager() : nullptr;
                 auto new_client = std::make_shared<Socks5Client>("127.0.0.1", tm ? tm->get_socks_port() : 9050);
@@ -3148,8 +3229,8 @@ void Node::run_tor() {
         {
             std::scoped_lock lock(tor_peers_mutex);
             for (auto& [peer, client] : tor_peers) {
-                const int fd = client->get_socket();
-                if (fd < 0 || fd >= FD_SETSIZE || !FD_ISSET(fd, &readfds)) continue;
+                const sockets::Handle fd = client->get_socket();
+                if (!sockets::selectable(fd) || !FD_ISSET(fd, &readfds)) continue;
                 auto& stream = tor_buffers[peer];
                 if (!frames.start(stream)) continue;
                 // Never consume bytes belonging to the next frame. Each ready
@@ -3158,7 +3239,7 @@ void Node::run_tor() {
                 auto* dest = header ? reinterpret_cast<uint8_t*>(&stream.length) + stream.received
                                     : stream.frame->bytes.data() + (stream.received - 4);
                 const auto remaining = (header ? 4 : stream.length + 4) - stream.received;
-                const auto n = recv(fd, dest, remaining, MSG_DONTWAIT);
+                const auto n = sockets::recv_nowait(fd, dest, remaining);
                 if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
                 if (n <= 0) {
                     peers_to_remove.push_back(peer);
@@ -3199,7 +3280,7 @@ void Node::run_tor() {
         } // Mutex released here
     }
 
-    close(listen_fd);
+    sockets::close(listen_fd);
     log_info("[run] Done listening for Tor TCP framed messages.");
 }
 
@@ -3251,26 +3332,8 @@ void Node::handle_tor_message(const std::shared_ptr<TorFrames::Frame>& frame, co
         on_ping(message, sender_onion);
         on_map(message, sender_onion);
     }
-    else if (msg.has_response()) {
-        const auto& response = msg.response();
-        #ifdef NEROSHOP_DEBUG
-        if (response.tid().compare(0, 6, "image-") != 0)
-            std::cout << "\033[32m" << response.DebugString() << "\033[0m\n";
-        #endif
-
-        std::string tid = response.tid();
-        if (!tid.empty()) {
-            std::scoped_lock lock(pending_mutex);
-            auto it = pending_requests.find(tid);
-            if (it != pending_requests.end()) {
-                it->second.set_value(message);  // fulfill promise with raw response bytes
-                pending_requests.erase(it);
-                return;
-            }
-        }
-    }
-    else if (msg.has_error()) {
-        std::cout << "\033[91m" << msg.error().DebugString() << "\033[0m\n";
+    else if (msg.has_response() || msg.has_error()) {
+        handle_reply(msg, message);
     }
     else {
         log_warn("handle_tor_message: Unknown protobuf message type received");
