@@ -15,6 +15,7 @@
 #include "../tools/timestamp.hpp"
 #include "../tools/string.hpp"
 #include "../wallet/wallet.hpp"
+#include "../wallet/monero/signature.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
 #include <fstream>
@@ -323,11 +324,18 @@ void User::clear_cart() {
 ////////////////////
 // order-related stuff here
 ////////////////////
-void User::create_order(const std::string& shipping_address) {//const {
+void User::create_order(const std::string& shipping_address, PaymentOption payment_option, const OrderListings& listings) {
     // name(first, last), address1(street, p.o box, company name, etc.), address2(apt number, suite, unit, building, floor, etc.) city, zip/postal_code, state/province/region country, optional(phone, email)
     try {
         std::shared_ptr<neroshop::Order> order(std::make_shared<neroshop::Order>());//(new neroshop::Order());
-        order->create_order(*cart.get(), shipping_address); // we are using crypto, not debit/credit cards so no billing address is needed
+        order->set_signer([this](const std::string& message) {
+            if(!wallet) return std::string();
+            return wallet->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+        });
+        order->set_verifier([this](const std::string& message, const std::string& address, const std::string& signature) {
+            return wallet && is_signed_by(*wallet->get_monero_wallet(), monero_utils::is_valid_address, message, address, signature);
+        });
+        order->create_order(*cart.get(), shipping_address, payment_option, listings); // we are using crypto, not debit/credit cards so no billing address is needed
         order_list.push_back(order); // whether an order fails or succeeds, store it regardless
     } catch(std::exception& e) {
         std::cout << e.what() << "\n";

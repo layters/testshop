@@ -17,7 +17,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 
 //-----------------------------------------------------------------------------
 
-Client::Client(int sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
+Client::Client(sockets::Handle sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
     this->sockfd = sockfd;
     this->addr = client_addr;
 }
@@ -35,9 +35,9 @@ Client::~Client() {
 //-----------------------------------------------------------------------------
 
 void Client::create() {
-    #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     if(sockfd > 0) return; // socket must be -1 before a new one can be created (if socket is not null then it means it was never closed)
-	sockfd = ::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
+	sockfd = sockets::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
 	if(sockfd < 0) {
 		neroshop::log_error("::socket: failed to create a socket");
 	}    
@@ -51,7 +51,7 @@ void Client::create() {
     timeout.tv_sec = 5;
     timeout.tv_usec = 0;
 
-    if (setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
+    if (sockets::setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
         perror("setsockopt failed");
     }
     #endif
@@ -77,7 +77,7 @@ bool Client::connect(uint16_t port, std::string address) {
     }    
 
     for (struct addrinfo* p = result; p != NULL; p = p->ai_next) {
-        if (::connect(sockfd, p->ai_addr, p->ai_addrlen) < 0) {
+        if (sockets::connect(sockfd, p->ai_addr, p->ai_addrlen) < 0) {
             perror("connect failed");
             continue;
         }
@@ -85,6 +85,7 @@ bool Client::connect(uint16_t port, std::string address) {
         std::lock_guard<std::mutex> lock(mutex);
         inbox.clear();
         awaiting_reply = false;
+        late_values.clear();
         connection_lost = false;
         return true;  // Return true immediately after a successful connection
     }
@@ -122,8 +123,8 @@ bool Client::connect(uint16_t port, std::string address) {
 //-----------------------------------------------------------------------------
 
 void Client::write(const std::string& text) {
-    #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	ssize_t write_result = ::write(sockfd, text.c_str(), text.length());
+    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+	ssize_t write_result = sockets::write(sockfd, text.c_str(), text.length());
 	if(write_result < 0) { // -1 = error
 		std::cerr << "Could not write to server" << std::endl;
 	}    
@@ -134,10 +135,10 @@ void Client::write(const std::string& text) {
 
 std::string Client::read()
 {
-    #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     char buffer[1024];
 	memset(buffer, 0, 1024); // clear buffer (fills buffer with 0's) before reading into buffer//bzero(buffer, 1024); // bzero is deprecated
-	ssize_t read_result = ::read(sockfd, buffer, 1023);
+	ssize_t read_result = sockets::read(sockfd, buffer, 1023);
 	if(read_result < 0) {
 		std::cerr << "Could not read from server" << std::endl;	
 	}
@@ -157,7 +158,7 @@ void Client::send(const std::vector<uint8_t>& message) {
     #endif
     size_t total_sent = 0;
     while (total_sent < message.size()) {
-        ssize_t sent_bytes = ::send(sockfd, message.data() + total_sent, message.size() - total_sent, flags);
+        ssize_t sent_bytes = sockets::send(sockfd, message.data() + total_sent, message.size() - total_sent, flags);
         if (sent_bytes < 0) {
             if (errno == EINTR) continue;
             perror("send");
@@ -173,7 +174,7 @@ void Client::send(const std::vector<uint8_t>& message) {
 void Client::send_to(const std::vector<uint8_t>& message, const struct sockaddr_in& dest_addr) {
     assert(socket_type == SocketType::Socket_UDP && "Socket is not UDP");
     // ::sendto()
-    ssize_t sent_bytes = ::sendto(sockfd, message.data(), message.size(), 0, (struct sockaddr*)&dest_addr, sizeof(dest_addr));
+    ssize_t sent_bytes = sockets::sendto(sockfd, message.data(), message.size(), 0, (struct sockaddr*)&dest_addr, sizeof(dest_addr));
     if (sent_bytes < 0) {
         perror("sendto");
     }    
@@ -201,11 +202,10 @@ ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
             return size;
         }
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-        struct pollfd pfd = { sockfd, POLLIN, 0 };
-        int ready = ::poll(&pfd, 1, (remaining > 0) ? static_cast<int>(remaining) : 0);
+        int ready = sockets::wait(sockfd, POLLIN, (remaining > 0) ? static_cast<int>(remaining) : 0);
         if (ready < 0 && errno == EINTR) continue;
         if (ready <= 0) break; // timed out: a partial message stays in the inbox
-        ssize_t recv_bytes = ::recv(sockfd, buffer.data(), buffer.size(), 0);
+        ssize_t recv_bytes = sockets::recv(sockfd, buffer.data(), buffer.size(), 0);
         if (recv_bytes <= 0) {
             if (recv_bytes < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
             neroshop::log_error("Client::receive: connection to server lost");
@@ -227,7 +227,7 @@ ssize_t Client::receive_from(std::vector<uint8_t>& message, const struct sockadd
     std::vector<uint8_t> buffer(BUFFER_SIZE);
     // addr must be constructed first before passing as arg
     socklen_t addr_len = static_cast<socklen_t>(sizeof(addr));
-    ssize_t recv_bytes = ::recvfrom(sockfd, buffer.data(), BUFFER_SIZE, 0, (struct sockaddr*)&addr, &addr_len);
+    ssize_t recv_bytes = sockets::recvfrom(sockfd, buffer.data(), BUFFER_SIZE, 0, (struct sockaddr*)&addr, &addr_len);
     if (recv_bytes == -1) {
         perror("recvfrom");
         return recv_bytes;
@@ -247,30 +247,37 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
     if (connection_lost) return;
 
     std::vector<uint8_t> response;
+    // Asked for the same again: the daemon still works on it, so only go on waiting
+    const bool is_repeated = awaiting_reply && method == last_method && args == last_args;
     // Never have two requests in flight: an older daemon reads two that are queued as one.
-    // So first take the late answer to a request that timed out, and throw it away.
-    if (awaiting_reply) {
+    // So first take the late answer to a request that timed out. Nobody waits for it anymore.
+    if (awaiting_reply && !is_repeated) {
         if (receive(response, busy_timeout_ms) < 0) return;
         awaiting_reply = false;
+        if (last_method == "get") keep_late_value(last_args.front().second, response);
     }
 
-    neroshop::Query query;
-    query.set_version(NEROSHOP_DHT_VERSION);
-    query.set_query(method);
-    query.set_tid(std::to_string(++last_tid));
-    for (const auto& [name, value] : args) {
-        (*query.mutable_args())[name] = value;
+    if (!is_repeated) {
+        neroshop::Query query;
+        query.set_version(NEROSHOP_DHT_VERSION);
+        query.set_query(method);
+        query.set_tid(std::to_string(++last_tid));
+        for (const auto& [name, value] : args) {
+            (*query.mutable_args())[name] = value;
+        }
+        last_method = method;
+        last_args = args;
+
+        neroshop::DhtMessage msg;
+        *msg.mutable_query() = query;
+
+        // Serialize to bytes
+        std::vector<uint8_t> packed_data(msg.ByteSizeLong());
+        msg.SerializeToArray(packed_data.data(), packed_data.size());
+
+        // Send the message
+        send(packed_data);
     }
-
-    neroshop::DhtMessage msg;
-    *msg.mutable_query() = query;
-
-    // Serialize to bytes
-    std::vector<uint8_t> packed_data(msg.ByteSizeLong());
-    msg.SerializeToArray(packed_data.data(), packed_data.size());
-
-    // Send the message
-    send(packed_data);
 
     // Receive response
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -280,13 +287,14 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
             awaiting_reply = !connection_lost;
             return;
         }
+        awaiting_reply = false;
 
         // Parse the response
         neroshop::DhtMessage resp_msg;
         if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) return;
         // The daemon echoes the tid in responses. Errors carry none, but with one request in flight
         // at a time, an error read here can only be the answer to this request
-        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != query.tid()) continue;
+        if (resp_msg.has_response() && !resp_msg.response().tid().empty() && resp_msg.response().tid() != std::to_string(last_tid)) continue;
         reply = response;
         return;
     }
@@ -295,8 +303,41 @@ void Client::request(const std::string& method, const std::vector<std::pair<std:
 
 //-----------------------------------------------------------------------------
 
+// The daemon does not keep what it gets from other nodes, so a value that took longer than the timeout
+// would never arrive, no matter how often it is asked for
+void Client::keep_late_value(const std::string& key, const std::vector<uint8_t>& response) {
+    #if defined(NEROSHOP_USE_PROTOBUF)
+    neroshop::DhtMessage message;
+    if (response.size() > 1000000 || !message.ParseFromArray(response.data(), static_cast<int>(response.size())) || message.has_error()) return;
+    const auto& data = message.response().response().data();
+    const auto it = data.find("value");
+    if (it == data.end()) return;
+    if (late_values.size() >= 100) late_values.clear();
+    late_values[key] = it->second;
+    #endif
+}
+
+//-----------------------------------------------------------------------------
+
+std::string Client::take_late_value(const std::string& key) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto it = late_values.find(key);
+    if (it == late_values.end()) return "";
+    const std::string value = std::move(it->second);
+    late_values.erase(it);
+    return value;
+}
+
+//-----------------------------------------------------------------------------
+
 void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply) {
     request("put", {{"key", key}, {"value", value}}, reply, 60000);
+}
+
+//-----------------------------------------------------------------------------
+
+void Client::put(const std::string& key, const std::string& value, std::vector<uint8_t>& reply, int timeout_ms) {
+    request("put", {{"key", key}, {"value", value}}, reply, timeout_ms, timeout_ms);
 }
 
 //-----------------------------------------------------------------------------
@@ -340,7 +381,7 @@ void Client::clear(std::vector<uint8_t>& reply) {
 //-----------------------------------------------------------------------------
 
 void Client::close() {
-	::close(sockfd);
+	sockets::close(sockfd);
 }
 
 //-----------------------------------------------------------------------------
@@ -372,7 +413,7 @@ neroshop::Client * Client::get_main_client() {
 
 //-----------------------------------------------------------------------------
 
-int Client::get_socket() const {
+sockets::Handle Client::get_socket() const {
     return sockfd;
 }
 
@@ -381,7 +422,7 @@ int Client::get_socket() const {
 int Client::get_max_buffer_recv_size() const {
     int max_buffer_size;
     socklen_t bufferSizeLen = sizeof(max_buffer_size);
-    if (getsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, &max_buffer_size, &bufferSizeLen) == 0) {
+    if (sockets::getsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, &max_buffer_size, &bufferSizeLen) == 0) {
         // `max_buffer_size` contains the maximum receive buffer size
         std::cout << "Maximum receive buffer size: " << max_buffer_size << " bytes" << std::endl;
     } else {

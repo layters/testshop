@@ -9,7 +9,7 @@ namespace neroshop {
 
 Server::Server() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 	//#if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	sockfd = ::socket(AF_INET, SOCK_STREAM, 0);
+	sockfd = sockets::socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd < 0) {
         perror("socket");
 		throw std::runtime_error("Failed to create socket.");
@@ -19,7 +19,7 @@ Server::Server() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 Server::Server(SocketType socket_type) : sockfd(-1), socket_type(socket_type) {
     const auto protocol = (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM;
     
-    sockfd = ::socket(AF_INET, protocol, 0);
+    sockfd = sockets::socket(AF_INET, protocol, 0);
     if (sockfd < 0) {
         perror("socket");
         throw std::runtime_error("Failed to create socket.");
@@ -45,7 +45,7 @@ bool Server::bind(uint16_t port)
     this->addr.sin_family = AF_INET;
     this->addr.sin_addr.s_addr = INADDR_ANY; // sets the IP address in the sockaddr_in structure to the IP address of the current machine, which means that the server will be bound to all available network interfaces.
 
-    if (::bind(sockfd, (struct sockaddr *) &this->addr, sizeof(this->addr)) == -1) {
+    if (sockets::bind(sockfd, (struct sockaddr *) &this->addr, sizeof(this->addr)) == -1) {
         if (errno == EADDRINUSE) {
             std::cerr << "Port " << port << " is already in use!" << std::endl;
             close();
@@ -85,14 +85,14 @@ bool Server::bind(const std::string& address, uint16_t port) {
             this->addr.sin_family = AF_INET;
             this->addr.sin_addr = addr_in->sin_addr;
             this->addr.sin_port = htons(port);
-            bound = (::bind(sockfd, (struct sockaddr*)&this->addr, sizeof(this->addr)) == 0);
+            bound = (sockets::bind(sockfd, (struct sockaddr*)&this->addr, sizeof(this->addr)) == 0);
         }
         else if (rp->ai_family == AF_INET6) {
             struct sockaddr_in6* addr_in6 = (struct sockaddr_in6*)rp->ai_addr;
             this->addr6.sin6_family = AF_INET6;
             this->addr6.sin6_addr = addr_in6->sin6_addr;//in6addr_loopback; // Use the IPv6 loopback address
             this->addr6.sin6_port = htons(port);
-            bound = (::bind(sockfd, (struct sockaddr*)&this->addr6, sizeof(this->addr6)) == 0);
+            bound = (sockets::bind(sockfd, (struct sockaddr*)&this->addr6, sizeof(this->addr6)) == 0);
         }
         if (bound) {
             break;
@@ -127,7 +127,7 @@ bool Server::accept() {
     struct sockaddr_in client_addr;
     socklen_t addr_len = sizeof(client_addr);
     
-    int client_fd = ::accept(sockfd, (struct sockaddr*) &client_addr, &addr_len);
+    sockets::Handle client_fd = sockets::accept(sockfd, (struct sockaddr*) &client_addr, &addr_len);
     if (client_fd == -1) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             // No connection is available right now, just return false to indicate no client was accepted
@@ -154,8 +154,8 @@ std::unique_ptr<Client> Server::take_client() {
 }
 ////////////////////
 void Server::write(const std::string& message) {
-    #if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	ssize_t write_result = ::write(clients.back()->sockfd, message.c_str(), message.length()/*buffer, strlen(buffer)*/);
+    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+	ssize_t write_result = sockets::write(clients.back()->sockfd, message.c_str(), message.length());
     if(write_result < 0) { // -1 = error
         perror("write");
         std::cout << "Server unable to write to client" << std::endl;
@@ -165,9 +165,9 @@ void Server::write(const std::string& message) {
 ////////////////////
 std::string Server::read() // receive data
 {
-#if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+#if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     std::array<char, 1024> buffer{0}; // zero-initialize the buffer
-    ssize_t read_result = ::read(clients.back()->sockfd, buffer.data(), buffer.size()-1);
+    ssize_t read_result = sockets::read(clients.back()->sockfd, buffer.data(), buffer.size()-1);
     if (read_result < 0) {
         perror("socket read error:");
         shutdown();
@@ -198,7 +198,7 @@ void Server::send(const std::vector<uint8_t>& message) {
     // use a loop to repeatedly call send() until all the bytes are sent
     size_t total_sent = 0;
     while (total_sent < size) {
-        int bytes_sent = ::send(clients.back()->sockfd, data + total_sent, size - total_sent, 0);
+        int bytes_sent = sockets::send(clients.back()->sockfd, data + total_sent, size - total_sent, 0);
         if (bytes_sent == -1) {
             perror("send");
             break;
@@ -223,7 +223,7 @@ void Server::send_to(const std::vector<uint8_t>& message, const struct sockaddr_
         return;
     }   
     // addr must be constructed first before passing as arg
-    int bytes_sent = ::sendto(sockfd, data, size, 0, (struct sockaddr*)&addr, sizeof(addr));
+    int bytes_sent = sockets::sendto(sockfd, data, size, 0, (struct sockaddr*)&addr, sizeof(addr));
     if (bytes_sent == -1) {
         perror("sendto");
     }
@@ -242,7 +242,7 @@ ssize_t Server::receive(std::vector<uint8_t>& message) {
     // Returns one whole request: a large one takes several reads, and one read can hold two
     size_t size = get_message_size(inbox);
     if (size == 0 || (size != SIZE_MAX && inbox.size() < size)) {
-        ssize_t recv_bytes = ::recv(clients.back()->sockfd, buffer.data(), BUFFER_SIZE, 0); // In the case of TCP, the server should receive from the client's sockfd, as this is the socket that is connected to the client and is used to communicate with the client.
+        ssize_t recv_bytes = sockets::recv(clients.back()->sockfd, buffer.data(), BUFFER_SIZE, 0); // In the case of TCP, the server should receive from the client's sockfd, as this is the socket that is connected to the client and is used to communicate with the client.
         if (recv_bytes == -1) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 // No clients connected, return received bytes
@@ -276,7 +276,7 @@ ssize_t Server::receive_from(std::vector<uint8_t>& message, const struct sockadd
     std::vector<uint8_t> buffer(BUFFER_SIZE);
     // addr must be constructed first before passing as arg
     socklen_t addr_len = static_cast<socklen_t>(sizeof(addr));
-    ssize_t recv_bytes = ::recvfrom(sockfd, buffer.data(), BUFFER_SIZE, 0, (struct sockaddr*)&addr, &addr_len); // A server should receive from its own sockfd in the case of UDP
+    ssize_t recv_bytes = sockets::recvfrom(sockfd, buffer.data(), BUFFER_SIZE, 0, (struct sockaddr*)&addr, &addr_len); // A server should receive from its own sockfd in the case of UDP
     if (recv_bytes == -1) {
         perror("recvfrom");
         return recv_bytes;
@@ -289,7 +289,7 @@ ssize_t Server::receive_from(std::vector<uint8_t>& message, const struct sockadd
 ////////////////////
 void Server::close() {
     if (sockfd >= 0) {
-        ::close(sockfd);
+        sockets::close(sockfd);
         sockfd = -1;
     
         // Close all connected clients
@@ -305,8 +305,8 @@ void Server::shutdown() {
 }
 ////////////////////
 void Server::init_socket(const std::string& address, uint16_t port) {
-	#if defined(__gnu_linux__) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
-	sockfd = ::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
+	#if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+	sockfd = sockets::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
     if (sockfd < 0) {
 		throw std::runtime_error("Failed to create socket.");
 	}
@@ -316,7 +316,7 @@ void Server::init_socket(const std::string& address, uint16_t port) {
 The setsockopt() function is used to set the socket option, and the SO_REUSEADDR and SO_REUSEPORT options are used to enable the reuse of local addresses and ports. The one variable is set to 1 to enable the options, and its address and size are passed to the setsockopt() function as arguments.*/
 	// set socket options : SO_REUSEADDR (TCP:restart a closed/killed process on the same address so you can reuse address over and over again)
 	// TO prevent the "Address already in use" error and allow reuse of local addresses and ports
-	#ifdef NEROSHOP_DEBUG
+	#if defined(NEROSHOP_DEBUG) && !defined(_WIN32)
 	int opt = 1; // enable
     if(setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt)) < 0) {
         throw std::runtime_error("Failed to set socket option SO_REUSEADDR.");
@@ -331,7 +331,7 @@ The setsockopt() function is used to set the socket option, and the SO_REUSEADDR
 }
 ////////////////////
 ////////////////////
-int Server::get_socket() const {
+sockets::Handle Server::get_socket() const {
     return sockfd;
 }
 ////////////////////
@@ -350,6 +350,11 @@ int Server::get_client_count() const {
 ////////////////////
 ////////////////////
 void Server::set_nonblocking(bool nonblocking) {
+    #ifdef _WIN32
+    if (sockets::set_nonblocking(sockfd, nonblocking) == -1) {
+        throw std::runtime_error("ioctlsocket FIONBIO failed");
+    }
+    #else
     int flags = fcntl(sockfd, F_GETFL, 0);
     if(flags == -1) {
         perror("fcntl F_GETFL");
@@ -367,6 +372,7 @@ void Server::set_nonblocking(bool nonblocking) {
         perror("fcntl F_SETFL");
         throw std::runtime_error("set_nonblocking: Failed to set socket to non-blocking mode.");
     }
+    #endif
 }        
 ////////////////////
 }
