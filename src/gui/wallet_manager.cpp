@@ -395,6 +395,13 @@ void neroshop::WalletManager::finishPayment(PaymentResult result) {
     }
 }
 
+void neroshop::WalletManager::cancelNodeSync() {
+    if (!session || shuttingDown) return;
+    connected = synced = daemonSynced = false;
+    generation = session->connect({});
+    setWaiting(false);
+}
+
 void neroshop::WalletManager::nodeConnect(const QString& ip, const QString& port, const QString& username, const QString& password) {
     requestConnection(false, ip + ":" + port,
         [host = ip.toStdString(), number = port.toStdString(), user = username.toStdString(),

@@ -29,6 +29,22 @@ for (const name of ['nodeAddress','nodeKey','connectRemoteNode']) method(setting
 for (const name of ['showWalletMessage','onRemoteConnectionFinished','onLocalConnectionFinished'])
     method(main, name)
 method(login, 'startWalletSync')
+method(settings, 'cancelNodeSync')
+let cancelled = 0
+ctx.Wallet.cancelNodeSync = () => ++cancelled
+const change = name => vm.runInContext(settings.split('on' + name + 'Changed: ')[1].split('\n')[0],ctx)
+ctx.pendingRemoteSync = true
+change('MoneroNodeType')
+assert.equal(ctx.pendingRemoteSync, false)
+assert.equal(cancelled, 1)
+ctx.moneroDaemonAutoSync = false
+ctx.manualConnection = true
+change('MoneroDaemonAutoSync')
+assert.equal(cancelled, 1)
+ctx.manualConnection = false
+change('MoneroDaemonAutoSync')
+assert.equal(cancelled, 2)
+ctx.moneroDaemonAutoSync = true
 for (const [host, port, expected] of [
     ['127.0.0.1', '', '127.0.0.1:38081'],
     ['http://127.0.0.1:18081', '', 'http://127.0.0.1:18081'],

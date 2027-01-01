@@ -60,8 +60,13 @@ Popup {
     property bool manualConnection: false
     property bool pendingRemoteSync: false
     onManualConnectionChanged: if (manualConnection) pendingRemoteSync = false
-    onMoneroDaemonAutoSyncChanged: if (!moneroDaemonAutoSync) pendingRemoteSync = false
-    onMoneroNodeTypeChanged: pendingRemoteSync = false
+    onMoneroDaemonAutoSyncChanged: if (!moneroDaemonAutoSync && !manualConnection) cancelNodeSync()
+    onMoneroNodeTypeChanged: cancelNodeSync()
+
+    function cancelNodeSync() {
+        pendingRemoteSync = false
+        if (Wallet.opened) Wallet.cancelNodeSync()
+    }
 
     function resumeRemoteSync() {
         if (pendingRemoteSync && moneroDaemonAutoSync && moneroNodeType === 0)

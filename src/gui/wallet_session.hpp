@@ -37,6 +37,7 @@ public:
         return session;
     }
 
+    // An empty probe cancels the current endpoint without closing the wallet.
     uint64_t connect(Probe next) {
         std::lock_guard<std::mutex> lock(mutex);
         if (closing) return generation;
@@ -256,24 +257,25 @@ private:
         bool announced = false;
         std::unique_lock<std::mutex> lock(mutex);
         while (true) {
-            auto requested = [&] { return closing || probe || (online && (payment || dirty)); };
+            auto requested = [&] { return closing || id != generation || (online && (payment || dirty)); };
             if (endpoint) changed.wait_until(lock, nextSync, requested);
             else changed.wait(lock, requested);
-            const bool first = bool(probe);
+            const bool first = id != generation;
             if (closing || first) {
                 wallet->ready = online = false;
                 cancelQueuedPayment();
-                if (id) {
+                if (endpoint) {
                     lock.unlock();
                     disconnect();
                     lock.lock();
                     if (retained) events.emplace_back(Event::CloseError, generation);
                 }
                 if (closing) break;
-                wallet->cancel_payment = false;
                 id = generation;
-                needHistory = true;
                 endpoint = std::exchange(probe, {});
+                if (!endpoint) continue;
+                wallet->cancel_payment = false;
+                needHistory = true;
                 backoff = seconds(5);
                 announced = false;
                 nextSync = Clock::now();

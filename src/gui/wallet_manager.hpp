@@ -77,6 +77,7 @@ public:
     Q_INVOKABLE void setNetworkTypeByString(const QString& network_type);
     //Q_INVOKABLE <type> <function_name>() const {}
     
+    Q_INVOKABLE void cancelNodeSync();
     Q_INVOKABLE void nodeConnect(const QString& ip, const QString& port, const QString& username = "", const QString& password = "");
     Q_INVOKABLE void daemonConnect(const QString& username = "", const QString& password = "");
     Q_INVOKABLE void daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height);

@@ -126,6 +126,26 @@ void connectionsTest() {
     }
 }
 
+void cancelRetry() {
+    WalletManager m;
+    auto t = openWallet(m);
+    t->offline = true;
+    m.nodeConnect("127.0.0.1", "38089");
+    until([] { return !connections.empty(); });
+    assert(!connections.front());
+    const int probes = t->probes;
+    gui([&] { m.cancelNodeSync(); });
+    t->offline = false;
+    const auto deadline = Clock::now() + 5500ms;
+    until([&] { return Clock::now() >= deadline; });
+    assert(t->probes == probes && connections.size() == 1);
+    assert(!m.isConnectedToDaemon() && !m.isSynced() && !m.syncWaiting());
+    m.daemonConnect();
+    until([&] { return m.isSynced(); });
+    assert(t->uri == "http://127.0.0.1:38081");
+    finish(m);
+}
+
 void retryFirstProbe() {
     WalletManager m;
     auto t = openWallet(m);
@@ -620,6 +640,7 @@ int main() {
     offlinePage();
     incompleteSnapshot();
     windowClose();
+    cancelRetry();
     retryFirstProbe();
     connectionLoss();
     queuedPaymentOnDisconnect();
