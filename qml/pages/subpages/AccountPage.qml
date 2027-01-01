@@ -278,7 +278,7 @@ Page {
                             property bool changed: false // not saved yet
                             property url newSource: ""
                             property url broken: "" // could not be loaded
-                            property string identicon: accountPage.userId ? "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(accountPage.userId) : ""
+                            property string identicon: accountPage.userId ? "image://identicon/%1".arg(accountPage.userId) : ""
                             anchors.fill: parent
                             property url savedSource: !accountPage.userModel.key ? "" : !accountPage.userModel.hasOwnProperty("avatar") ? identicon : "image://avatar?id=%1&image_id=%2".arg(accountPage.userModel.key).arg(accountPage.userModel.avatar.name)
                             source: changed && newSource != "" ? newSource : (changed || savedSource == broken) ? identicon : savedSource
