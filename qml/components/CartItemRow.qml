@@ -45,7 +45,9 @@ Rectangle {
             Layout.preferredWidth: 60
             Layout.preferredHeight: 60
             Layout.alignment: Qt.AlignTop
-            listingKey: root.hasListing ? root.r.itemKey : ""
+            // Leaving the cart clears the listing before the row goes away.
+            // Don't start a legacy thumbnail request for that stale row.
+            listingKey: root.hasListing && root.listing ? root.r.itemKey : ""
             listing: root.hasListing ? root.listing : null
             imageName: root.r.imageName || ""
             fallbackToThumbnail: Boolean(root.r.imageName)
