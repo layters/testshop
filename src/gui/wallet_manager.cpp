@@ -27,6 +27,8 @@ void neroshop::WalletManager::shutdown() {
 
 void neroshop::WalletManager::retire(bool save) {
     if (session) {
+        // Escrow still borrows this wallet. Stop it before revoking keys or closing the backend.
+        emit walletAboutToChange();
         session->stop(save);
         retired.push_back(std::move(session));
     }

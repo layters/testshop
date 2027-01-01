@@ -123,6 +123,7 @@ public:
     void wallet_info();
     
     virtual std::string sign_message(const std::string& message, monero_message_signature_type signature_type) const;
+    bool verify_spend_key(const std::string& message, const std::string& address, const std::string& signature) const;
     bool verify_sender(const std::string& message, const std::string& address, const std::string& signature) const;
     virtual bool verify_message(const std::string& message, const std::string& signature) const;
     // setters
@@ -222,6 +223,7 @@ protected:
     std::string password_hash;
 private:
     friend class WalletSession;
+    friend class UserEscrowIdentity;
     mutable std::mutex backend_mutex, keys_mutex;
     std::unique_ptr<monero::monero_wallet_keys> keys;
     bool has_seed = false;

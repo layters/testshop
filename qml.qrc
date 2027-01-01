@@ -10,12 +10,19 @@
         <file>qml/components/CheckBox.qml</file>
         <file>qml/components/ComboBox.qml</file>
         <file>qml/components/CurrencyExchangeRates.qml</file>
+        <file>qml/components/EscrowButton.qml</file>
+        <file>qml/components/EscrowPayment.qml</file>
         <file>qml/components/FilterBox.qml</file>
         <file>qml/components/Hint.qml</file>
+        <file>qml/components/InventoryFilter.qml</file>
         <file>qml/components/InventoryTable.qml</file>
+        <file>qml/components/ListingThumbnail.qml</file>
         <file>qml/components/MessageBox.qml</file>
         <file>qml/components/NavigationalBar.qml</file>
         <file>qml/components/NodeList.qml</file>
+        <file>qml/components/OpenAliasDialog.qml</file>
+        <file>qml/components/OrderCard.qml</file>
+        <file>qml/components/OrderStepBar.qml</file>
         <file>qml/components/PaginationBar.qml</file>
         <file>qml/components/PeerList.qml</file>
         <file>qml/components/ProductDialog.qml</file>

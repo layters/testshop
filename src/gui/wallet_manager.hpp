@@ -92,6 +92,7 @@ public:
     bool drained() const { return !session && retired.empty(); }
 public slots:
 signals:
+    void walletAboutToChange(); // the wallet object is about to be replaced or closed, stop using it
     void walletChanged();
     void isOpenedChanged();
     void balanceChanged();

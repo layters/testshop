@@ -1,4 +1,5 @@
 #include "wallet.hpp"
+#include "monero/signature.hpp"
 
 #include "../tools/logger.hpp"
 #include "../tools/string.hpp"
@@ -459,6 +460,12 @@ std::string Wallet::sign_message(const std::string& message, monero_message_sign
 bool Wallet::verify_message(const std::string& message, const std::string& signature) const {
     return with_keys([&] {
         return keys->verify_message(message, keys->get_primary_address(), signature).m_is_good;
+    });
+}
+
+bool Wallet::verify_spend_key(const std::string& message, const std::string& address, const std::string& signature) const {
+    return with_keys([&] {
+        return is_signed_by(*keys, monero_utils::is_valid_address, message, address, signature);
     });
 }
 

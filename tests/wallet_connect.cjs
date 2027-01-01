@@ -61,7 +61,8 @@ ctx.startWalletSync()
 assert.equal(calls.length, 0)
 // Run the production writer with nonempty local and remote logins.
 const writes = []
-ctx.Settings = {getString: () => '', saveJson: v => writes.push(v)}
+ctx.escrowPanel = {changes: {}}
+ctx.Settings = {getJsonRootObject: () => ({}), getString: () => '', saveJson: v => writes.push(v)}
 for (const name of ['setBool','setInt','setString']) ctx.Settings[name] = (...args) => writes.push(args)
 ctx.NeroshopComponents = {Style:{}}
 ctx.neroshopDefaultWalletDirPath = ''

@@ -5,6 +5,7 @@ import QtGraphicalEffects 1.12
 
 import FontAwesome 1.0
 import neroshop.CurrencyExchangeRates 1.0
+import neroshop.OpenAlias 1.0
 
 // Wallet page
 import "../../components" as NeroshopComponents
@@ -374,6 +375,15 @@ Page {
                         }
                     }
                 }
+                onVisibleChanged: if (!visible && aliasDialog && aliasDialog.visible) aliasDialog.close()
+
+                NeroshopComponents.OpenAliasDialog {
+                    id: aliasDialog
+                    wallet: Wallet
+                    proxyManager: ProxyManager
+                    resolver: OpenAliasResolver {}
+                }
+
                 // StackLayout child Items' Layout.fillWidth and Layout.fillHeight properties default to true
                 Flickable {
                     anchors.fill: parent
@@ -393,6 +403,7 @@ Page {
                         }
                         Repeater {
                             id: recipientRepeater
+                            onItemRemoved: if (aliasDialog && aliasDialog.visible) aliasDialog.close()
                             model: recipientModel
                             delegate: Row {
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -405,7 +416,7 @@ Page {
                                     placeholderText: qsTr("Receiver address")
                                     color: balanceTxColumn.textColor
                                     selectByMouse: true
-                                    maximumLength: 95//200 // TODO: set to 200 when Seraphis goes live
+                                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                                     background: Rectangle { 
                                         color: balanceTxColumn.baseColor
                                         border.color: balanceTxColumn.borderColor
@@ -420,8 +431,9 @@ Page {
                                         anchors.rightMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
                                         hoverEnabled: true
-                                        visible: Wallet.isValidOpenAliasAddress(addressField.text)
-                                        ////onClicked: // TODO: handle OpenAlias resolution 
+                                        visible: aliasDialog.resolver.isAlias(addressField.text)
+                                        enabled: Wallet.opened
+                                        onClicked: aliasDialog.begin(addressField)
                                         background: Rectangle {
                                             color: NeroshopComponents.Style.moneroGrayColor
                                             radius: 10

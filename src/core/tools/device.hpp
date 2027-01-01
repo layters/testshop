@@ -11,12 +11,32 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <tlhelp32.h>
 #include <Lmcons.h> // UNLEN
 #endif
 
 namespace neroshop {
 
 namespace device {
+    #ifdef _WIN32
+    inline bool is_process_running(const wchar_t* name) {
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) return false;
+
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        bool found = false;
+        for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+            if (_wcsicmp(entry.szExeFile, name) == 0) {
+                found = true;
+                break;
+            }
+        }
+        CloseHandle(snapshot);
+        return found;
+    }
+    #endif
+
     static std::string get_user() {
 	    #ifdef _WIN32
 	    char username[UNLEN + 1];

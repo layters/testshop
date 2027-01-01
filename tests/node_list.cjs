@@ -11,7 +11,9 @@ const listView = {positionViewAtIndex(i) { this.position = i }}
 const ctx = vm.createContext({
     Wallet: {opened: true, isOpened: () => true, isDaemonSynced: () => false,
              getNetworkPort: () => '38081', nodeConnect: (...args) => calls.push(args)},
-    Settings: {getString: () => '', setBool() {}, setInt() {}, setString(k,v) { stored[k] = v },
+    escrowPanel: {changes: {experimental_escrow: true}},
+    Settings: {getJsonRootObject: () => ({monero: {daemon: {extra: 'keep'}}, escrow_arbiter: {id: 'arbiter'}}),
+               getString: () => '', setBool() {}, setInt() {}, setString(k,v) { stored[k] = v },
                saveJson(json) { stored.json = JSON.parse(json) }},
     NeroshopComponents: {Style: {}}, neroshopDefaultWalletDirPath: '',
     moneroNodeIPField: {text: ''}, moneroNodePortField: {text: ''},
@@ -76,6 +78,9 @@ refresh([row(b)], -1)
 ctx.save()
 assert.equal(stored['monero/daemon/last_selected_node'], a)
 assert.equal(stored.json.monero.daemon.last_selected_node, a)
+assert.equal(stored.json.monero.daemon.extra, 'keep')
+assert.equal(stored.json.experimental_escrow, true)
+assert.equal(stored.json.escrow_arbiter.id, 'arbiter')
 ctx.startWalletSync()
 click('remoteNodeConnectButton')
 assert.equal(calls.length, 0)

@@ -15,9 +15,11 @@
 
 #include "currency_rate_provider.hpp"
 #include "backend.hpp"
+#include "catalog_page_model.hpp"
 #include "listings_model.hpp"
 #include "daemon_manager.hpp"
 #include "proxy_manager.hpp"
+#include "openalias_resolver.hpp"
 #include "wallet_manager.hpp"
 #include "settings_manager.hpp"
 #include "user_manager.hpp"
@@ -49,6 +51,11 @@ bool isDesktop = false;
 int main(int argc, char *argv[])
 {
 #if defined(NEROSHOP_USE_QT)
+    #ifdef Q_OS_WIN
+    // There is no console after a double click, and fmt::print() throws when it cannot write
+    if (_fileno(stdout) < 0) freopen("NUL", "w", stdout);
+    if (_fileno(stderr) < 0) freopen("NUL", "w", stderr);
+    #endif
     std::cout << "Using Qt version: " << qVersion() << "\n";
     // platform dependant settings
     #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -149,6 +156,7 @@ int main(int argc, char *argv[])
     auto walletType = static_cast<neroshop::WalletType>(wallet->getWalletType());
     engine.rootContext()->setContextProperty("Wallet", wallet);//qmlRegisterUncreatableType<WalletProxy>("neroshop.WalletManager", 1, 0, "Wallet", "Wallet cannot be instantiated directly.");//qmlRegisterType<WalletManager>("neroshop.Wallet", 1, 0, "Wallet"); // Usage: import neroshop.Wallet  ...  Wallet { id: wallet }
     qRegisterMetaType<WalletManager*>(); // Wallet can now be used as an argument in function parameters
+    qmlRegisterType<OpenAliasResolver>("neroshop.OpenAlias", 1, 0, "OpenAliasResolver");
     // Register WalletNodeProvider
     WalletNodeProvider* walletNodeProvider = WalletNodeProvider::instance();//QQmlEngine::setObjectOwnership(walletNodeProvider, QQmlEngine::CppOwnership);
     QString coinName;
@@ -172,14 +180,23 @@ int main(int argc, char *argv[])
     // Register backend
     engine.rootContext()->setContextProperty("Backend", new Backend(&engine));
     // Register user
-    engine.rootContext()->setContextProperty("User", new UserManager(&engine));
+    UserManager * userManager = new UserManager(&engine);
+    // Direct: the login opens the next wallet on another thread and the escrow thread has to be gone before
+    QObject::connect(wallet, &WalletManager::walletAboutToChange, userManager, &UserManager::pauseEscrow, Qt::DirectConnection);
+    // Queued: a login that worked starts its own first
+    QObject::connect(wallet, &WalletManager::walletChanged, userManager, &UserManager::resumeEscrow, Qt::QueuedConnection);
+    QObject::connect(wallet, &WalletManager::transfersChanged, userManager, &UserManager::refreshEscrows, Qt::QueuedConnection);
+    engine.rootContext()->setContextProperty("User", userManager);
     qRegisterMetaType<UserManager *>();
     // Register all enums within the "neroshop" namespace
     ////qmlRegisterUncreatableMetaObject(neroshop::staticMetaObject, "neroshop.namespace", 1, 0, "Neroshop", "Error: only enums");
     // TableModel
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
+    qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
+    qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
+    qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");
     qmlRegisterUncreatableType<EnumWrapper>("neroshop.Enums", 1, 0, "Enum", "Enums cannot be created.");//neroshop::EnumWrapper::registerEnums(&engine);
 
     engine.addImageProvider(WALLET_QR_PROVIDER, new WalletQrProvider(WALLET_QR_PROVIDER));

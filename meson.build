@@ -251,15 +251,19 @@ if get_option('NEROSHOP_BUILD_GUI')
     qt5_resources = qt5.compile_resources(sources: ['qml.qrc'], name: 'qrc_qml')
     qt5_headers = files(
         'src/gui/backend.hpp',
+        'src/gui/catalog_page_model.hpp',
         'src/gui/currency_rate_provider.hpp',
         'src/gui/daemon_manager.hpp',
         'src/gui/enum_wrapper.hpp',
         'src/gui/image_loader.hpp',
         'src/gui/listings_model.hpp',
+        'src/gui/openalias_resolver.hpp',
         'src/gui/proxy_manager.hpp',
         'src/gui/settings_manager.hpp',
         'src/gui/user_manager.hpp',
         'src/gui/wallet_manager.hpp',
+        'src/gui/wallet_node_provider.hpp',
+        'src/gui/notification_manager.hpp',
     )
     qt5_sources = files(
         'src/gui/backend.cpp',
@@ -289,7 +293,8 @@ cxx_flags += project_link_args
 neroshop_crypto_srcs = [
     neroshop_core_src_dir + '/crypto/rsa.cpp',
     neroshop_core_src_dir + '/crypto/sha256.cpp',
-    neroshop_core_src_dir + '/crypto/sha3.cpp'
+    neroshop_core_src_dir + '/crypto/sha3.cpp',
+    neroshop_core_src_dir + '/market/order_seal.cpp'
 ]
 
 neroshop_database_srcs = [
@@ -300,6 +305,14 @@ neroshop_database_srcs = [
 neroshop_market_srcs = [
     neroshop_core_src_dir + '/market/cart.cpp',
     neroshop_core_src_dir + '/market/escrow.cpp',
+    neroshop_core_src_dir + '/market/escrow_controller.cpp',
+    neroshop_core_src_dir + '/market/direct_payment.cpp',
+    neroshop_core_src_dir + '/market/order_shipping.cpp',
+    neroshop_core_src_dir + '/market/escrow_envelope.cpp',
+    neroshop_core_src_dir + '/market/escrow_session.cpp',
+    neroshop_core_src_dir + '/market/escrow_session_adapter.cpp',
+    neroshop_core_src_dir + '/market/escrow_session_factory.cpp',
+    neroshop_core_src_dir + '/market/escrow_worker.cpp',
     neroshop_core_src_dir + '/market/listing.cpp',
     neroshop_core_src_dir + '/market/order.cpp',
     neroshop_core_src_dir + '/market/product.cpp',
@@ -346,7 +359,9 @@ neroshop_tools_srcs = [
 ]
 
 neroshop_wallet_srcs = [
-    neroshop_core_src_dir + '/wallet/wallet.cpp'
+    neroshop_core_src_dir + '/wallet/wallet.cpp',
+    neroshop_core_src_dir + '/wallet/monero/multisig_file.cpp',
+    neroshop_core_src_dir + '/wallet/monero/multisig_wallet.cpp'
 ]
 
 neroshop_client_srcs = [
@@ -406,7 +421,7 @@ endif
 
 if get_option('NEROSHOP_BUILD_GUI')
     neroshop_gui = 'neroshop'
-    neroshop_gui_srcs = qt5_resources + moc_output + [neroshop_gui_src_dir + '/main.cpp', 'src/gui/settings_manager.cpp', 'src/gui/wallet_manager.cpp', 'src/gui/user_manager.cpp', 'src/gui/image_loader.cpp', 'src/gui/image_provider.cpp', 'src/gui/wallet_qr_provider.cpp', 'src/gui/currency_rate_provider.cpp', 'src/gui/daemon_manager.cpp', 'src/gui/enum_wrapper.cpp', 'src/gui/proxy_manager.cpp', 'src/gui/notification_manager.cpp', 'src/gui/backend.cpp', 'src/gui/listings_model.cpp', 'src/gui/value_loader.cpp'] + neroshop_client_srcs
+    neroshop_gui_srcs = qt5_resources + moc_output + [neroshop_gui_src_dir + '/main.cpp', 'src/gui/settings_manager.cpp', 'src/gui/wallet_manager.cpp', 'src/gui/user_manager.cpp', 'src/gui/escrow_dht.cpp', 'src/gui/image_loader.cpp', 'src/gui/image_provider.cpp', 'src/gui/wallet_qr_provider.cpp', 'src/gui/currency_rate_provider.cpp', 'src/gui/daemon_manager.cpp', 'src/gui/enum_wrapper.cpp', 'src/gui/proxy_manager.cpp', 'src/gui/openalias_resolver.cpp', 'src/core/network/openalias.cpp', 'src/gui/notification_manager.cpp', 'src/gui/wallet_node_provider.cpp', 'src/gui/backend.cpp', 'src/gui/listings_model.cpp', 'src/gui/value_loader.cpp'] + neroshop_client_srcs
     executable(neroshop_gui, neroshop_gui_srcs,
         include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, lua_inc, qrcodegen_inc],
         cpp_args: ['-DNEROSHOP_DEBUG', '-DNEROSHOP_USE_SYSTEM_SOCKETS', '-DNEROSHOP_BUILD_GUI', '-DNEROSHOP_USE_QT'] + qt5_widgets_arg,

@@ -236,7 +236,12 @@ struct monero_wallet_config {
     Field<std::string> m_password;
     std::string m_path, m_seed, m_language, m_primary_address, m_private_view_key, m_private_spend_key;
 };
-struct Verification { bool m_is_good; };
+struct Verification {
+    bool m_is_good;
+    bool m_is_old = false;
+    int m_version = 2;
+    monero_message_signature_type m_signature_type = monero_message_signature_type::SIGN_WITH_SPEND_KEY;
+};
 struct monero_wallet_keys {
     monero_wallet_config config;
     std::shared_ptr<Trace> trace = current;

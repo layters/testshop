@@ -35,6 +35,7 @@ def build():
         header(gui / 'wallet_manager.hpp'),
         header(gui / 'wallet_session.hpp'),
         '#include "src/core/protocol/p2p/signed_text.hpp"',
+        '#include "src/core/wallet/monero/signature.hpp"',
         'namespace neroshop {',
         section(core, 'Wallet::Wallet(', '/*std::string Wallet::upload'),
         section(core, 'bool Wallet::verify_password(', 'bool Wallet::change_password('),

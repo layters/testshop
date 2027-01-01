@@ -9,6 +9,11 @@ std::string Wallet::get_network_port() const { return "38081"; }
 std::vector<QString> messages;
 std::vector<bool> connections;
 int clears = 0;
+int retiring = 0;
+void WalletManager::walletAboutToChange() {
+    assert(getWallet()->is_opened());
+    ++retiring;
+}
 void WalletManager::walletChanged() {}
 void WalletManager::isOpenedChanged() {}
 void WalletManager::balanceChanged() {}
@@ -48,7 +53,10 @@ auto openWallet(WalletManager& m, std::string fault = "") {
     return current;
 }
 void finish(WalletManager& m) {
+    const int before = retiring;
+    const bool wasOpen = m.isOpened();
     gui([&] { m.close(); });
+    assert(retiring == before + (wasOpen ? 1 : 0));
     until([&] { return m.drained(); });
     assert(current->destroyed);
 }
@@ -333,6 +341,8 @@ void accessTest() {
             u.on_order_received(address);
             assert(address.empty());
             assert(m.getWallet()->verify_sender("data", "sender", "signed data"));
+            assert(m.getWallet()->verify_spend_key("data", "sender", "signed data"));
+            assert(!m.getWallet()->verify_spend_key("data", "sender", "wrong"));
             assert(m.getAddressesUsed().size() == 1 && m.getAddressesAll().front() == "address");
             assert(m.getTransfers().empty() && std::isnan(m.getBalanceUnlocked(5)));
             assert(m.createUniqueSubaddressObject(0).empty());
@@ -533,6 +543,7 @@ void lifecycle() {
                 until([&] { return t->entered.load(); });
             }
             const bool destroyed = action == "destroy";
+            const int before = retiring;
             gui([&] {
                 if (action == "switch") m->nodeConnect("127.0.0.1","38089");
                 if (action == "close") m->close();
@@ -540,6 +551,7 @@ void lifecycle() {
                 if (action == "quit") aboutToQuit();
                 if (destroyed) m.reset();
             });
+            assert(retiring == before + (action == "switch" ? 0 : 1));
             until([&] { return t->entered.load(); }, !destroyed);
             if (job != "stop") assert(t->stops == 0);
             assert(!t->closed && !t->destroyed && t->entered);
