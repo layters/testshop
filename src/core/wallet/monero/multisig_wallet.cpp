@@ -1,4 +1,5 @@
 #include "multisig_wallet.hpp"
+#include "monero_submit_error.hpp"
 
 #include <utils/monero_utils.h>
 
@@ -39,6 +40,7 @@ struct TxReleaser {
 
 // Turns the error text of monero into a fixed code
 std::string code_for(const std::string& operation, std::string text) {
+    if(operation == "submit") return monero_submit_error(text);
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     static const std::vector<std::pair<const char *, const char *>> known {
         { "invalid password", "wrong_password" },
@@ -153,9 +155,11 @@ void MoneroMultisigWallet::set_daemon(const std::shared_ptr<monero::monero_rpc_c
     guarded("set_daemon", [&] {
         const auto same = [](const monero::monero_rpc_connection& a, const monero::monero_rpc_connection& b) {
             return a.m_uri == b.m_uri && a.m_username == b.m_username && a.m_password == b.m_password && a.m_proxy_uri == b.m_proxy_uri; };
-        if(connection && config.daemon && same(*connection, *config.daemon)) return; // keep the open connection
+        if(!reconnect && connection && config.daemon && same(*connection, *config.daemon)) return;
+        reconnect = true; // a failed switch may also have closed the previous connection
         wallet->set_daemon_connection(connection);
         config.daemon = connection;
+        reconnect = false;
     });
 }
 //-----------------------------------------------------------------------------
@@ -165,11 +169,17 @@ void MoneroMultisigWallet::set_daemon(const std::shared_ptr<monero::monero_rpc_c
 // seconds each, but not for the same 30 seconds, and compares an old height with a
 // newer target. By then both are fresh, so the next try gets it right.
 void MoneroMultisigWallet::sync() {
+    // On any failure (including a throw from monero-cpp), reapply the main wallet's
+    // current node at the next poll. Never spin on a disconnected daemon here.
+    reconnect = true;
     if(!wallet->is_connected_to_daemon()) throw MultisigError("no_daemon");
     for(int attempt = 0; attempt < 3; ++attempt) {
         if(!wallet->is_daemon_synced()) continue;
         wallet->sync();
-        if(wallet->get_height() >= wallet->get_daemon_height()) return;
+        if(wallet->get_height() >= wallet->get_daemon_height()) {
+            reconnect = false;
+            return;
+        }
     }
     throw MultisigError("daemon_not_synced");
 }
@@ -324,6 +334,20 @@ TxSummary MoneroMultisigWallet::summarize(const std::string& hex) const {
     if(tx.m_extra_hex->size() > 2 * max_tx_extra_size) throw MultisigError("tx_extra_too_long"); // could be signed but never sent
 
     TxSummary summary;
+    uint64_t input_sum = 0;
+    std::set<std::string> inputs;
+    for(const auto& input : tx.m_inputs) {
+        if(!input || !input->m_stealth_public_key || !input->m_amount ||
+            *input->m_amount > *tx.m_input_sum - input_sum) throw MultisigError("unreadable_tx");
+        std::string key = *input->m_stealth_public_key;
+        if(key.size() != 64 || key.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+            throw MultisigError("unreadable_tx");
+        std::transform(key.begin(), key.end(), key.begin(), [](char c) -> char { return c >= 'A' && c <= 'F' ? c + ('a' - 'A') : c; });
+        if(!inputs.insert(key).second) throw MultisigError("unreadable_tx");
+        input_sum += *input->m_amount;
+    }
+    if(inputs.empty() || input_sum != *tx.m_input_sum) throw MultisigError("unreadable_tx");
+    summary.inputs.assign(inputs.begin(), inputs.end());
     summary.fee = *tx.m_input_sum - *tx.m_output_sum;
     summary.change = tx.m_change_amount ? *tx.m_change_amount : 0;
     summary.change_is_ours = summary.change == 0 || (tx.m_change_address && *tx.m_change_address == wallet->get_primary_address());
@@ -363,15 +387,24 @@ SignResult MoneroMultisigWallet::sign(const std::string& hex) {
 }
 //-----------------------------------------------------------------------------
 std::vector<std::string> MoneroMultisigWallet::submit(const std::string& hex) {
-    return guarded("submit", [&] {
-        require_ready();
-        if(hex.empty() || hex.size() > max_tx_hex_size) throw MultisigError("unreadable_tx");
-        if(!wallet->is_connected_to_daemon()) throw MultisigError("no_daemon");
-        std::vector<std::string> ids = wallet->submit_multisig_tx_hex(hex);
-        // The payout is out. A full disk must not make that look like a failure.
-        try { file->write(snapshot()); } catch(const std::exception&) {}
-        return ids;
-    });
+    bool submitting = false;
+    std::vector<std::string> ids;
+    try {
+        ids = guarded("submit", [&] {
+            require_ready();
+            if(hex.empty() || hex.size() > max_tx_hex_size || !wallet->is_connected_to_daemon()) return std::vector<std::string>{};
+            submitting = true;
+            auto submitted = wallet->submit_multisig_tx_hex(hex);
+            // The payout is out. A full disk must not make that look like a failure.
+            try { file->write(snapshot()); } catch(const std::exception&) {}
+            return submitted;
+        });
+    } catch(const std::exception&) {
+        // Validation and the connection check precede the call that can relay.
+        if(submitting) throw;
+    }
+    if(!submitting) throw MultisigError("payout_not_sent");
+    return ids;
 }
 //-----------------------------------------------------------------------------
 PayoutState MoneroMultisigWallet::payout_state(const std::vector<std::string>& txids) {

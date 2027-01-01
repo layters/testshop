@@ -69,8 +69,8 @@ public:
     Q_INVOKABLE bool saveAvatarImage(const QString& fileName, const QString& userAccountKey);
         
     Q_INVOKABLE QVariantMap uploadImageToObject(const QString& fileName, int imageId); // constructs image object rather than upload it
-    Q_INVOKABLE bool saveProductImage(const QString& fileName, const QString& listingKey);
-    Q_INVOKABLE bool saveProductThumbnail(const QString& fileName, const QString& listingKey);
+    Q_INVOKABLE QString prepareProductImage(const QUrl& file, int id);
+    Q_INVOKABLE void saveProductImages(const QList<QVariantMap>& images, const QString& listingKey);
 
     Q_INVOKABLE int getProductStarCount(const QVariantList& product_ratings);
     Q_INVOKABLE int getProductStarCount(const QString& product_id); // getProductRatingsCount
@@ -108,6 +108,8 @@ public:
     Q_INVOKABLE void clearHashTable();
 
 signals:
+    void productImageReady(const QString& token, const QVariantMap& photo);
+    void productImageSaveFailed();
     //void categoryProductCountChanged();//(int category_id);
     //void searchResultsChanged();
     void networkStatusReady(const QVariantMap& status);

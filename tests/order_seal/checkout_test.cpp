@@ -9,20 +9,21 @@ int main() {
     std::vector<OrderItem> cart{{"a", 2, "alice"}, {"b", 1, "bob"}};
     OrderListings listings;
     for(const auto& item : cart) {
-        listings[item.key] = {{"metadata", "listing"}, {"seller_id", item.seller_id}, {"price", 10.0},
-                              {"currency", "USD"}, {"quantity", 5}, {"signature", "signed"}};
+        listings[item.key] = {{"metadata", "listing"}, {"id", item.key}, {"seller_id", item.seller_id}, {"price", 10.0},
+                              {"currency", "USD"}, {"quantity", 5}, {"signature", "signed"},
+                              {"payment_options", {"Finalize"}}, {"product", {{"name", "Mug"}}}};
     }
     auto load = [&](const std::string& key) { return listings.at(key); };
     auto verify = [](const std::string&, const std::string&, const std::string& sig) { return sig == "signed"; };
     // Disabling the payment picker must not disable signature checks.
-    assert(checkout_listings(cart, load, verify, false, false).listings.size() == 2);
+    assert(checkout_listings(cart, load, verify, false).listings.size() == 2);
     listings.at("b")["signature"] = "wrong";
-    assert(checkout_listings(cart, load, verify, false, false).listings.empty());
+    assert(checkout_listings(cart, load, verify, false).listings.empty());
     listings.at("b")["signature"] = "signed";
 
     std::map<std::string, CheckoutItem> seen{
-        {"a", {"a", "alice", "USD", 2, 5, 10, 200}},
-        {"b", {"b", "bob", "USD", 1, 5, 10, 200}}
+        {"a", {"a", "alice", "USD", 2, 5, 10, 200, "a", "Mug"}},
+        {"b", {"b", "bob", "USD", 1, 5, 10, 200, "b", "Mug"}}
     };
     double rate = 200;
     auto check = [&](const std::string& expected) {
@@ -38,6 +39,15 @@ int main() {
         return attempt.changes;
     };
     assert(check("ok").empty());
+    listings.at("b")["id"] = "other";
+    check("unknown");
+    listings.at("b")["id"] = "b";
+    listings.at("b")["product"]["name"] = "Plate";
+    check("unknown");
+    listings.at("b")["product"]["name"] = "Mug";
+    listings.at("b")["seller_id"] = "alice";
+    check("unknown");
+    listings.at("b")["seller_id"] = "bob";
     listings.at("b")["price"] = 11;
     auto changed = check("changed");
     assert(changed.size() == 1 && changed.front().key == "b" && changed.front().price == 11);

@@ -77,9 +77,33 @@ for code, message in (("node", "Connect your wallet to a node first."),
     page = Page(CHECKOUT, (1024, 600), enabled=False)
     try:
         page.user.reply = lambda shipping, reviewed: dict(code=code)
+        page.click("I trust this seller and accept the risk")
         page.fill_address()
         page.click("Place order")
         assert page.field("checkoutFeedback").property("text") == message, code
+    finally:
+        page.close()
+
+# With escrow off, say why the other options are missing, but not if the listing has none.
+NOTE = "Escrow is turned off, so you can only pay the seller directly."
+OTHER = 'not accepted for "Mug"'
+for enabled, refused, expected in (
+        (False, {}, True),
+        (False, {"Escrow": "no arbiter is configured"}, True),
+        (False, {"Escrow": "no arbiter is configured", "Multisig": OTHER}, True),
+        (False, {"Escrow": OTHER}, True),
+        (False, {"Escrow": OTHER, "Multisig": OTHER}, False),
+        (False, {"Finalize": OTHER}, False),
+        (True, {}, False)):
+    page = Page(CHECKOUT, (540, 600), enabled=enabled, refused=refused)
+    try:
+        assert bool(page.shows(NOTE)) == expected, (enabled, refused)
+        assert not page.overflowing()
+        if expected:
+            page.fill_address()
+            page.click("I trust this seller and accept the risk")
+            page.click("Place order")
+            assert page.shows("Order placed.") and not page.shows(NOTE)
     finally:
         page.close()
 
@@ -103,5 +127,7 @@ for option, risk, code in ((MULTISIG, "I accept that the money can be locked for
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
     assert page.user.calls == [["checkout", code]]
+    if option == DIRECT:
+        assert page.shows("come online") and page.shows("update") and page.shows("Do not pay")
     page.close()
 print("checkout_test: ok")

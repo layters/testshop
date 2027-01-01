@@ -400,6 +400,7 @@ Page {
                 delegate: NeroshopComponents.CartItemRow {
                     width: cartList.width - (cartList.ScrollBar.vertical.visible ? 12 : 2)
                     row: model
+                    listing: cartListings.listings[model.itemKey] || null
                     preferredFiat: cartPage.preferredFiat
                     onOpenProduct: {
                         const listing = cartListings.listings[model.itemKey]

@@ -42,7 +42,11 @@ public:
         save();
         return result;
     }
+    std::function<void()> before_submit;
+    std::vector<std::string> submitted;
     std::vector<std::string> submit(const std::string& hex) override {
+        submitted.push_back(hex);
+        if(before_submit) before_submit();
         if(!power.on()) throw std::runtime_error("power cut");
         return FakeMultisigWallet::submit(hex);
     }
@@ -85,6 +89,7 @@ struct World {
     FakeChain chain;
     Dht dht;
     bool refresh_unavailable = false;
+    std::function<void()> on_refresh;
     int open_wallets = 0, opened = 0; // now, and how often
     std::map<std::string, std::unique_ptr<Wallet>> disk; // wallet files
     std::vector<std::unique_ptr<Party>> parties;
@@ -95,6 +100,7 @@ struct World {
             const size_t index = parties.size();
             EscrowWalletSource source;
             source.refresh = [this](MultisigWallet&) {
+                if(on_refresh) on_refresh();
                 if(refresh_unavailable) throw std::runtime_error("cannot reach the wallet daemon");
             };
             source.open = [this, name, index](const EscrowTerms& terms, EscrowRole, bool is_new) -> std::unique_ptr<MultisigWallet> {

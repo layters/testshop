@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <nlohmann/json.hpp>
@@ -88,7 +89,11 @@ static bool publish_order(const Order& order, const std::string& key, const std:
         Client::get_main_client()->put(key, value, response, 15000);
         return put_result(response);
     });
-    if(result == PutResult::Sent || result == PutResult::OnlyHere) return true;
+    if(result == PutResult::Sent) {
+        confirm_order(neroshop::get_client_database(), order.get_id(), order.get_customer_id());
+        return true;
+    }
+    if(result == PutResult::OnlyHere) return true; // no other node has it yet, so it stays unconfirmed
     if(result == PutResult::Unknown) { // the seller may have it, so the buyer must not lose it
         neroshop::log_error("Order {} may have been sent. Check it before you order again", order.get_id());
         return false;
@@ -98,13 +103,15 @@ static bool publish_order(const Order& order, const std::string& key, const std:
     if(!response.empty()) return true;
     #endif
     neroshop::get_client_database()->execute_params("DELETE FROM my_order WHERE order_id = ?1 AND user_id = ?2;", { order.get_id(), order.get_customer_id() });
+    neroshop::get_client_database()->execute_params("DELETE FROM my_order_names WHERE order_id = ?1 AND user_id = ?2;", { order.get_id(), order.get_customer_id() });
     neroshop::log_error("Order request failed (Reason: the order could not be sent)");
     return false;
 }
 ////////////////////
-static bool send_order(const Order& order, const std::string& key, const std::string& value) {
+static bool send_order(const Order& order, const std::string& key, const std::string& value,
+                       const std::string& names = {}) {
     return store_and_publish_order(get_client_database(), order.get_id(), order.get_customer_id(), value,
-        [&] { return publish_order(order, key, value); });
+        [&] { return publish_order(order, key, value); }, names);
 }
 ////////////////////
 // RSA public key of the seller's account on the DHT, see agreed_public_key()
@@ -154,6 +161,51 @@ static std::pair<std::string, std::string> seal_order(const Order& order, const 
     }
     const std::string sealed = value.dump();
     return { neroshop::crypto::sha3_256(sealed), sealed };
+}
+////////////////////
+// Keep the same bounded prefix as the listing cache. JSON strings are valid
+// UTF-8. The card applies its final limit in UTF-16 units, including the ellipsis.
+static std::string display_name_prefix(const std::string& name) {
+    std::string result;
+    size_t pos = 0;
+    for(int count = 0; count < 161 && pos < name.size(); ++count) {
+        const size_t start = pos++;
+        while(pos < name.size() && (name[pos] & 0xc0) == 0x80) ++pos;
+        const auto ch = name.substr(start, pos - start);
+        if(static_cast<unsigned char>(ch[0]) < 0x20 || (ch >= "\x7f" && ch <= u8"\u009f") ||
+           (ch >= u8"\u2028" && ch <= u8"\u202e") || (ch >= u8"\u2066" && ch <= u8"\u2069"))
+            result += ' ';
+        else result += ch;
+    }
+    return result;
+}
+
+// Only after sealing, and only the items in this seller's order.
+static std::string purchase_names(const Order& order, const std::unordered_map<std::string, nlohmann::json>& listings) {
+    auto names = nlohmann::json::array();
+    for(const auto& item : order.get_items()) {
+        const auto it = listings.find(item.key);
+        if(it == listings.end() || item.seller_id.empty()) continue;
+        const auto& listing = it->second;
+        if(!listing.contains("seller_id") || listing["seller_id"] != item.seller_id) continue;
+        if(!listing.contains("product") || !listing["product"].is_object()) continue;
+        const auto name = listing["product"].find("name");
+        if(name == listing["product"].end() || !name->is_string()) continue;
+        std::string image;
+        const auto images = listing["product"].find("images");
+        if(images != listing["product"].end() && images->is_array() && !images->empty()) {
+            const auto file = images->front().find("name");
+            if(file != images->front().end() && file->is_string()) {
+                const auto& value = file->get_ref<const std::string&>();
+                if(value.size() <= 128 && value.find_first_not_of(
+                        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-.") == std::string::npos)
+                    image = value;
+            }
+        }
+        names.push_back({{"key", item.key}, {"seller", item.seller_id}, {"image", image},
+                         {"name", display_name_prefix(name->get_ref<const std::string&>())}});
+    }
+    return names.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); // never throws, the order comes first
 }
 ////////////////////
 void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings, Checkout* checkout) {
@@ -272,12 +324,12 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
-    auto data = seal_order(order, signer, verifier, checkout ? checkout->escrow : !listings.empty(), checkout);
+    auto data = seal_order(order, signer, verifier, !listings.empty(), checkout);
     if(data.first.empty()) return;
     std::string key = data.first;
     std::string value = data.second;
     
-    if(!send_order(order, key, value)) return; // the cart stays as it is
+    if(!send_order(order, key, value, purchase_names(order, listing_cache))) return; // the cart stays as it is
     if(checkout) {
         checkout->sellers.at(first_seller_id) = "ok";
         const_cast<neroshop::Cart&>(cart).empty();
@@ -431,7 +483,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     std::vector<std::string> sent; // listing keys
     std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
-        sealed.push_back(seal_order(order, signer, verifier, checkout ? checkout->escrow : !listings.empty(), checkout));
+        sealed.push_back(seal_order(order, signer, verifier, !listings.empty(), checkout));
         if(sealed.back().first.empty()) return;
     }
     std::size_t next = 0;
@@ -441,7 +493,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         std::string value = data.second;
 
         try {
-            if(!send_order(order, key, value)) continue; // stays in the cart
+            if(!send_order(order, key, value, purchase_names(order, listing_cache))) continue; // stays in the cart
         } catch(...) {
             // Stop sending, but still remove orders confirmed before this exception.
             break;
@@ -476,8 +528,8 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     for(const auto& key : sent) const_cast<neroshop::Cart&>(cart).remove(key);
 }
 ////////////////////
-PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter, bool check_options) {
-    return checkout_listings(cart.contents, get_listing_object, verify, has_arbiter, check_options);
+PaymentChoice Order::get_payment_choice(const neroshop::Cart& cart, const order_seal::Verifier& verify, bool has_arbiter) {
+    return checkout_listings(cart.contents, get_listing_object, verify, has_arbiter);
 }
 ////////////////////
 void Order::set_signer(order_seal::Signer signer) {

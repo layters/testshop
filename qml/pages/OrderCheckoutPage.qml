@@ -63,6 +63,7 @@ Page {
             // checkout itself also emits this signal before returning its result.
             if (send.running) {
                 send.stop()
+                send.address = ""
                 page.busy = false
             }
             if (!page.busy && !page.suspended) page.refresh()
@@ -72,6 +73,7 @@ Page {
     StackView.onDeactivating: {
         suspended = true
         send.stop()
+        send.address = ""
         loadChoice.stop()
         busy = false
         fields.model = []
@@ -84,6 +86,7 @@ Page {
 
     function reset() {
         send.stop()
+        send.address = ""
         settling.stop()
         busy = false
         attempted = false
@@ -114,8 +117,8 @@ Page {
         changes = Object.create(null)
         choice = null
         escrowEnabled = User.logged && User.isEscrowEnabled()
-        option = escrowEnabled ? -1 : 0
-        if (!empty && escrowEnabled) loadChoice.restart()
+        option = -1
+        if (!empty) loadChoice.restart()
     }
 
     Timer {
@@ -128,7 +131,7 @@ Page {
             page.choice = next
             if (page.choice.problem) return
             const saved = C.CheckoutSession.option
-            const allowed = function(o) { return !page.choice.refused[o.name] }
+            const allowed = function(o) { return (page.escrowEnabled || o.name === "Finalize") && !page.choice.refused[o.name] }
             page.option = saved >= 0 && allowed(page.options[saved]) ? saved : page.options.findIndex(allowed)
         }
     }
@@ -165,7 +168,7 @@ Page {
             const id = item.seller_id, key = item.key, listing = data[key] || {}
             let group = bySeller[id]
             if (!group) {
-                group = { display: Backend.getDisplayNameByUserId(id) || id, items: [], total: 0, priced: true }
+                group = { display: Backend.getDisplayNameByUserId(id) || id, items: [], total: 0, priced: true, subtotals: Object.create(null) }
                 bySeller[id] = group
                 groups.push(group)
             }
@@ -196,13 +199,30 @@ Page {
             group.items.push({
                 key: key, title: listing.product_name || item.name, quantity: qty, xmr: xmr,
                 highlight: key === expiredKey || (!!change && change.first), note: note,
-                image: photos && photos.length ? photos[0].name : listing.product_thumbnail || ""
+                listing: listing, image: photos && photos.length ? photos[0].name : listing.product_thumbnail || ""
             })
-            reviewed.push({ key: key, seller_id: id, quantity: qty, stock: stock, price: price, currency: currency, rate: rate })
+            reviewed.push({ key: key, seller_id: id, quantity: qty, stock: stock, price: price, currency: currency,
+                            rate: rate, listing_uuid: listing.listing_uuid, product_name: listing.product_name })
             count += qty
             if (problem) group.priced = false
-            group.total += qty * xmr
-            total += qty * xmr
+            // Match Order's arithmetic: sum in the listing currency before conversion.
+            if (!problem) {
+                if (!group.subtotals[currency]) group.subtotals[currency] = { amount: 0, rate: rate }
+                group.subtotals[currency].amount += qty * price
+            }
+        }
+        for (const seller of groups) {
+            for (const code of Object.keys(seller.subtotals).sort()) {
+                const part = seller.subtotals[code]
+                seller.total += part.amount / part.rate
+            }
+            // Each seller receives a separate order rounded to whole piconero.
+            seller.total = Math.round(seller.total * 1e12) / 1e12
+            if (!isFinite(seller.total)) {
+                seller.priced = false
+                issue = issue || "unknown"
+            }
+            total += seller.total
         }
         return { groups: groups, reviewed: reviewed, total: total, count: count, issue: issue }
     }
@@ -241,7 +261,10 @@ Page {
     function submit() {
         if (!canSubmit) return
         attempted = true
-        if (!shipping()) return
+        const address = shipping()
+        if (!address) return
+        send.address = address
+        send.paymentOption = option
         send.reviewed = summary.reviewed
         busy = true
         send.start()
@@ -254,17 +277,20 @@ Page {
     Timer {
         id: send
         property var reviewed
+        property string address
+        property int paymentOption
         interval: 80
         onTriggered: {
             const generation = C.CheckoutSession.generation
-            const address = page.shipping()
-            if (!address || page.empty || page.summary.issue || page.suspended || listings.sessionKey !== User.getId()) {
+            const note = address
+            address = ""
+            if (!note || paymentOption !== page.option || page.empty || page.summary.issue || page.suspended || listings.sessionKey !== User.getId()) {
                 page.busy = false
                 return
             }
             let reply
             try {
-                reply = User.checkout(address, page.option, reviewed)
+                reply = User.checkout(note, paymentOption, reviewed)
             } catch (_) {
                 reply = { code: "unknown" }
             }
@@ -359,11 +385,10 @@ Page {
                         if (!User.logged) return qsTr("Open your wallet to load your cart.")
                         if (!page.placed) return qsTr("Add items to your cart before checking out.")
                         const multiple = page.outcomes.length > 1
-                        if (!page.escrowEnabled) return multiple ? qsTr("Go to Orders to see your purchases.")
-                            : qsTr("Go to Orders to see your purchase.")
                         if (page.option === 2) return multiple
-                            ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.")
-                            : qsTr("Go to Orders for the seller’s address and the exact amount to pay.")
+                            ? qsTr("Go to Orders for each seller’s address and the exact amount to pay.") + " "
+                                + qsTr("Wait for each order’s payment address. Sellers may need to come online or update the app. Do not pay yet.")
+                            : qsTr("Wait for the seller’s payment address in Orders. The seller may need to come online or update the app. Do not pay yet.")
                         return multiple ? qsTr("Open escrow for each order in Orders. Wait for its payment address before you pay.")
                             : qsTr("Open escrow in Orders. Wait for the payment address before you pay.")
                     }
@@ -484,7 +509,7 @@ Page {
                     }
                     C.SectionCard {
                         width: form.width
-                        title: page.escrowEnabled && !page.choice ? qsTr("Checking payment options…") : qsTr("Payment · Monero (XMR)")
+                        title: !page.choice ? qsTr("Checking payment options…") : qsTr("Payment · Monero (XMR)")
                         contentSpacing: 7
                         Repeater {
                             model: page.escrowEnabled && page.choice && !page.placed ? page.options : []
@@ -546,15 +571,28 @@ Page {
                             }
                         }
                         Label {
-                            visible: !page.escrowEnabled
+                            visible: !page.escrowEnabled && !!(page.choice && page.choice.refused.Finalize)
                             font.pointSize: 10
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: C.Style.textColor
-                            text: qsTr("To choose a payment method, turn on experimental escrow in Settings and sign in again.")
+                            text: qsTr("Enable escrow in Settings, then sign in again.")
                         }
                         Label {
-                            visible: page.escrowEnabled && page.option >= 0
+                            // The arbiter refusal hides whether the listing accepts escrow with an arbiter, so it counts as a maybe.
+                            objectName: "escrowOffHint"
+                            visible: !page.escrowEnabled && !page.placed && page.option === 2 && !!page.choice
+                                && (!page.choice.refused.Multisig || !/^not accepted/.test(page.choice.refused.Escrow || ""))
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            color: C.Style.textColor
+                            font.pointSize: 10
+                            text: (page.multipleSellers ? qsTr("Escrow is turned off, so you can only pay the sellers directly.")
+                                : qsTr("Escrow is turned off, so you can only pay the seller directly."))
+                                + " " + qsTr("To see the escrow options, turn it on in Settings → Escrow, then sign out and in again before you order.")
+                        }
+                        Label {
+                            visible: page.option >= 0
                             Layout.fillWidth: true
                             Layout.topMargin: 4
                             wrapMode: Text.Wrap
@@ -565,7 +603,7 @@ Page {
                                                             : qsTr("Escrow is experimental. Use test funds only.")
                         }
                         Label {
-                            visible: page.escrowEnabled && page.option >= 0
+                            visible: page.option >= 0
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: C.Style.textColor
@@ -594,7 +632,7 @@ Page {
                             id: riskAccepted
                             objectName: "riskAccepted"
                             Layout.fillWidth: true
-                            visible: page.escrowEnabled && (page.option === 1 || page.option === 2)
+                            visible: page.option === 1 || page.option === 2
                             text: page.option === 1 ? qsTr("I accept that the money can be locked forever")
                                 : page.multipleSellers ? qsTr("I trust these sellers and accept the risk")
                                 : qsTr("I trust this seller and accept the risk")

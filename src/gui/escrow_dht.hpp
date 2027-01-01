@@ -10,11 +10,12 @@
 #include "../core/protocol/transport/client.hpp"
 
 #include <memory>
+#include <mutex>
 
 namespace neroshop {
 
 // Used by the escrow thread only. Must not outlive the user or the wallet
-class UserEscrowIdentity : public EscrowIdentity {
+class UserEscrowIdentity : public EscrowIdentity, public DirectWallet {
 public:
     explicit UserEscrowIdentity(const User& user);
     std::string id() const override;
@@ -22,8 +23,20 @@ public:
     bool verify(const std::string& text, const std::string& address, const std::string& signature) override;
     std::string public_key() const override;
     std::string private_key() const override;
-    std::string payout_address() override;
+    bool ready() override;
+    bool node_behind() const override { return behind; }
+    std::string network() override;
+    bool valid(const std::string& address) override;
+    std::vector<DirectAddress> list() override;
+    std::string address_at(unsigned index) override;
+    DirectAddress create(const std::string& label) override;
+    void set_label(unsigned index, const std::string& label) override;
+    void save() override;
+    std::vector<DirectTransfer> incoming() override;
+    std::vector<DirectTransfer> outgoing() override;
 private:
+    std::unique_lock<std::mutex> lock_backend();
+    bool behind = false;
     const User& user;
     std::string user_id, public_pem, private_pem;
 };
@@ -41,9 +54,16 @@ public:
     std::string key_for(const std::string& value) override;
     std::vector<EscrowOrderInfo> lookup_order(const std::string& order_id) override;
     std::string lookup_public_key(const std::string& user_id) override;
+    void cancel() noexcept override;
+    std::optional<std::string> lookup_direct_key(const std::string& user_id, const std::function<bool()>& interrupted) override;
+    std::vector<OrderValue> orders(const std::string& user_id, const std::function<bool()>& interrupted);
     std::string now() override;
     std::string expiration() override;
 private:
+    Client * connected(std::unique_ptr<Client>& client);
+    std::mutex connections;
+    std::atomic<bool> stopped{false};
+    std::map<std::string, std::map<std::string, std::string>> key_scans;
     std::string ask(const std::string& key);
     std::vector<std::string> mapped_keys(const std::string& search_term, const std::string& content);
     std::unique_ptr<Client> reader, writer;

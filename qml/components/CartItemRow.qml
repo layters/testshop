@@ -6,6 +6,7 @@ Rectangle {
     id: root
     objectName: "cartItemRow"
     property var row
+    property var listing: null
     property string preferredFiat: "USD"
     signal openProduct()
     signal decrement()
@@ -44,6 +45,7 @@ Rectangle {
             Layout.preferredHeight: 60
             Layout.alignment: Qt.AlignTop
             listingKey: root.hasListing ? root.r.itemKey : ""
+            listing: root.hasListing ? root.listing : null
             imageName: root.r.imageName || ""
             fallbackToThumbnail: Boolean(root.r.imageName)
             compact: true

@@ -39,7 +39,7 @@ class CartListings(QObject):
 
     @pyqtProperty("QVariantMap", notify=listingsChanged)
     def listings(self):
-        return {k: dict(product_name="Mug", seller_id=k, quantity=6, price=self.prices.get(k, 0.1), currency="XMR")
+        return {k: dict(product_name="Mug", listing_uuid=k, seller_id=k, quantity=6, price=self.prices.get(k, 0.1), currency="XMR")
                 for k in self.items}
 
     @pyqtProperty("QVariantMap", notify=listingsChanged)
@@ -125,7 +125,9 @@ class User(QObject):
         super().__init__()
         self.orders, self.escrows = list(orders), list(escrows)
         self.enabled, self.failure = enabled, failure
-        self.order_reads = 0  # each one asks the network for every sale
+        self.refreshes = 0
+        self.orders_failed = False
+        self.order_reads = 0
         self.choice = {"refused": refused or {}, "problem": problem}
         self.account = "Buyer"
         self.items = [dict(key="Oak", seller_id="Oak", quantity=2, name="Mug")]
@@ -152,10 +154,18 @@ class User(QObject):
     def isEscrowActive(self):
         return self.enabled or bool(self.escrows)
 
+    @pyqtSlot(result=bool)
+    def ordersFailed(self):
+        return self.orders_failed
+
     @pyqtSlot(result="QVariantList")
     def getOrders(self):
         self.order_reads += 1
         return self.orders
+
+    @pyqtSlot()
+    def refreshEscrows(self):
+        self.refreshes += 1
 
     @pyqtSlot(result="QVariantList")
     def getEscrows(self):
@@ -169,11 +179,34 @@ class User(QObject):
     def escrowError(self, order_id):
         return ""
 
+    def _submit_shipping(self, method, content_id, *args):
+        # A successful submit reserves the order before the queued change signal arrives.
+        reason = self._call(method, content_id, *args)
+        if not reason:
+            self.orders = [dict(o, shippingBusy=True) if o.get("content_id") == content_id else o
+                           for o in self.orders]
+        return reason
+
+    @pyqtSlot(str, str, result=str)
+    def markAsShipped(self, content_id, tracking):
+        return self._submit_shipping("markAsShipped", content_id, tracking)
+
+    @pyqtSlot(str, result=str)
+    def confirmReceived(self, content_id):
+        return self._submit_shipping("confirmReceived", content_id)
+
     @pyqtSlot(str, result=str)
     def escrowBackup(self, order_id):
         seed = "restore height 3210000\n" + "0123456789abcdef" * 30
         QTimer.singleShot(0, lambda: self.escrowBackupReady.emit(order_id, seed))
         return ""
+
+    @pyqtSlot(str, result=bool)
+    def confirmOrder(self, order_id):
+        self._call("confirmOrder", order_id)
+        self.orders = [dict({k: v for k, v in o.items() if k != "unconfirmed"}, direct="waiting")
+                       if o["id"] == order_id else o for o in self.orders]
+        return True
 
     def _call(self, *call):
         self.calls.append(list(call))

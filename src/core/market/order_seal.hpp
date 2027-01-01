@@ -57,8 +57,9 @@ std::optional<std::string> open_notes(const nlohmann::json& order, const std::st
 // The RSA key of a user, from the "user" values found in the DHT. The newest one with a public_key_signature
 // counts, also for somebody who registered again with new keys. Accounts made by older versions do not have the
 // signature and work as before: such values count if there is none with it and all of them have the same key.
-// If they have different keys the result is empty, until the account is registered again
-std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier);
+// For direct payments a spend signature on the entire user record also proves the key.
+// Never fall back to agreement on an unsigned key for these replies.
+std::string agreed_public_key(const std::vector<std::string>& records, const std::string& user_id, const Verifier& verifier, bool require_signed = false);
 // Adds the public_key_signature, made with the user's spend key. False if it could not be made
 bool sign_public_key(nlohmann::json& user, const Signer& signer);
 

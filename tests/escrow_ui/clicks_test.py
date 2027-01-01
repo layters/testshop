@@ -24,13 +24,23 @@ page.close()
 
 for scenario, actions, unavailable in (
         ("13_dispute_arbiter", ["rule_buyer"], "Rule for seller"),
-        ("14_ruling_needs_confirm", ["cancel"], "Request refund"),
+        ("14_ruling_needs_confirm", ["cancel"], "Refund buyer"),
         ("15_broadcasting", [], "Cancel pending payout"),
         ("27_deposit_gone", [], "Open dispute")):
     record = dict(SCENARIOS[scenario]["escrows"][0], actions=actions)
     page = Page(ORDERS, (1024, 600), escrows=[record])
     assert page.button(unavailable) is None, scenario
     page.close()
+
+buyer_waiting = dict(SCENARIOS["08_paid_buyer_can_release"]["escrows"][0],
+                     phase="releasing", actions=["cancel"],
+                     state="Releasing the money to the seller, waiting for the seller. "
+                           "You signed a release. The seller can complete it at any time.")
+page = Page(ORDERS, (1024, 600), escrows=[buyer_waiting])
+page.click("Cancel pending payout")
+assert page.shows("Cancel this payout attempt?")
+assert page.shows("If you already signed it, the other side can still complete it.")
+page.close()
 
 page = Page(ORDERS, (1024, 600), **SCENARIOS["08_paid_buyer_can_release"])
 reads = page.user.order_reads

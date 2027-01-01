@@ -7,11 +7,13 @@
 #undef main
 
 #include "core/market/escrow_worker.hpp"
+#include "core/market/escrow_text.hpp"
 #include "core/market/order_seal.hpp"
 #include "core/wallet/monero/signature.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <future>
 
 static const uint64_t FEE = AMOUNT / 200;
 
@@ -112,6 +114,9 @@ static void deposit_in_progress() {
         world.chain.balance_unavailable = true;
         rounds(world, 1);
         check(!contains(shown(seller).state, "You can ship"), "no shipping instruction while offline");
+        check(contains(shown(seller).state, "escrow wallet to sync. Do not pay or ship yet.")
+            && shown(seller).hint.empty() && shown(seller).actions.empty(), "offline seller waits for the escrow wallet");
+        check(shown(buyer).hint.empty() && shown(buyer).actions.empty() && shown(buyer).address.empty(), "no payment or release while offline");
         world.chain.balance_unavailable = false;
         rounds(world, 1);
         check(contains(shown(seller).state, "You can ship"), "fresh balance after reconnect");
@@ -669,6 +674,53 @@ static void switched_off() {
     std::remove(path.c_str());
 }
 
+static void retry_after_payout_checkpoint_write_fails() {
+    context = "payout checkpoint write fails";
+    World world;
+    const auto order = funded(world, EscrowMode::TwoOfTwo);
+    auto& seller = world.seller();
+    auto& wallet = *world.disk.at("seller-" + escrow_negotiation_hash(seller.record(order.id).terms).substr(0, 8));
+    world.chain.online = false;
+    check(world.buyer().escrow->approve_release(order.id).empty(), "release requested");
+    // Exchange the proposal with a working wallet. Go offline just as the signed
+    // transaction is about to be submitted, leaving a clean retry on disk.
+    world.chain.online = true;
+    wallet.before_submit = [&] { world.chain.online = false; };
+    rounds(world, 3);
+    wallet.before_submit = {};
+    world.chain.online = true;
+    const auto calls = wallet.submitted.size();
+    check(calls > 0 && wallet.signatures == 1 && world.chain.relayed.empty(), "first call stopped before sending");
+    check(sqlite3_exec(seller.database, "CREATE TEMP TRIGGER fail_checkpoint BEFORE UPDATE OF session ON escrow_session "
+        "BEGIN SELECT RAISE(FAIL, 'checkpoint write failed'); END;", nullptr, nullptr, nullptr) == SQLITE_OK, "install write failure");
+    seller.escrow->poll();
+    check(wallet.submitted.size() == calls && world.chain.relayed.empty(), "no submit after a failed checkpoint");
+    check(sqlite3_exec(seller.database, "DROP TRIGGER fail_checkpoint;", nullptr, nullptr, nullptr) == SQLITE_OK, "restore writes");
+    world.chain.min_fee = world.chain.fee * 2;
+    rounds(world, 3);
+    const auto status = seller.escrow->list().at(0).status;
+    check(contains(status.state, "rejected") && !contains(status.notice, "retrying: submit"), "card shows a clear rejection");
+    check(std::find(status.actions.begin(), status.actions.end(), "cancel") != status.actions.end(), "cancel returns without restarting");
+    world.chain.online = false;
+    check(seller.escrow->cancel_attempt(order.id) == "wallet_not_available", "offline cancel reports a connection problem");
+    seller.escrow->poll();
+    const auto offline = seller.escrow->list().at(0).status;
+    check(std::find(offline.actions.begin(), offline.actions.end(), "cancel") != offline.actions.end(), "the recorded rejection still offers cancel in this fixture");
+    const auto opened = world.opened;
+    world.refresh_unavailable = true;
+    check(!seller.escrow->poll(), "daemon refresh reports a transient failure");
+    const auto actions = seller.escrow->list().at(0).status.actions;
+    check(actions == offline.actions, "a settings refresh error leaves this card's actions as they were");
+    world.refresh_unavailable = false;
+    seller.escrow->poll();
+    check(world.opened == opened, "daemon recovery reuses the open wallet");
+    seller.restart();
+    seller.escrow->poll();
+    const auto restarted = seller.escrow->list().at(0).status;
+    check(std::find(restarted.actions.begin(), restarted.actions.end(), "cancel") != restarted.actions.end(),
+        "cancel returns after restarting offline without another submit");
+}
+
 // The program is closed right after a click
 static void click_and_quit() {
     context = "click and quit";
@@ -945,10 +997,57 @@ static void lost_payout() {
     slow_blocks = false;
 }
 
+// A click during a slow refresh must survive even when that refresh throws.
+static void manual_refresh(bool during_poll) {
+    using namespace std::chrono_literals;
+    context = during_poll ? "refresh during a poll" : "refresh during backoff";
+    World world;
+    funded(world, EscrowMode::TwoOfTwo);
+    std::promise<void> entered, unblock, recovered;
+    auto gate = unblock.get_future();
+    std::atomic<int> calls{0};
+    world.on_refresh = [&] {
+        if(++calls == 1) {
+            entered.set_value();
+            gate.wait();
+            throw EscrowError("no_daemon");
+        }
+        if(calls == 2) recovered.set_value();
+    };
+    std::shared_ptr<EscrowController> seller(std::move(world.seller().escrow));
+    EscrowWorker worker([&] { return seller; }, [] {}, {30s, 30s, 30s, 30s, 30s});
+    check(entered.get_future().wait_for(3s) == std::future_status::ready, "poll started");
+    if(!during_poll) {
+        unblock.set_value();
+        for(int i = 0; i < 200 && worker.snapshot().records.at(0).error.empty(); ++i) std::this_thread::sleep_for(10ms);
+        const auto failed = worker.snapshot().records.at(0);
+        check(failed.error == "no_daemon" && failed.status.hint.empty(), "failed refresh hides shipping");
+    }
+    for(int i = 0; i < 100; ++i) worker.refresh();
+    check(worker.snapshot().pending.empty(), "refresh is not an order action");
+    if(during_poll) {
+        check(calls == 1, "no parallel poll");
+        unblock.set_value();
+    }
+    check(recovered.get_future().wait_for(2s) == std::future_status::ready, "click bypasses 30s retry");
+    for(int i = 0; i < 100; ++i) worker.refresh();
+    std::this_thread::sleep_for(100ms);
+    worker.stop();
+    check(calls == 2, "one extra poll for a burst of clicks");
+    const auto record = worker.snapshot().records.at(0);
+    check(record.status.hint == "ship" && record.error.empty(), "only a fresh balance restores shipping");
+}
+
 int main() {
     std::cout << std::unitbuf;
     files = "escrow-adversarial-"; // flow_test may run at the same time
+    retry_after_payout_checkpoint_write_fails();
     deposit_in_progress();
+    manual_refresh(true);
+    manual_refresh(false);
+    context = "escrow wallet messages";
+    for(const auto code : {"no_daemon", "daemon_not_synced", "wallet_not_available"})
+        check(contains(escrow_text::explain(code), "escrow wallet"), std::string("name the escrow wallet for ") + code);
     second_accept();
     bad_terms();
     same_order_id();

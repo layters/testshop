@@ -5,6 +5,7 @@ import "." as NeroshopComponents
 
 FocusScope {
     id: root
+    property var listing
     property string listingKey: ""
     property var productImages: []
     property string fallbackThumbnail: ""
@@ -30,11 +31,14 @@ FocusScope {
         spacing: 16
 
         NeroshopComponents.ListingThumbnail {
+            id: productImage
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: 320
             Layout.minimumHeight: 280
             listingKey: root.listingKey
+            listing: root.listing
+            imageIndex: root.currentImageIndex
             imageName: root.activeImageName
             fallbackToThumbnail: root.productImages.length > 0 && root.currentImageIndex === 0
             imagePadding: 12
@@ -89,6 +93,8 @@ FocusScope {
                     width: 66
                     height: 66
                     listingKey: root.listingKey
+                    listing: root.listing
+                    imageIndex: index
                     imageName: String(modelData.name || "")
                     fallbackToThumbnail: index === 0
                     imagePadding: 4
@@ -104,12 +110,17 @@ FocusScope {
                         activeFocusOnTab: true
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Show image %1").arg(index + 1)
-                        Accessible.onPressAction: root.selectImage(index)
+                        Accessible.onPressAction: activate()
                         Keys.forwardTo: [root]
-                        Keys.onSpacePressed: if (!event.isAutoRepeat) root.selectImage(index)
-                        Keys.onReturnPressed: root.selectImage(index)
-                        Keys.onEnterPressed: root.selectImage(index)
-                        onClicked: root.selectImage(index)
+                        Keys.onSpacePressed: if (!event.isAutoRepeat) activate()
+                        Keys.onReturnPressed: if (!event.isAutoRepeat) activate()
+                        Keys.onEnterPressed: if (!event.isAutoRepeat) activate()
+                        onClicked: activate()
+                        function activate() {
+                            parent.reload(true)
+                            if (index === root.currentImageIndex) productImage.reload(true)
+                            root.selectImage(index)
+                        }
                     }
                 }
             }

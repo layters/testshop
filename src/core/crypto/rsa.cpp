@@ -1,6 +1,8 @@
 #include "rsa.hpp"
 
+#include <filesystem>
 #include <sstream>
+#include <system_error>
 
 #include <openssl/rsa.h>
 #include <openssl/err.h>
@@ -107,6 +109,9 @@ bool rsa_save_public_key(const EVP_PKEY * pkey, std::string filename) {
 //-----------------------------------------------------------------------------
 bool rsa_save_private_key(const EVP_PKEY * pkey, std::string filename) {
     BIO	* bio_private = BIO_new_file(filename.c_str(), "w+"); // or .key
+    // Restrict the file to its owner while it is still empty. Some filesystems have no modes to set.
+    std::error_code ignored;
+    std::filesystem::permissions(filename, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ignored);
     if(PEM_write_bio_PKCS8PrivateKey(bio_private, const_cast<EVP_PKEY *>(pkey), nullptr, nullptr, 0, nullptr, nullptr) != 1) { // same as PEM_write_bio_PrivateKey - both use PKCS#8 format which supports all algorithms including RSA // TODO: add encryption e.g: EVP_aes_256_cbc() (in arg 3) using a passphrase/password (in arg 4) and passphrase_len (in arg 5)
     //if(PEM_write_bio_RSAPrivateKey(bp_private, const_cast<RSA *>(rsa), nullptr, nullptr, 0, nullptr, nullptr) != 1) { // deprecated in OpenSSL 3.0
         neroshop::log_error("PEM_write_bio_PKCS8PrivateKey failed");

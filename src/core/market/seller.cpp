@@ -17,7 +17,6 @@
 #include "../protocol/rpc/protobuf.hpp"
 
 #include <cmath> // floor
-#include <random>
 
 namespace neroshop {
 
@@ -93,6 +92,7 @@ std::string Seller::list_item(
     };//listing.print_listing();
     
     auto data = Serializer::sign(Serializer::serialize(listing).second, *wallet);
+    if (data.second.empty()) return {};
     std::string key = data.first;
     std::string value = data.second;//std::cout << "key: " << data.first << "\nvalue: " << data.second << "\n";
     
@@ -316,7 +316,7 @@ void Seller::update_customer_orders() { // this function is faster (I think) tha
                 if(has_wallet_synced()) {
                     std::string subaddress;
                     on_order_received(subaddress);
-                    neroshop::log_info("generated unique subaddress: " + subaddress);
+                    if (!subaddress.empty()) neroshop::log_info("generated unique subaddress: " + subaddress);
                     // add the address to the seller's address book so they know which order the address belongs
                     ////wallet->address_book_add(subaddress, "For customer order with id: " + std::to_string(customer_order_id));
                 }
@@ -393,6 +393,7 @@ void Seller::set_stock_quantity(const std::string& listing_key, int quantity) {
         value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
         // Send set request containing the updated value with the same key as before
         std::string modified_value = Serializer::sign(value_obj.dump(), *wallet).second; // Re-sign to reflect the modification
+        if (modified_value.empty()) return;
         std::vector<uint8_t> response;
         client->set(listing_key, modified_value, response);
         #if defined(NEROSHOP_USE_PROTOBUF)
@@ -749,27 +750,22 @@ neroshop::User * Seller::on_login(const neroshop::Wallet& wallet) { // assumes u
 }
 ////////////////////
 void Seller::on_order_received(std::string& subaddress) {
-    if(!wallet) throw std::runtime_error("wallet has not been initialized");
-    if(!wallet->get_monero_wallet()) throw std::runtime_error("monero_wallet_full is not opened");
-    // TODO: check if order type is a direct pay/no escrow before generating a new subaddress
-    // if wallet is not properly synced with the daemon, you can only generate used addresses
-    // unless wallet is synced to a daemon, you will not be able to generate any unique addresses
-    if(!wallet->get_monero_wallet()->is_synced()) throw std::runtime_error("wallet is not synced with a daemon"); // Indicates if the wallet is synced with the daemon.
-    // generate 10 new subaddress after each order (just to be sure there are enough unused subaddresses to choose from)
-    for(int i = 0; i < 10; i++) wallet->address_new();
-    // get a list of all unused subaddresses
-    std::vector<monero::monero_subaddress> unused_subaddress_list = wallet->get_addresses_unused(0);
-    // now pick from the list of unused subaddresses (random)
-	std::random_device rd; // Generating random numbers with C++11's random requires an engine and a distribution.
-    std::mt19937 mt(rd()); // This is an engine based on the Mersenne Twister 19937 (64 bits):
-    std::uniform_real_distribution<double> dist(0, unused_subaddress_list.size() - 1);
-    subaddress = unused_subaddress_list[static_cast<int>(dist(mt))].m_address.get();
-    // copy random subaddress
-    // USED SUBADDRESS IS NOT REMOVED FROM Wallet::address_unused() UNTIL THE SECOND CONFIRMATION (OUTPUT RECEIVED ...) 
-#ifdef NEROSHOP_DEBUG0
-    std::cout << std::endl << "subaddress (random): " << subaddress << "\n";
-#endif
-    // also, generate a qrcode too
+    subaddress.clear();
+    if (!wallet || !wallet->is_opened()) {
+        neroshop::log_error("Cannot create a subaddress. Wallet is closed.");
+        return;
+    }
+    std::unique_lock<std::mutex> lock(wallet->backend_mutex, std::try_to_lock);
+    if (!lock || !has_wallet_synced()) {
+        neroshop::log_error(lock ? "Sync the wallet before creating a subaddress."
+                                 : "Wallet is busy. Could not create a subaddress.");
+        return;
+    }
+    try {
+        subaddress = wallet->create_subaddress(0).m_address.get();
+    } catch (...) {
+        neroshop::log_error("Could not create a new subaddress.");
+    }
 }
 ////////////////////
 ////////////////////

@@ -833,7 +833,10 @@ static void test_money_edge_cases() {
         CHECK(w[B].status().last_error == "import_info");
         w.chain.online = true; w.poll();
         w.chain.online = false; w.pump();
-        CHECK(w[S].status().last_error == "submit" && w[S].status().phase == EscrowPhase::Broadcasting);
+        CHECK(w[S].status().phase == EscrowPhase::Broadcasting);
+        CHECK(w[S].status().text.find("Waiting to send the signed payout.") != std::string::npos);
+        CHECK(!nlohmann::json::parse(nlohmann::json::parse(w[S].serialize()).at("state").get<std::string>())
+            .at("attempt").at("relay_unknown").get<bool>());
         CHECK(w[S].status().text.find("4Secret") == std::string::npos && w[S].serialize().find("4Secret") == std::string::npos);
         w.restart(w.at(S));
         w.chain.online = true; w.poll(); w.pump();
@@ -846,7 +849,7 @@ static void test_money_edge_cases() {
         w.fund();
         w.release();
         w.pump();
-        CHECK(w[S].status().text.find("sync") != std::string::npos && w.chain.relayed.empty());
+        CHECK(w[S].status().text.find("escrow wallet to sync") != std::string::npos && w.chain.relayed.empty());
         w.at(S).wallet->lagging = false;
         w.poll();
         w.pump();

@@ -22,6 +22,7 @@ struct EscrowSessionStatus {
     std::string phase;
     std::vector<std::string> actions; // live decisions, never restored from the database
     std::string hint; // display only, see EscrowStatus
+    bool may_ship = false; // live session permission, never restored from text
 };
 
 class EscrowSessionPort {
@@ -40,6 +41,7 @@ public:
     virtual std::vector<EscrowMessage> poll() = 0; // wallet sync, funding checks
     virtual EscrowSessionStatus status() const = 0;
     virtual std::string serialize() const = 0;
+    virtual bool needs_reload() const { return false; }
     virtual std::string backup_seed() const { return ""; } // secret, brings back the escrow wallet if its file is lost
 };
 

@@ -5,6 +5,9 @@
 
 #if defined(NEROSHOP_USE_QT)
 #include <QObject>
+#include <QFutureWatcher>
+#include <map>
+#include <tuple>
 #include <QString>
 #include <QVariant>
 #endif
@@ -12,7 +15,6 @@
 
 #include "wallet_manager.hpp"
 #include "escrow_dht.hpp"
-#include "../core/market/order_inbox.hpp"
 
 #include "../core/market/seller.hpp"////"../core/market/user.hpp"
 
@@ -62,7 +64,7 @@ public:
     Q_INVOKABLE void delistProducts(const QStringList& listing_keys);
     Q_INVOKABLE int addToCart(const QString& listing_key, int quantity);
     //Q_INVOKABLE void removeFromCart(const QString& listing_key, int quantity);
-    // Returns why the order was not placed. With escrow switched off the option is always 0, as before
+    // Returns why the order was not placed. With escrow off, only Finalize is allowed.
     Q_INVOKABLE QString createOrder(const QString& shipping_address, int payment_option = 0); // PaymentOption
     // Compare reviewed rows against fresh listings. Return a code and either changes or per-seller results.
     Q_INVOKABLE QVariantMap checkout(const QString& shipping_address, int payment_option, const QVariantList& reviewed);
@@ -70,14 +72,21 @@ public:
     Q_INVOKABLE QVariantMap getPaymentChoice() const;
     Q_INVOKABLE QVariantList getOrders() const; // own purchases and incoming sales
 
+    Q_INVOKABLE bool ordersFailed() const;
     void stopEscrow(); // before the user or the wallet goes away
+    void pauseEscrow(); // before another wallet is opened
+    void resumeEscrow(); // if that failed and the user's wallet is still open
     // Experimental escrow. The action methods return an empty string or the reason for the failure
     Q_INVOKABLE bool isEscrowEnabled() const; // new escrows can be opened
     Q_INVOKABLE bool isEscrowActive() const;  // enabled, or escrows from before have to be finished
     // These never wait for the network: they read the worker's snapshot or queue a job
     Q_INVOKABLE QVariantList getEscrows() const;
+    Q_INVOKABLE void refreshEscrows();
     Q_INVOKABLE bool isEscrowPending(const QString& order_id) const;
     Q_INVOKABLE QString escrowError(const QString& order_id) const; // why the last action failed
+    Q_INVOKABLE bool confirmOrder(const QString& order_id); // the buyer says the seller has it
+    Q_INVOKABLE QString markAsShipped(const QString& content_id, const QString& tracking);
+    Q_INVOKABLE QString confirmReceived(const QString& content_id);
     Q_INVOKABLE QString escrowOpen(const QString& order_id);
     Q_INVOKABLE QString escrowAccept(const QString& order_id);
     Q_INVOKABLE QString escrowDecline(const QString& order_id);
@@ -139,12 +148,26 @@ signals:
     void escrowBackupReady(const QString& order_id, const QString& seed); // secret
 private:
     std::unique_ptr<neroshop::User> _user;
-    mutable OrderInbox order_inbox; // of getOrders()
     bool placing_order = false;
-    PaymentChoice paymentChoice(bool check_options = true) const;
+    bool escrow_active = false;
+    PaymentChoice paymentChoice() const;
     bool verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const;
-    void startEscrow(); // after login
+    void startEscrow(EscrowSnapshot previous = {}); // after login
     QString submitEscrow(const QString& order_id, EscrowWorker::Action action);
+    struct OrderNames {
+        struct Item {
+            std::string name, image;
+            bool imageKnown = false; // Older snapshots have no image field.
+        };
+        // Listing, seller, buyer and order. Sales only use the listing cache.
+        std::map<std::tuple<std::string, std::string, std::string, std::string>, Item> items;
+        std::map<std::string, std::string> users;
+    };
+    static OrderNames readOrderNames(const std::string& directory, OrderNames names);
+    mutable OrderNames order_names;
+    mutable QFutureWatcher<OrderNames> name_reader;
+    mutable bool reading_names = false;
+    EscrowSnapshot paused_escrow;
     std::unique_ptr<EscrowWorker> escrow_worker; // after _user: stopped before the user goes away
     //std::unique_ptr<neroshop::WalletManager> wallet_manager;
 };

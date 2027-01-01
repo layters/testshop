@@ -183,6 +183,7 @@ Page {
                     Layout.preferredWidth: outerContainer.targetWidth * 0.52
                     Layout.minimumHeight: 340
                     listingKey: productPage.listingKey
+                    listing: productPage.listing
                     productImages: productPage.productImages
                     fallbackThumbnail: String(productPage.listing.product_thumbnail || "")
                     currentImageIndex: productPage.currentImageIndex

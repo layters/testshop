@@ -17,6 +17,8 @@ namespace neroshop {
 
 struct EscrowSnapshot {
     std::vector<EscrowRecord> records;
+    std::vector<OrderView> orders;
+    bool orders_failed = false;
     std::set<std::string> pending;             // orders with a click that is not done yet
     std::map<std::string, std::string> errors; // order -> why the last click failed
 };
@@ -45,11 +47,13 @@ public:
     using Build = std::function<std::shared_ptr<EscrowController>()>;
     using Action = std::function<std::string(EscrowController&)>;
 
-    EscrowWorker(Build build, std::function<void()> changed, const EscrowSchedule& schedule = {});
+    EscrowWorker(Build build, std::function<void()> changed, const EscrowSchedule& schedule = {},
+        EscrowSnapshot previous = {});
     ~EscrowWorker() { stop(); }
     void stop(); // finishes the call in progress and the clicks that wait, without sending anything more, then joins
 
     bool submit(const std::string& order_id, Action action); // returns at once; false: already busy
+    void refresh(); // wake the poller without queuing an order action
     EscrowSnapshot snapshot() const;
 private:
     void run();
@@ -60,9 +64,13 @@ private:
     EscrowSchedule schedule;
     mutable std::mutex mutex;
     std::condition_variable wake;
-    std::deque<std::pair<std::string, Action>> actions;
+    struct Request { std::string id, escrow_ref; Action apply; };
+    std::deque<Request> actions;
+    bool refresh_requested = false;
+    std::chrono::steady_clock::time_point refresh_after{};
     EscrowSnapshot current;
     std::string fingerprint;
+    EscrowController * active = nullptr; // protected by mutex, for cancellation only
     std::atomic<bool> stopping{false};
     std::thread thread; // last member: starts when everything else exists
 };

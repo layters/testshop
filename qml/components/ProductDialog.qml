@@ -23,6 +23,14 @@ Popup {
     property real inputRadius: 10
     property string optTextColor: "#708090"
     
+    Connections {
+        target: Backend
+        function onProductImageSaveFailed() {
+            messageBox.text = qsTr("The listing was submitted, but some photos could not be saved.")
+            messageBox.open()
+        }
+    }
+
     background: Rectangle {
         radius: 8
         color: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#0e0e11" : "#101010") : "#f0f0f0"
@@ -1527,6 +1535,7 @@ Popup {
                                         id: productImageRepeater
                                         model: 6
                                         property int lastImageIndex: -1
+                                        property int preparing: 0
                                         delegate: Rectangle {//Item { 
                                             width: 210; height: 210
                                             color: "transparent"
@@ -1543,18 +1552,26 @@ Popup {
                                                     anchors.centerIn: parent // This is not necessary since the image is the same size as its parent rect but I'll keep it there just to be sure the image is centered
                                                     width: parent.width; height: parent.height
                                                     fillMode: Image.PreserveAspectFit // scale to fit
-                                                    ////source: productImageFileDialog.file
-                                                    mipmap: true // produces better image quality that is not pixely but smooth :D
-                                                    //asynchronous: true // won't block the app
-                                                    onStatusChanged: {
-                                                        if(this.status == Image.Ready) {
-                                                            console.log(source + ' has been loaded')
-                                                            // TODO: Upload image to the database
-                                                            productImageRepeater.lastImageIndex = index // Update the lastImageIndex
+                                                    id: photoPreview
+                                                    property string request: ""
+                                                    property var prepared: null
+                                                    asynchronous: true
+                                                    mipmap: true
+                                                    source: prepared ? "data:image/jpeg;base64," + prepared.preview : ""
+                                                    Connections {
+                                                        target: Backend
+                                                        function onProductImageReady(token, photo) {
+                                                            if (token !== photoPreview.request) return
+                                                            photoPreview.request = ""
+                                                            productImageRepeater.preparing--
+                                                            if (!photo.preview) {
+                                                                messageBox.text = qsTr("Choose a valid PNG or JPEG up to 2 MiB within 1600×1600, 1920×1280 or 1280×1920.")
+                                                                messageBox.open()
+                                                                return
+                                                            }
+                                                            photoPreview.prepared = photo
+                                                            productImageRepeater.lastImageIndex = Math.max(index, productImageRepeater.lastImageIndex)
                                                         }
-                                                        if(this.status == Image.Loading) console.log("Loading image " + source + " (" + (progress * 100) + "%)")
-                                                        if(this.status == Image.Error) console.log("An error occurred while loading the image")
-                                                        //if(this.status == Image.Null) console.log("No image has been set" + parent.parent.index)
                                                     }
                                                 }
                                                 // Position the close button
@@ -1568,7 +1585,7 @@ Popup {
                                                     width: 20; height: 20//32
                                                     text: qsTr(FontAwesome.xmark)
                                                     hoverEnabled: true
-                                                    visible: (parent.children[0].status === Image.Ready) && (index === productImageRepeater.lastImageIndex)
+                                                    visible: !productImageRepeater.preparing && photoPreview.prepared !== null && index === productImageRepeater.lastImageIndex
                             
                                                     contentItem: Text {
                                                         horizontalAlignment: Text.AlignHCenter
@@ -1588,7 +1605,8 @@ Popup {
                                                     }
                          
                                                      onClicked: {
-                                                         parent.children[0].source = ""
+                                                         photoPreview.request = ""
+                                                         photoPreview.prepared = null
                                                          productImageRepeater.lastImageIndex = productImageRepeater.lastImageIndex - 1
                                                      }
                                                      MouseArea {
@@ -1602,6 +1620,7 @@ Popup {
                                             Button {
                                                 id: chooseFileButton
                                                 Accessible.name: qsTr("Choose image %1").arg(index + 1)
+                                                enabled: !photoPreview.request
                                                 width: 150; height: contentItem.contentHeight + 12
                                                 text: qsTr("Choose File")// %1%").arg(parent.children[0].children[0].progress * 100)
                                                 anchors.bottom: parent.bottom
@@ -1620,7 +1639,7 @@ Popup {
                                                 onClicked: {
                                                     if(index != 0) {
                                                         let prevProductImage = productImageRepeater.itemAt(index - 1).children[0].children[0] // get image at previous index
-                                                        if(prevProductImage.status == Image.Null) { console.log("Images must be loaded in order from left to right"); return; } // If image at the previous index has not been loaded then exit this function
+                                                        if(prevProductImage.status !== Image.Ready || prevProductImage.request) { console.log("Images must be loaded in order from left to right"); return; } // If image at the previous index has not been loaded then exit this function
                                                     }
                                                     productImageFileDialog.open()
                                                 }
@@ -1629,8 +1648,11 @@ Popup {
                                                 id: productImageFileDialog
                                                 fileMode: FileDialog.OpenFile
                                                 folder: (isWindows) ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/neroshop" : StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/neroshop"
-                                                nameFilters: ["Image files (*.bmp *.gif *.jpeg *.jpg *.png *.tif *.tiff)"]
-                                                onAccepted: productImageRepeater.itemAt(index).children[0].children[0].source = currentFile
+                                                nameFilters: ["Image files (*.jpeg *.jpg *.png *.JPEG *.JPG *.PNG)"]
+                                                onAccepted: {
+                                                    productImageRepeater.preparing++
+                                                    photoPreview.request = Backend.prepareProductImage(productImageFileDialog.file, index)
+                                                }
                                             }
                                         }         
                                     }                       
@@ -1764,7 +1786,7 @@ Popup {
                                 //---------------------------------------
                                 // Product must have a minimum of 1 image
                                 let productThumbnail = productImageRepeater.itemAt(0).children[0].children[0]
-                                if(productThumbnail.status == Image.Null) {
+                                if(productThumbnail.status == Image.Null && !productThumbnail.request) {
                                     messageBox.text = "Item must have at least 1 image"
                                     messageBox.open()
                                     return; // exit function
@@ -1817,23 +1839,20 @@ Popup {
                                 let productImages = []
                                 for(let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
-                                    if(productImage.status == Image.Ready) { // If image loaded
-                                        let image = Backend.uploadImageToObject(Backend.urlToLocalFile(productImage.source), i)
-                                        if(Object.keys(image).length === 0) { return }
-                                        if(!Backend.isSupportedImageDimension(image.width, image.height)) {
-                                            messageBox.text = "Image dimensions must not exceed 1920x1280, 1280x1920, or 1600x1600"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        if(!Backend.isSupportedImageSizeBytes(image.size)) {
-                                            messageBox.text = "Image size must not exceed 2 MB"
-                                            messageBox.open()
-                                            return; // exit function
-                                        }
-                                        productImages.push(image);
+                                    if (productImage.request || productImage.status === Image.Loading ||
+                                            productImage.status === Image.Error ||
+                                            (productImage.prepared && (i !== productImages.length || productImage.status !== Image.Ready))) {
+                                        messageBox.text = qsTr("Wait for each photo to load or choose another file.")
+                                        messageBox.open()
+                                        return
                                     }
+                                    if (productImage.prepared) productImages.push(productImage.prepared)
                                 }
-                                //---------------------------------------
+                                if (!productImages.length || productImages[0].id !== 0) {
+                                    messageBox.text = qsTr("Choose a main photo.")
+                                    messageBox.open()
+                                    return
+                                }
                                 // List product
                                 let listing_key = User.listProduct(
                                     productNameField.text, 
@@ -1859,12 +1878,12 @@ Popup {
                                     shippingCostsItem.getShippingCosts(),
                                     customRatesItem.getCustomRates()
                                 )                       
-                                // Save product thumbnail
-                                Backend.saveProductThumbnail(productImages[0].source, listing_key)
-                                // Save product image(s) to datastore folder
-                                for (let i = 0; i < productImages.length; i++) {
-                                    Backend.saveProductImage(productImages[i].source, listing_key)
+                                if (!listing_key) {
+                                    messageBox.text = qsTr("Could not confirm the listing. Your draft is still here.")
+                                    messageBox.open()
+                                    return
                                 }
+                                Backend.saveProductImages(productImages, listing_key)
                                 // Clear input fields after listing product
                                 productNameField.text = ""
                                 productPriceField.text = ""
@@ -1885,8 +1904,9 @@ Popup {
                                 // Clear upload images as well
                                 for(let i = 0; i < productImageRepeater.count; i++) {
                                     let productImage = productImageRepeater.itemAt(i).children[0].children[0]
-                                    productImage.source = ""
+                                    productImage.prepared = null
                                 }
+                                productImageRepeater.lastImageIndex = -1
                                 // close productDialog
                                 productDialog.close()
                                 // reset scrollbar

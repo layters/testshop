@@ -14,6 +14,7 @@ struct CheckoutItem {
     unsigned int quantity;
     int stock;
     double price, rate;
+    std::string listing_uuid, product_name;
 };
 
 struct Checkout {
@@ -36,8 +37,9 @@ struct Checkout {
             if(seen == reviewed.end() || found == listings.end()) return "unknown";
             const auto& before = seen->second;
             const nlohmann::json& listing = found->second;
-            if(!item.quantity || before.quantity != item.quantity || before.seller_id != item.seller_id
-                || listing.at("seller_id") != item.seller_id) return "unknown";
+            if(before.key != item.key || !item.quantity || before.quantity != item.quantity || before.seller_id != item.seller_id
+                || listing.at("seller_id") != item.seller_id || listing.at("id") != before.listing_uuid
+                || listing.at("product").at("name") != before.product_name) return "unknown";
             if(expired(listing)) {
                 expired_key = item.key;
                 return "unavailable";
@@ -51,7 +53,8 @@ struct Checkout {
             if(added) rate->second = currency == "XMR" ? 1.0 : get_rate(currency);
             if(static_cast<unsigned int>(stock) < item.quantity) short_stock = true;
             if(stock != before.stock || price != before.price || currency != before.currency || rate->second != before.rate)
-                changes.push_back({item.key, item.seller_id, currency, item.quantity, stock, price, rate->second});
+                changes.push_back({item.key, item.seller_id, currency, item.quantity, stock, price, rate->second,
+                                   before.listing_uuid, before.product_name});
             if(!(rate->second > 0) || !std::isfinite(rate->second)) return "rate";
             sellers.emplace(item.seller_id, "unknown");
         }

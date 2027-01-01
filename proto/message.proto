@@ -34,6 +34,7 @@ message Error {
   int32 code = 1;
   string message = 2;
   string data = 3; // optional additional error data
+  string tid = 4; // matches the query when its transaction id is known
 }
 
 message NodeInfo {
