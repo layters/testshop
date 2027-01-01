@@ -277,7 +277,7 @@ std::pair<std::string, std::string/*std::vector<uint8_t>*/> Serializer::serializ
         if(delivery_option == DeliveryOption::Shipping) {
             json_object["shipping_option"] = get_shipping_option_as_string(order.shipping_option);
         }
-        json_object["notes"] = order.get_notes(); // TODO: encrypt notes
+        json_object["notes"] = order.get_notes(); // encrypted by order_seal before it is sent
         for(const auto& item : order.get_items()) {
             nlohmann::json order_item_obj = {};
             order_item_obj["listing_key"] = item.key;
@@ -532,7 +532,12 @@ std::pair<std::string, std::string> Serializer::serialize(const User& user) {
 
 std::pair<std::string, std::string> Serializer::sign(const std::string& value, const Wallet& wallet) {
     nlohmann::json json_object = nlohmann::json::parse(value);
-    json_object["signature"] = wallet.sign_message(get_signed_text(value), monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    auto signature = wallet.sign_message(get_signed_text(value), monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+    if (signature.empty()) {
+        neroshop::log_error("Cannot sign.");
+        return {};
+    }
+    json_object["signature"] = signature;
     std::string signed_value = json_object.dump();
     return std::make_pair(neroshop::crypto::sha3_256(signed_value), signed_value);
 }

@@ -20,7 +20,6 @@ class WalletNodeProvider : public QObject { // provides a list of remote blockch
     Q_PROPERTY(QVariantList nodes READ getNodes NOTIFY nodesUpdated)
     Q_PROPERTY(QSet<QString> bannedNodes READ getBannedNodes NOTIFY bannedNodesUpdated)
     Q_PROPERTY(bool loadingNodes READ isLoadingNodes NOTIFY loadingNodesChanged)
-    Q_PROPERTY(QString lastSelectedNode READ getLastSelectedNode NOTIFY lastSelectedNodeChanged)
 public:
     static WalletNodeProvider* instance();
     
@@ -28,12 +27,10 @@ public:
     
     Q_INVOKABLE void setCoinName(const QString &coin);
     void setLoadingNodes(bool loading);
-    void setLastSelectedNode(const QString &node);
 
     QVariantList getNodes() const;
     const QSet<QString>& getBannedNodes() const;
     QString getCoinName() const;
-    QString getLastSelectedNode() const;
     
     bool isLoadingNodes() const;
 
@@ -41,7 +38,6 @@ signals:
     void nodesUpdated();
     void bannedNodesUpdated();
     void loadingNodesChanged();
-    void lastSelectedNodeChanged();
 
 private slots:
     void fetchNodes();
@@ -60,7 +56,6 @@ private:
     QVariantList m_nodes;
     QSet<QString> m_bannedNodes;
     bool m_loadingNodes = false;
-    QString m_lastSelectedNode;
     QTimer m_updateTimer;
     ////QFutureWatcher<void> m_futureWatcher;
 };

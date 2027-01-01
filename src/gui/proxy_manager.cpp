@@ -78,8 +78,10 @@ QNetworkAccessManager * neroshop::ProxyManager::create(QObject *parent) {
 }
 
 void neroshop::ProxyManager::useDefaultProxy() {
+    const auto previous = QNetworkProxy::applicationProxy();
     QNetworkProxy::setApplicationProxy(QNetworkProxy());
-    
+    // I2P and None both have torEnabled == false.
+    if (!m_torEnabled && previous != QNetworkProxy::applicationProxy()) emit networkProxyChanged();
     setTorEnabled(false);
 }
 
@@ -98,8 +100,9 @@ void neroshop::ProxyManager::useI2PProxy() {
     i2pProxy.setType(QNetworkProxy::Socks5Proxy);
     i2pProxy.setHostName("127.0.0.1");
     i2pProxy.setPort(4447);
+    const auto previous = QNetworkProxy::applicationProxy();
     QNetworkProxy::setApplicationProxy(i2pProxy);
-    
+    if (!m_torEnabled && previous != i2pProxy) emit networkProxyChanged();
     setTorEnabled(false);
 }
 

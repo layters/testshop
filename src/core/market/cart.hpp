@@ -37,6 +37,7 @@ public:
     CartError add(const std::string& user_id, const std::string& listing_key, int quantity = 1);
     bool remove(const std::string& user_id, const std::string& listing_key, int quantity = 1);
 
+    void remove(const std::string& listing_key); // the whole row
     void empty(); // remove all items from cart
     void change_quantity(const std::string& user_id, const std::string& listing_key, int quantity);
     //void move_to_wishlist();

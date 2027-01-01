@@ -238,9 +238,12 @@ Page {
 
             ScrollView {
                 id: inventoryTabScrollable
-                anchors.fill: parent
+                // Qt 5 may give the stack child the full page width on resize,
+                // including both margins. Use the stack's actual viewport.
+                width: dashboard.width
+                height: dashboard.height
                 contentWidth: width
-                contentHeight: 180 + (40 + inventoryTable.list.height + 25)//40=titleBar height, 25=extra height for frame
+                contentHeight: inventoryManager.implicitHeight
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 clip: true
                 
@@ -248,162 +251,169 @@ Page {
                     id: inventoryManager
                     width: parent.width////; height: childrenRect.height////anchors.fill: parent
                     ////spacing: 5
-                    // Add product button
                     Item {
-                        Layout.preferredWidth: childrenRect.width
-                        Layout.preferredHeight: childrenRect.height
-                        Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-                                                
-                        Row {
-                            width: childrenRect.width; height: maxHeight
-                            layoutDirection: Qt.RightToLeft
-                            spacing: 20 // Spacing between each Row item
-                            property real maxHeight: 100//200
-                                    
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 40
+                        TextField {
+                            id: inventorySearchField
+                            onVisibleChanged: if (!visible) focus = false
+                            objectName: "inventorySearchField"
+                            anchors.left: parent.left
+                            width: Math.min(460, Math.max(0, removeInventorySelection.x - 14))
+                            height: 40
+                            selectByMouse: true
+                            Shortcut {
+                                sequences: [StandardKey.Find]
+                                enabled: inventoryTab.visible && inventorySearchField.enabled &&
+                                         !productDialog.visible && !removeProductsMessageBox.visible
+                                onActivated: {
+                                    inventorySearchField.forceActiveFocus()
+                                    inventorySearchField.selectAll()
+                                }
+                            }
+                            placeholderText: qsTr("Search by product name")
+                            Accessible.name: placeholderText
+                            readonly property bool dark: NeroshopComponents.Style.darkTheme
+                            color: dark ? "#ffffff" : "#181a1b"
+                            placeholderTextColor: dark ? "#b9b9c5" : "#5f6069"
+                            leftPadding: 36
+                            rightPadding: clearSearch.visible ? 42 : 12
+                            background: Rectangle {
+                                radius: 5
+                                color: inventorySearchField.dark ? "#101014" : "#ffffff"
+                                border.color: inventorySearchField.activeFocus ? (inventorySearchField.dark ? "#a89ad2" : "#64518c") : "#81818a"
+                                border.width: inventorySearchField.activeFocus ? 2 : 1
+                            }
+                            Text {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "\uf002"
+                                font.family: FontAwesome.fontFamily
+                                color: inventorySearchField.placeholderTextColor
+                            }
+                            function resetQuery() {
+                                clear()
+                                forceActiveFocus()
+                            }
+                            Keys.onEscapePressed: function(event) {
+                                event.accepted = text.length > 0
+                                if (event.accepted) resetQuery()
+                            }
                             Button {
-                                id: addProductButton
-                                ////anchors.right: parent.right // <- uncomment if not enclosed in row
-                                text: qsTr("+ Add Item")
-                                width: 304/*inventoryManager.width*/; height: 100//width: 200; height: 100//width: 100; height: width
-                                hoverEnabled: true
+                                id: clearSearch
+                                objectName: "clearInventorySearch"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.rightMargin: 4
+                                width: 32; height: 32
+                                visible: inventorySearchField.text.length > 0
+                                Accessible.name: qsTr("Clear inventory search")
+                                onClicked: inventorySearchField.resetQuery()
                                 background: Rectangle {
-                                    radius: 5
-                                    color: parent.hovered ? (parent.down ? "#5c7b1e" : "#759b26") : "#698b22"
+                                    radius: 4
+                                    color: parent.hovered || parent.activeFocus ? "#6b5b95" : "transparent"
                                 }
                                 contentItem: Text {
-                                    text: parent.text
-                                    color: "#ffffff"
+                                    text: "×"
+                                    font.pixelSize: 21
+                                    color: parent.hovered || parent.activeFocus ? "#ffffff" : inventorySearchField.color
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
-                                onClicked: productDialog.open()
-                            } // TODO: Import/Export button maybe?
-                        }
-                    }
-                    // Column 2
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: childrenRect.height
-                        Layout.alignment: Qt.AlignTop
-                        Component.onCompleted: console.log("Column 2 biggest height:", childrenRect.height) // no children should exceed the biggest height. All children height must match at least
-                        Row { // Row 1 (left)
-                            anchors.left: parent.left
-                            spacing: 15
-                            // Filter box - hard to implement so disable for now
-                            /*NeroshopComponents.ComboBox {
-                                width: 200
-                                currentIndex: 0
-                                displayText: (currentIndex == find("None")) ? "Filter by " : currentText
-                                model: ["None", "Date"]
-                                onActivated: {
-                                    if(currentIndex == find("None")) {
-                                        inventoryTable.list.model = User.inventory
-                                    }
-                                    if(currentIndex == find("Date")) {
-                                        inventoryTable.list.model = User.inventoryDate//User.getInventory(Neroshop.SortByDateOldest)
-                                    }
-                                }
-                            }*/
-                            // TODO: Checkbox with "show only in stock items" option
-                            // Global actions (applies to selected items)
-                            Frame {
-                                height: 40
-                                background: Rectangle {
-                                    color: "transparent"
-                                    border.color: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#181a1b") : "#bdbdbd"////"#c9c9cd" // default frame border color is "#bdbdbd"
-                                    radius: 2
-                                }
-                                Row {
-                                    anchors.fill: parent
-                                    spacing: 5
-                                    Button {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        //width: 32; height: 32
-                                        text: qsTr("Remove selection")
-                                        display: AbstractButton.IconOnly
-                                        hoverEnabled: true
-        
-                                        icon.source: "qrc:/assets/images/trash.png"
-                                        icon.color: "#b22222"
-                                        background: Rectangle {
-                                            color: parent.hovered ? ((NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#181a1b") : "#c9c9cd") : "transparent"
-                                            radius: 5
-                                        }
-                                        NeroshopComponents.Hint {
-                                            visible: parent.hovered
-                                            height: contentHeight + 20; width: contentWidth + 20
-                                            text: parent.text
-                                            pointer.visible: false
-                                            timeout: 1000; delay: 0
-                                        }
-                                        MouseArea { 
-                                            anchors.fill: parent
-                                            onPressed: mouse.accepted = false // without this, Button.onClicked won't work
-                                            cursorShape: Qt.PointingHandCursor
-                                        }
-                                        onClicked: {
-                                            if(inventoryTable.getSelectionCount() <= 0) return;
-                                            removeProductsMessageBox.open()
-                                        }
-                                    }
-                                }
                             }
                         }
-                        Row { // Row 2 (right)
+                        Button {
+                            id: addProductButton
                             anchors.right: parent.right
-                            layoutDirection: Qt.RightToLeft
-                            /*// Search bar - not usable ATM
-                            TextField {
-                                id: inventorySearchField
-                                color: "#0e0e11"//"#ffffff"//"dimgray" // textColor
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 200; height: 40
-                                selectByMouse: true
-                                placeholderText: qsTr("Search inventory"); placeholderTextColor: "#989999"
-        
-                                background: Rectangle { 
-                                    color: "#eeeef1"
-                                    radius: 5
-                                }
-                                rightPadding: 25 + searchIcon.width
-                                Text {
-                                    id: searchIcon
-                                    text: qsTr("\uf002")
-                                    color: hovered ? "#7c6da6" : "#989999"
-                                    font.bold: true
-                                    font.family: FontAwesome.fontFamily
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 15
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    property bool hovered: false
-                                    MouseArea { 
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: console.log("Searching for " + inventorySearchField.text);
-                                        onEntered: searchIcon.hovered = true;
-                                        onExited: searchIcon.hovered = false;
-                                        cursorShape: Qt.PointingHandCursor
-                                    }
-                                }
-                                Keys.onEnterPressed: console.log("Enter pressed")
-                                Keys.onReturnPressed: console.log("Return pressed")
-                            }*/
+                            width: Math.min(168, Math.max(126, contentItem.implicitWidth + 36))
+                            height: 40
+                            text: qsTr("+ Add Item")
+                            Accessible.name: text
+                            hoverEnabled: true
+                            background: Rectangle {
+                                radius: 5
+                                color: parent.down ? "#445f12" : parent.hovered ? "#58751c" : "#506d13"
+                                border.color: parent.activeFocus ? "#a89ad2" : "transparent"
+                                border.width: 2
+                            }
+                            contentItem: Text {
+                                text: parent.text
+                                color: "#ffffff"
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                            onClicked: productDialog.open()
                         }
-                    }        
-                    // Column 3
-                    NeroshopComponents.CheckBox {
-                        id: showOutOfStockProductsBox
-                        Layout.preferredWidth: 20; Layout.preferredHeight: 20//anchors.verticalCenter: parent.verticalCenter
-                        shapeType: NeroshopComponents.CheckBox.ShapeType.Block
-                        text: qsTr("Show out of stock items")
-                        textColor: (NeroshopComponents.Style.darkTheme) ? "#ffffff" : "#000000"
-                        color: "transparent"
-                        checked: true
-                    }                                
+                        Button {
+                            id: removeInventorySelection
+                            anchors.right: addProductButton.left
+                            anchors.rightMargin: 12
+                            width: Math.min(188, Math.max(164, contentItem.implicitWidth + 24))
+                            height: 40
+                            text: qsTr("Remove selection")
+                            Accessible.name: text
+                            enabled: inventoryTable.selectionCount > 0
+                            hoverEnabled: true
+                            readonly property bool dark: NeroshopComponents.Style.darkTheme
+                            background: Rectangle {
+                                radius: 5
+                                color: parent.down ? "#7f292b" : parent.hovered && parent.enabled ? "#9c3338" : "transparent"
+                                border.color: parent.enabled ? (parent.dark ? "#ed9295" : "#872629") : (parent.dark ? "#525259" : "#89898f")
+                                border.width: parent.activeFocus ? 2 : 1
+                            }
+                            contentItem: Text {
+                                text: parent.text
+                                color: !parent.enabled ? (parent.dark ? "#a7a7af" : "#4e4e54") :
+                                       parent.hovered || parent.down ? "#ffffff" : parent.dark ? "#ffb0b1" : "#78171b"
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                            onClicked: inventoryTable.beginRemoval()
+                        }
+                    }
+                    // Keep the search local to Inventory, independent of the catalog search.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        NeroshopComponents.CheckBox {
+                            id: showOutOfStockProductsBox
+                            objectName: "includeOutOfStock"
+                            Layout.preferredWidth: 20; Layout.preferredHeight: 20
+                            shapeType: NeroshopComponents.CheckBox.ShapeType.Block
+                            text: qsTr("Show out of stock items")
+                            Accessible.name: text
+                            textColor: NeroshopComponents.Style.darkTheme ? "#ffffff" : "#000000"
+                            color: checked && NeroshopComponents.Style.darkTheme ? "#e8ddfa" : "transparent"
+                            checked: true
+                            MouseArea {
+                                anchors.left: parent.right
+                                width: Math.max(0, parent.contentItem.implicitWidth - parent.width)
+                                height: parent.height
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: showOutOfStockProductsBox.toggle()
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            Layout.rightMargin: 16
+                            visible: inventoryTable.selectionCount > 0
+                            color: NeroshopComponents.Style.darkTheme ? "#dcd6ed" : "#39304f"
+                            text: qsTr("%1 selected").arg(inventoryTable.selectionCount)
+                        }
+                        Label {
+                            objectName: "inventoryResultCount"
+                            Layout.alignment: Qt.AlignRight
+                            color: NeroshopComponents.Style.darkTheme ? "#c6c6d0" : "#363640"
+                            text: qsTr("%1 of %2").arg(inventoryTable.list.count).arg(inventoryTable.totalCount)
+                        }
+                    }
                     // Inventory table    
                     Frame {      
                         Layout.fillWidth: true
-                        Layout.preferredHeight: (40 + inventoryTable.list.height + 25)
+                        Layout.preferredHeight: inventoryTable.implicitHeight + topPadding + bottomPadding
                         background: Rectangle {
                             radius: 3
                             color: (NeroshopComponents.Style.darkTheme) ? (NeroshopComponents.Style.themeName == "PurpleDust" ? "#17171c" : "#181a1b") : "#c9c9cd"
@@ -412,6 +422,9 @@ Page {
                         NeroshopComponents.InventoryTable {
                             id: inventoryTable
                             width: parent.width
+                            searchText: inventorySearchField.text
+                            includeOutOfStock: showOutOfStockProductsBox.checked
+                            onConfirmationRequested: removeProductsMessageBox.open()
                         }
                     }
                     // ProductDialog popup
@@ -424,16 +437,23 @@ Page {
                         id: removeProductsMessageBox
                         x: mainWindow.x + (mainWindow.width - this.width) / 2
                         y: mainWindow.y + (mainWindow.height - this.height) / 2
-                        title: qsTr("Remove items")
-                        text: qsTr("Are you sure you want to permanently remove the selected item(s)?")
-                        buttonModel: ["No", "Yes"]
+                        title: qsTr("Remove listings")
+                        text: inventoryTable.removalCount === 1
+                              ? qsTr("Permanently remove this listing?")
+                              : qsTr("Permanently remove %1 selected listings?").arg(inventoryTable.removalCount)
+                        buttonModel: [qsTr("Cancel"), qsTr("Remove")]
+                        onVisibleChanged: if (!visible) inventoryTable.cancelRemoval()
                         buttonRow.state: "centered"; buttonRow.width: 300 // buttons should fill the row width
                         Component.onCompleted: {
-                            buttonAt(0).onClickedCallback = function() { close() }
-                            buttonAt(1).color = "#4169e1"//"#4682b4"
+                            buttonAt(0).color = "#41444d"
+                            buttonAt(0).onClickedCallback = function() {
+                                inventoryTable.cancelRemoval()
+                                removeProductsMessageBox.close()
+                            }
+                            buttonAt(1).color = "#982e2e"
                             buttonAt(1).onClickedCallback = function() {
                                 inventoryTable.removeSelectedItems()
-                                close()
+                                removeProductsMessageBox.close()
                             }
                         }    
                     }

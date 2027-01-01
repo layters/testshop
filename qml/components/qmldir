@@ -9,3 +9,9 @@ ProductGallery 1.0 ProductGallery.qml
 QuantityStepper 1.0 QuantityStepper.qml
 SectionCard 1.0 SectionCard.qml
 StarRating 1.0 StarRating.qml
+EscrowButton 1.0 EscrowButton.qml
+EscrowPayment 1.0 EscrowPayment.qml
+ListingImage 1.0 ListingImage.qml
+OrderCard 1.0 OrderCard.qml
+OrderStepBar 1.0 OrderStepBar.qml
+OpenAliasDialog 1.0 OpenAliasDialog.qml

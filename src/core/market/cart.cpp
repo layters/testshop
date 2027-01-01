@@ -178,9 +178,11 @@ neroshop::CartError Cart::add(const std::string& user_id, const std::string& lis
     // Create a cart if cart does not exist in database
     if (cart_id.empty()) {
         cart_id = uuid::generate(); // make a new UUID for this user's cart
-        database->execute_params("INSERT INTO cart (uuid, user_id) VALUES (?1, ?2)", { cart_id, user_id });
+        if(database->execute_params("INSERT INTO cart (uuid, user_id) VALUES (?1, ?2)", { cart_id, user_id }) != SQLITE_OK)
+            return CartError::Missing;
         log_debug("Cart {} created", cart_id);
     }
+    this->id = cart_id; // remove() and empty() use this id even before the next login
     // Cart is full - exit function
     if(is_full()) { 
         neroshop::log_error("Cart is full"); 
@@ -271,6 +273,14 @@ bool Cart::remove(const std::string& user_id, const std::string& listing_key, in
 std::string Cart::get_listing_name(const std::string& key) const {
     const auto it = listing_names.find(key);
     return it == listing_names.end() ? std::string{} : it->second;
+}
+////////////////////
+void Cart::remove(const std::string& listing_key) {
+    neroshop::db::Sqlite3 * database = neroshop::get_client_database();
+    if(!database) throw std::runtime_error("database is NULL");
+    database->execute_params("DELETE FROM cart_item WHERE cart_id = $1 AND listing_key = $2;", { this->id, listing_key });
+    listing_names.erase(listing_key);
+    contents.erase(std::remove_if(contents.begin(), contents.end(), [&](const CartItem& item) { return item.key == listing_key; }), contents.end());
 }
 ////////////////////
 void Cart::empty() {

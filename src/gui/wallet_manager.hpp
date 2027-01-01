@@ -9,17 +9,21 @@
 #include <QStringList>
 #include <QVariant>
 #endif
-#include <memory> // std::unique_ptr
+#include <limits>
+#include <memory>
 
 #include "../core/wallet/wallet.hpp"
 
 namespace neroshop {
 
-class WalletManager : public QObject, public monero_wallet_listener
+class WalletSession;
+
+class WalletManager : public QObject
 {
     Q_OBJECT 
     // properties (for use in QML)
     Q_PROPERTY(neroshop::Wallet* wallet READ getWallet NOTIFY walletChanged);
+    Q_PROPERTY(bool paymentPending READ paymentPending NOTIFY paymentPendingChanged)
     Q_PROPERTY(bool opened READ isOpened NOTIFY isOpenedChanged);
     Q_PROPERTY(double balanceLocked READ getBalanceLocked NOTIFY balanceChanged);
     Q_PROPERTY(double balanceUnlocked READ getBalanceUnlocked NOTIFY balanceChanged);
@@ -83,20 +87,40 @@ public:
     Q_INVOKABLE bool fileExists(const QString& filename) const;
     Q_INVOKABLE bool isValidAddress(const QString& address) const;
     Q_INVOKABLE bool isValidOpenAliasAddress(const QString& address) const;
-    // Callbacks
-    void on_sync_progress(uint64_t height, uint64_t start_height, uint64_t end_height, double percent_done, const std::string& message);
-    void on_new_block (uint64_t height);
-    void on_balances_changed(uint64_t new_balance, uint64_t new_unlocked_balance);
-    void on_output_received(const monero_output_wallet& output);
-    void on_output_spent (const monero_output_wallet &output);
+    bool paymentPending() const { return pendingPayment; }
+    void shutdown();
+    bool drained() const { return !session && retired.empty(); }
 public slots:
 signals:
+    void walletAboutToChange(); // the wallet object is about to be replaced or closed, stop using it
     void walletChanged();
     void isOpenedChanged();
     void balanceChanged();
+    void walletError(const QString& message);
+    void localConnectionFinished(bool connected);
+    void remoteConnectionFinished(bool connected, const QString& address);
+    void paymentPendingChanged();
+    void clearPaymentForm();
     void transfersChanged();
 private:
-    std::unique_ptr<neroshop::Wallet> _wallet;
+    std::shared_ptr<Wallet> _wallet;
+    std::shared_ptr<WalletSession> session;
+    std::vector<std::shared_ptr<WalletSession>> retired;
+    bool connected = false, synced = false, daemonSynced = false;
+    bool local = false, pendingPayment = false;
+    bool syncError = false, historyError = false, shuttingDown = false;
+    uint64_t generation = 0;
+    QString node;
+    std::vector<monero::monero_account> accounts;
+    QStringList addresses(int used) const;
+    QVariantList history;
+    double balance = std::numeric_limits<double>::quiet_NaN(), unlocked = balance;
+    void collect();
+    void retire(bool save);
+    void install(std::shared_ptr<Wallet> next);
+    void requestConnection(bool isLocal, const QString& address, std::function<bool(Wallet&)> probe);
+    void submit(std::function<void(Wallet&)> payment);
+    void finishPayment(PaymentResult result);
 
 public:
     WalletManager(QObject *parent = nullptr);
