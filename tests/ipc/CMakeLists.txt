@@ -18,8 +18,28 @@ add_custom_command(OUTPUT ${COPY}/build/pb/message.pb.cc ${COPY}/build/pb/messag
     COMMAND protobuf::protoc --cpp_out=${COPY}/build/pb -I ${ROOT}/proto ${ROOT}/proto/message.proto DEPENDS ${ROOT}/proto/message.proto)
 
 enable_testing()
-add_executable(late_answer_test late_answer_test.cpp ${COPY}/src/core/protocol/transport/client.cpp ${COPY}/build/pb/message.pb.cc)
-target_include_directories(late_answer_test PRIVATE ${COPY}/src ${COPY}/build/pb ${ROOT}/external/json/single_include ${ROOT}/external/fmt/include ${Protobuf_INCLUDE_DIRS})
-target_compile_definitions(late_answer_test PRIVATE FMT_HEADER_ONLY NEROSHOP_USE_SYSTEM_SOCKETS NEROSHOP_USE_PROTOBUF)
-target_link_libraries(late_answer_test PRIVATE protobuf::libprotobuf Threads::Threads)
+add_library(ipc_client STATIC ${COPY}/src/core/protocol/transport/client.cpp ${COPY}/build/pb/message.pb.cc)
+target_include_directories(ipc_client PUBLIC ${COPY}/src ${COPY}/build/pb ${ROOT}/external/json/single_include ${ROOT}/external/fmt/include ${Protobuf_INCLUDE_DIRS})
+target_compile_definitions(ipc_client PUBLIC FMT_HEADER_ONLY NEROSHOP_USE_SYSTEM_SOCKETS NEROSHOP_USE_PROTOBUF)
+target_link_libraries(ipc_client PUBLIC protobuf::libprotobuf Threads::Threads)
+add_executable(late_answer_test late_answer_test.cpp)
+target_link_libraries(late_answer_test PRIVATE ipc_client)
 add_test(NAME late_answer COMMAND late_answer_test)
+
+# Exercise the daemon's real accept loop without starting a DHT node. Use a
+# kernel-assigned loopback port and tell the test when listen has succeeded.
+file(READ "${COPY}/src/daemon/main.cpp" daemon)
+string(FIND "${daemon}" "void ipc_session(" start)
+string(FIND "${daemon}" "void dht_server(" end)
+math(EXPR length "${end} - ${start}")
+string(SUBSTRING "${daemon}" ${start} ${length} ipc)
+string(REPLACE "NEROSHOP_IPC_DEFAULT_PORT" "0" ipc "${ipc}")
+string(REPLACE "server.listen();" "CHECK(server.listen()); node.listening(server);" ipc "${ipc}")
+file(WRITE "${COPY}/src/ipc.inc" "${ipc}")
+
+add_executable(status_capacity_test status_capacity_test.cpp ${COPY}/src/gui/value_loader.cpp
+    ${COPY}/src/core/protocol/transport/server.cpp)
+target_link_libraries(status_capacity_test PRIVATE ipc_client)
+add_test(NAME status_capacity COMMAND status_capacity_test)
+add_test(NAME status_busy COMMAND status_capacity_test --busy)
+set_tests_properties(status_capacity status_busy PROPERTIES TIMEOUT 30)

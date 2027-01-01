@@ -14,6 +14,7 @@ find_package(Threads REQUIRED)
 add_library(escrow_core STATIC
     ${ROOT}/src/core/market/escrow_controller.cpp
     ${ROOT}/src/core/market/direct_payment.cpp
+    ${ROOT}/src/core/market/order_shipping.cpp
     ${ROOT}/src/core/market/escrow_envelope.cpp
     ${ROOT}/src/core/market/escrow_session.cpp
     ${ROOT}/src/core/market/escrow_session_adapter.cpp
@@ -33,7 +34,7 @@ function(escrow_test name program)
     add_test(NAME ${name} COMMAND ${program} ${ARGN} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/run/${name})
 endfunction()
 
-foreach(test direct_test orders_test adversarial_test flow_test latency_test ../escrow_session_test ../escrow_loss_test)
+foreach(test direct_test shipping_test shipping_worker_test orders_test adversarial_test flow_test latency_test ../escrow_session_test ../escrow_loss_test)
     get_filename_component(name ${test} NAME)
     if(NOT name MATCHES "^escrow_")
         set(name escrow_${name})

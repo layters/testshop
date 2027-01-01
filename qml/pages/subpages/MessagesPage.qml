@@ -74,7 +74,7 @@ Page {
                                     border.color: parent.parent.parent.ListView.isCurrentItem ? "#7d6b9a" : "transparent"
                                     radius: 5
                                     Image {
-                                        source: "https://api.dicebear.com/6.x/identicon/png?seed=%1".arg(modelData)
+                                        source: "image://identicon/%1".arg(modelData)
                                         anchors.centerIn: parent
                                         width: (parent.width - 8) - (senderAvatarRect.border.width * 2); height: width
                                         fillMode: Image.PreserveAspectFit

@@ -36,6 +36,7 @@ Rectangle {
     property bool hasShipping: false
     property bool autoShowShipping: false
     property string shippingAddress: ""
+    property string trackingText: ""
     property var actionList: []
     property var detailItems: []
     property var detailLines: []
@@ -362,6 +363,37 @@ Rectangle {
                         color: NeroshopComponents.Style.textColor
                         font.pointSize: 9.5
                         Accessible.name: qsTr("Shipping address")
+                    }
+                }
+            }
+
+            Column {
+                visible: root.trackingText.length > 0
+                width: parent.width
+                spacing: 4
+                Label {
+                    textFormat: Text.PlainText
+                    text: qsTr("Tracking")
+                    color: NeroshopComponents.Style.mutedTextColor
+                    font.pointSize: 8.5
+                    font.bold: true
+                }
+                ScrollView {
+                    width: parent.width
+                    height: Math.min(120, tracking.implicitHeight)
+                    clip: true
+                    TextArea {
+                        id: tracking
+                        objectName: "orderTracking"
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        textFormat: TextEdit.PlainText
+                        text: root.trackingText
+                        color: NeroshopComponents.Style.textColor
+                        font.pointSize: 9.5
+                        Accessible.name: qsTr("Tracking")
+                        background: Rectangle { radius: 4; color: NeroshopComponents.Style.surfaceAltColor }
                     }
                 }
             }

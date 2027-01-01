@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 project(test)
 
+add_subdirectory(openalias)
+
 set(NEROSHOP_ROOT ..)
 set(NEROSHOP_SRC_DIR ${NEROSHOP_ROOT}/src)
 set(NEROSHOP_CONSOLE_SRC_DIR ${NEROSHOP_SRC_DIR}/console)

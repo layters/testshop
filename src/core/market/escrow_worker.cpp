@@ -26,9 +26,20 @@ void EscrowWorker::stop() {
 bool EscrowWorker::submit(const std::string& order_id, Action action) {
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if(stopping || !current.pending.insert(order_id).second) return false;
+        if(stopping || current.pending.count(order_id)) return false;
+        // Shipping targets an exact card. Reserve its escrow reference too, so
+        // a refund or dispute cannot queue behind it (or vice versa).
+        std::string ref;
+        for(const auto& order : current.orders) {
+            if(order.content_id == order_id) {
+                ref = order.escrow_ref;
+                break;
+            }
+        }
+        if(!ref.empty() && !current.pending.insert(ref).second) return false;
+        current.pending.insert(order_id);
         current.errors.erase(order_id);
-        actions.emplace_back(order_id, std::move(action));
+        actions.push_back({order_id, std::move(ref), std::move(action)});
     }
     wake.notify_all();
     changed();
@@ -64,6 +75,10 @@ void EscrowWorker::publish(EscrowController& controller) {
     auto orders = controller.orders_loaded() ? controller.orders() : current.orders;
     for(const auto& o : orders) {
         print += o.purchase ? "buy" : "sell";
+        print += o.shipping_status + ":" + std::to_string(o.tracking.size()) + ":" + o.tracking;
+        print += o.can_ship ? '1' : '0';
+        print += o.can_receive ? '1' : '0';
+        print += o.shipping_pending ? '1' : '0';
         print += std::to_string(o.value.size()) + ":" + o.value + ":" + o.direct + ":" + o.address
             + ":" + std::to_string(o.received) + ":" + std::to_string(o.extra) + ":" + std::to_string(o.locked);
     }
@@ -108,7 +123,7 @@ void EscrowWorker::run() {
         return !actions.empty();
     };
     for(;;) {
-        std::pair<std::string, Action> action;
+        Request action;
         {
             std::unique_lock<std::mutex> lock(mutex);
             wake.wait_until(lock, next_poll, [this] { return stopping || !actions.empty() || refresh_requested; });
@@ -140,8 +155,8 @@ void EscrowWorker::run() {
                 }
             }
             if(!controller) throw std::runtime_error("Escrow is still starting, so nothing was sent. Try again in a moment.");
-            if(action.second) {
-                error = action.second(*controller);
+            if(action.apply) {
+                error = action.apply(*controller);
                 next_poll = std::chrono::steady_clock::now();
                 ok = true;
             } else {
@@ -166,11 +181,12 @@ void EscrowWorker::run() {
                 if(notify) changed();
             }
         } catch(const std::exception&) {}
-        if(action.second) {
+        if(action.apply) {
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                current.pending.erase(action.first);
-                if(!error.empty()) current.errors[action.first] = error;
+                current.pending.erase(action.id);
+                if(!action.escrow_ref.empty()) current.pending.erase(action.escrow_ref);
+                if(!error.empty()) current.errors[action.id] = error;
             }
             changed();
         }

@@ -84,6 +84,8 @@ Page {
         for (const c of result) {
             if (!c.order) c.buyer = c.escrow.buyer_id || c.ref.split("@")[1]
             else if (c.role === "seller") c.buyer = c.order.customer_id
+            c.shipped = !!c.order && c.order.shippingStatus === "shipped"
+            c.paymentWarning = shippedPaymentWarning(c)
             c.bucket = orderBucket(c)
             c.actions = actions(c)
             c.meta = statusMeta(c)
@@ -136,9 +138,11 @@ Page {
         escrowMessage = ""
         snapshot = readOrders()
     }
-    function run(reason) {
+    function run(reason, shipping) {
         escrowMessage = reason
-        if (escrowEnabled) snapshot = { failed: snapshot.failed, orders: snapshot.orders, escrows: User.getEscrows() }
+        // Shipping reserves the order immediately, before the worker's queued signal.
+        if (shipping) snapshot = readOrders()
+        else if (escrowEnabled) snapshot = { failed: snapshot.failed, orders: snapshot.orders, escrows: User.getEscrows() }
     }
     function amount(value) {
         // Keep all nonzero digits, even for amounts that don't fit in a double.
@@ -147,7 +151,7 @@ Page {
     function thirdStep(c) {
         const e = c.escrow
         if (e && (e.phase === "disputed" || e.phase === "ruling" || e.hint === "ruling")) return qsTr("Dispute")
-        if (e && e.phase === "refunding") return qsTr("Refund")
+        if (e && (e.refunded || e.phase === "refunding")) return qsTr("Refund")
         if (c.role === "arbiter" || (e && ["broadcasting", "releasing", "signed_away"].indexOf(e.phase) >= 0)) return qsTr("Payout")
         if (c.role === "seller") return qsTr("Delivery")
         if (e && !e.finished && e.phase === "settled") return qsTr("Payout")
@@ -176,6 +180,7 @@ Page {
         return User.isEscrowEnabled() && !!e.actions && e.actions.indexOf("accept") >= 0
     }
     function busy(c) {
+        if (c.order && c.order.shippingBusy) return true
         return c.escrow ? c.escrow.pending : c.order.payment_option !== "Finalize" && escrowEnabled && c.role === "buyer" && User.isEscrowPending(c.ref)
     }
     function canShip(e) {
@@ -184,10 +189,19 @@ Page {
             && !e.error && !e.pending && !e.alarm && !e.finished && !e.needs_confirmation
     }
     function readyToShip(c) {
+        if (c.order && (c.order.shippingStatus || c.order.canShip === false)) return false
         if (c.escrow) return canShip(c.escrow)
         const o = c.order
         return c.role === "seller" && o.signed && !recordedStatus(o)
             && o.payment_option === "Finalize" && o.direct === "paid"
+    }
+    function shippedPaymentWarning(c) {
+        if (!c.shipped || c.role !== "seller" || c.order.payment_option !== "Finalize") return ""
+        if (c.order.direct === "missing")
+            return qsTr("Cannot restore the saved payment addresses. Check the wallet and database backups.")
+        if (["unpaid", "partial", "pending"].indexOf(c.order.direct) >= 0)
+            return qsTr("The full payment is no longer confirmed and unlocked. Check your wallet.")
+        return ""
     }
     function headline(c) {
         const e = c.escrow
@@ -205,6 +219,13 @@ Page {
                 if (o.direct === "conflict") return c.role === "buyer"
                     ? qsTr("Conflicting addresses. Do not pay. Check with the seller.")
                     : qsTr("Conflicting orders. Check with the buyer before shipping.")
+                if (o.shippingStatus === "completed") return c.role === "buyer"
+                    ? qsTr("You confirmed delivery.") : qsTr("The buyer confirmed delivery.")
+                if (c.paymentWarning) return c.paymentWarning
+                if (c.shipped && c.role === "buyer" && !o.canReceive)
+                    return qsTr("Waiting for payment confirmation. Don’t pay again.")
+                if (c.shipped) return c.role === "buyer"
+                    ? qsTr("Confirm once your order arrives.") : qsTr("Waiting for the buyer to confirm delivery.")
                 if (o.unconfirmed) return qsTr("Not confirmed as sent. Do not pay.")
                 if (c.role === "buyer") {
                     if (o.direct === "sent") return qsTr("Payment sent. Don't pay again.")
@@ -253,8 +274,10 @@ Page {
         if (e.needs_confirmation) return qsTr("Review the payout before you confirm.")
         if (e.phase === "funded" && e.role === "buyer" && e.hint === "release")
             return qsTr("Release payment only after your order arrives.")
-        if (e.phase === "funded" && canShip(e))
-            return qsTr("Payment is in escrow. You can ship the order.")
+        if (e.phase === "funded" && canShip(e)) {
+            if (c.shipped) return qsTr("Waiting for the buyer to release payment.")
+            if (readyToShip(c)) return qsTr("Payment is in escrow. You can ship the order.")
+        }
         if (e.phase === "refunding") return e.role === "seller"
             ? qsTr("A refund is in progress. Do not ship.") : qsTr("Wait for the refund to finish.")
         return e.state || qsTr("Waiting for escrow to start. Do not pay yet.")
@@ -280,16 +303,27 @@ Page {
         }
     }
     function payable(o) {
-        return o.payment_option === "Finalize" && !recordedStatus(o) && o.role === "buyer" && o.signed && !o.unconfirmed && ["ready", "partial", "sent-partial"].indexOf(o.direct) >= 0
+        return o.payment_option === "Finalize" && !o.shippingStatus && !recordedStatus(o) && o.role === "buyer" && o.signed && !o.unconfirmed && ["ready", "partial", "sent-partial"].indexOf(o.direct) >= 0
             && !!o.pay_amount && !!o.pay_address && o.pay_address !== o.seller_id
     }
     function note(c) {
+        const o = c.order
+        const payment = paymentNote(c)
+        if (!o || !o.shippingPending) return payment
+        const waiting = c.role === "seller" ? qsTr("No reply from the buyer’s app yet. It may be offline or out of date.")
+                                           : qsTr("No reply from the seller’s app yet. It may be offline or out of date.")
+        return [payment, waiting].filter(Boolean).join("\n")
+    }
+    function paymentNote(c) {
         const e = c.escrow
         const o = c.order
         if (!e) {
             if (c.duplicate) return qsTr("Order #%1").arg(shortId(c.ref))
             if (recordedStatus(o)) return ""
+            if (o.shippingStatus && c.role === "buyer") return ""
             if (o.unconfirmed) return qsTr("Ask the seller if they have this order. Do not order it again yet.")
+            if (c.role === "buyer" && o.direct === "paid")
+                return qsTr("No shipping update yet. Older apps can’t send one.")
             if (payable(o)) return qsTr("Check your wallet first. Send exactly %1 XMR once. There is no escrow protection.").arg(amount(o.pay_amount))
             if (c.role === "buyer" && o.direct === "waiting")
                 return qsTr("Ask the seller to come online or update the app. Too many unpaid orders can delay replies. If your signed key is missing, restore your account keys and sign in again.")
@@ -317,9 +351,11 @@ Page {
     }
     function warning(c) {
         const e = c.escrow
-        if (!e) return c.order.payment_option !== "Finalize" && escrowEnabled && c.role === "buyer" ? User.escrowError(c.ref) : ""
-        const notices = e.notice ? e.notice.split("; ") : []
-        return [e.error].concat(notices).filter(Boolean).join("\n")
+        const shippingError = c.order && c.order.shippingError
+        const error = e ? e.error : c.order.payment_option !== "Finalize" && escrowEnabled && c.role === "buyer"
+            ? User.escrowError(c.ref) : ""
+        const notices = e && e.notice ? e.notice.split("; ") : []
+        return [shippingError, error].concat(notices).filter(Boolean).join("\n")
     }
     function details(c) {
         const e = c.escrow
@@ -353,8 +389,15 @@ Page {
             list.push({ verb: verb, text: text, primary: !!primary, inDetails: !!inDetails })
         }
         if (c.duplicate || busy(c)) return list
+        const o = c.order
+        if (o && o.content_id && o.signed && c.bucket === "active" && !recordedStatus(o)) {
+            if (c.role === "seller" && o.canShip && (e ? canShip(e) : o.payment_option === "Finalize" && o.direct === "paid"))
+                add("ship", c.shipped ? qsTr("Edit tracking") : qsTr("Mark as shipped"), !c.shipped)
+            if (!e && c.role === "buyer" && o.payment_option === "Finalize" && o.direct === "paid" && c.shipped && o.canReceive)
+                add("receive", qsTr("I received it"))
+        }
         if (!e) {
-            if (recordedStatus(c.order)) return list
+            if (recordedStatus(o) || o.shippingStatus) return list
             if (escrowEnabled && User.isEscrowEnabled() && c.role === "buyer" && c.order.signed
                     && ["Escrow", "Multisig"].indexOf(c.order.payment_option) >= 0)
                 add("open", qsTr("Open escrow (experimental)"), true)
@@ -401,11 +444,11 @@ Page {
     function orderBucket(c) {
         const e = c.escrow
         if (e) {
-            if (e.stage === "declined" || (e.finished && e.phase === "halted")) return "cancelled"
+            if (e.refunded || e.stage === "declined" || (e.finished && e.phase === "halted")) return "cancelled"
             if (e.finished && e.phase === "settled") return "completed"
         } else {
             if (["Cancelled", "Expired", "Failed", "Returned", "Declined"].indexOf(c.order.status) >= 0) return "cancelled"
-            if (["Delivered", "Completed"].indexOf(c.order.status) >= 0) return "completed"
+            if (c.order.shippingStatus === "completed" || ["Delivered", "Completed"].indexOf(c.order.status) >= 0) return "completed"
         }
         return "active"
     }
@@ -422,15 +465,19 @@ Page {
             if (o.status === "Shipped") return { badge: qsTr("Shipped"), tone: "neutral" }
             return { badge: qsTr("Order update"), tone: "neutral" }
         }
-        if (!e && o.unconfirmed) return { badge: qsTr("Unconfirmed"), tone: "action" }
+        if (!e && o.unconfirmed && !o.shippingStatus) return { badge: qsTr("Unconfirmed"), tone: "action" }
         if (o && !e && o.direct === "conflict") return { badge: qsTr("Conflict"), tone: "error" }
         if (busy(c)) return { badge: qsTr("Processing"), tone: "neutral" }
+        if (e && e.refunded) return { badge: qsTr("Refunded"), tone: "neutral" }
         if (bucket === "cancelled") return { badge: e && e.stage === "declined" ? qsTr("Declined") : qsTr("Cancelled"), tone: "neutral" }
         if (bucket === "completed") return { badge: qsTr("Completed"), tone: "completed" }
         if (e && (e.phase === "disputed" || e.phase === "ruling" || e.hint === "ruling"))
             return { badge: qsTr("Dispute"), tone: "error" }
         if (e && e.error) return { badge: qsTr("Attention"), tone: "error" }
         if (e && e.phase === "refunding" && !e.needs_confirmation) return { badge: qsTr("Refunding"), tone: "neutral" }
+        if (c.paymentWarning) return { badge: qsTr("Shipped"), tone: "error" }
+        if (c.shipped && (!e || (!e.needs_confirmation && (e.phase === "funded" || e.phase === "releasing"))))
+            return { badge: qsTr("Shipped"), tone: "neutral" }
         if (!e && o && payable(o)) return { badge: qsTr("Action needed"), tone: "action" }
         if (readyToShip(c))
             return { badge: qsTr("Ready to ship"), tone: "action" }
@@ -548,8 +595,10 @@ Page {
         const c = cardByKey[key]
         if (!c) return ""
         const e = c.escrow
+        if (pendingAction === "ship" || pendingAction === "receive")
+            return JSON.stringify([c.key, c.order.shippingStatus, c.order.tracking, c.actions, e && e.phase])
         if (!e) return JSON.stringify([c.key, c.order.status, c.order.direct, c.order.unconfirmed, c.actions])
-        return JSON.stringify([e.stage, e.phase, e.state, e.alarm, e.error, e.needs_confirmation, e.finished, e.pending,
+        return JSON.stringify([e.stage, e.phase, e.state, e.alarm, e.error, e.needs_confirmation, e.finished, busy(c),
                                e.actions, e.role, e.mode, e.amount, e.release_amount, e.refund_amount,
                                e.ruling_amount, e.arbiter_fee, e.arbiter_id, e.arbiter_fee_always, e.address])
     }
@@ -569,15 +618,20 @@ Page {
         pendingOrder = c.ref
         pendingCard = c.key
         pendingKey = stateKey(c.key)
+        if (verb === "ship") trackingEditor.text = c.order.tracking || ""
         confirmText.text = question(c.escrow || c.order, verb)
         confirmDialog.open()
     }
     function acceptPending() {
-        if (!pendingAction || !currentDecision()) return
+        if (!pendingAction || !currentDecision() || (pendingAction === "ship" && !trackingEditor.valid)) return
         const verb = pendingAction
         const ref = pendingOrder
+        const order = cardByKey[pendingCard].order
+        const tracking = trackingEditor.text
         confirmDialog.close()
         switch (verb) {
+        case "ship": return run(User.markAsShipped(order.content_id, tracking), true)
+        case "receive": return run(User.confirmReceived(order.content_id), true)
         case "has_order":
             if (!User.confirmOrder(ref)) return run(qsTr("Couldn’t save that. Try again."))
             return refresh()
@@ -709,6 +763,10 @@ Page {
     // getEscrows() gives payout estimates for an exact deposit, before the network fee.
     function question(e, verb) {
         switch (verb) {
+        case "ship":
+            return qsTr("Tracking (optional). Only the buyer can read this update.")
+        case "receive":
+            return qsTr("Did your order arrive? Payment is complete. This only tells the seller you received it.")
         case "has_order":
             return qsTr("Did the seller tell you they have this order? Pay only if they did.")
         case "open":
@@ -749,17 +807,23 @@ Page {
         focus: true
         anchors.centerIn: parent
         width: Math.min(480, ordersPage.width - 40)
-        padding: 20
+        readonly property bool compact: ordersPage.height < 360
+        padding: compact ? 10 : 20
         background: Rectangle {
             radius: 6
             color: NeroshopComponents.Style.surfaceColor
             border.color: NeroshopComponents.Style.borderColor
         }
         contentItem: Column {
-            spacing: 16
+            id: confirmBody
+            spacing: confirmDialog.compact ? 8 : 16
+            // Reserve the measured title and buttons before sharing space between prompt and editor.
+            readonly property real bodySpace: ordersPage.height - 2 * confirmDialog.padding
+                - confirmTitle.height - confirmButtons.height - spacing * (trackingInput.visible ? 3 : 2)
             Keys.onUpPressed: confirmView.contentY = Math.max(0, confirmView.contentY - 40)
             Keys.onDownPressed: confirmView.contentY = Math.min(confirmView.contentHeight - confirmView.height, confirmView.contentY + 40)
             Label {
+                id: confirmTitle
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.Wrap
@@ -772,7 +836,7 @@ Page {
             Flickable {
                 id: confirmView
                 width: parent.width
-                height: Math.min(contentHeight, ordersPage.height - 180)
+                height: Math.max(0, Math.min(contentHeight, confirmBody.bodySpace - (trackingInput.visible ? trackingInput.height : 0)))
                 contentWidth: width
                 contentHeight: confirmText.height
                 clip: true
@@ -786,7 +850,58 @@ Page {
                     wrapMode: Text.Wrap
                 }
             }
+            Column {
+                id: trackingInput
+                visible: ordersPage.pendingAction === "ship"
+                width: parent.width
+                spacing: 4
+                ScrollView {
+                    width: parent.width
+                    height: Math.max(40, Math.min(90, confirmBody.bodySpace - confirmView.contentHeight
+                                                  - trackingHint.height - trackingInput.spacing))
+                    clip: true
+                    TextArea {
+                        id: trackingEditor
+                        objectName: "trackingEditor"
+                        // Qt 5 may expose the placeholder instead of the accessible description.
+                        Accessible.name: valid ? qsTr("Tracking (optional)") : qsTr("Tracking (optional). %1").arg(trackingHint.text)
+                        Accessible.description: trackingHint.text
+                        function tabFocus(forward) {
+                            nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                        }
+                        Keys.onTabPressed: tabFocus(!(event.modifiers & Qt.ShiftModifier))
+                        Keys.onBacktabPressed: tabFocus(false)
+                        placeholderText: qsTr("Carrier and tracking number")
+                        placeholderTextColor: NeroshopComponents.Style.mutedTextColor
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.Wrap
+                        selectByMouse: true
+                        color: NeroshopComponents.Style.textColor
+                        background: Rectangle {
+                            radius: 4
+                            color: NeroshopComponents.Style.surfaceAltColor
+                            border.color: trackingEditor.activeFocus ? NeroshopComponents.Style.linkColor : NeroshopComponents.Style.borderColor
+                        }
+                        // Count UTF-8 bytes, including non-ASCII tracking details.
+                        readonly property bool valid: {
+                            if (text.length > 512) return false
+                            try { return encodeURIComponent(text).replace(/%../g, "_").length <= 512 }
+                            catch (_) { return false }
+                        }
+                    }
+                }
+                Label {
+                    id: trackingHint
+                    Accessible.role: trackingEditor.valid ? Accessible.StaticText : Accessible.AlertMessage
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: trackingEditor.valid ? qsTr("Up to 512 bytes.") : qsTr("Shorten the text to 512 bytes or less.")
+                    color: trackingEditor.valid ? NeroshopComponents.Style.mutedTextColor : NeroshopComponents.Style.errorTextColor
+                }
+            }
             Row {
+                id: confirmButtons
                 anchors.right: parent.right
                 spacing: 10
                 NeroshopComponents.EscrowButton {
@@ -799,7 +914,9 @@ Page {
                 NeroshopComponents.EscrowButton {
                     compact: true
                     highlighted: true
-                    text: qsTr("Yes, do it")
+                    text: ordersPage.pendingAction === "ship" ? qsTr("Send update")
+                        : ordersPage.pendingAction === "receive" ? qsTr("Confirm receipt") : qsTr("Yes, do it")
+                    enabled: !trackingInput.visible || trackingEditor.valid
                     Accessible.name: text
                     onClicked: ordersPage.acceptPending()
                 }
@@ -807,11 +924,14 @@ Page {
         }
         onOpened: {
             confirmView.contentY = 0
-            goBack.forceActiveFocus(Qt.TabFocusReason)
+            if (trackingInput.visible) trackingEditor.forceActiveFocus(Qt.TabFocusReason)
+            else goBack.forceActiveFocus(Qt.TabFocusReason)
         }
         onClosed: {
             ordersPage.pendingAction = ""
             ordersPage.pendingOrder = ""
+            ordersPage.pendingKey = ""
+            trackingEditor.clear()
         }
     }
 
@@ -959,7 +1079,7 @@ Page {
                 Layout.fillWidth: ordersPage.stackedControls || ordersPage.availableRoles.length < 2
                 spacing: 5
                 Repeater {
-                    model: [{ key: "all", label: qsTr("All") }, { key: "active", label: qsTr("In progress") },
+                    model: [{ key: "all", label: qsTr("All") }, { key: "active", label: qsTr("Active") },
                             { key: "completed", label: qsTr("Completed") }, { key: "cancelled", label: qsTr("Closed") }]
                     delegate: tabButton
                 }
@@ -1117,6 +1237,7 @@ Page {
                 hasShipping: shipping
                 autoShowShipping: autoShip
                 shippingAddress: shipping ? ordersPage.shippingText(order.shipping_address) : ""
+                trackingText: order && order.tracking && (row.shipped || expanded) ? order.tracking : ""
                 actionList: row ? row.actions : []
                 detailItems: row ? ordersPage.cardItems(row) : []
                 detailLines: row ? ordersPage.details(row) : []

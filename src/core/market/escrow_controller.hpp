@@ -99,6 +99,9 @@ public:
     // Offering again with the same terms sends the offer once more.
     std::string offer(const std::string& order_id, uint64_t amount, EscrowMode mode,
         const std::string& seller_id, const EscrowArbiter& arbiter, int64_t created_at); // buyer
+    // The content id identifies exactly the card the user clicked.
+    std::string mark_as_shipped(const std::string& content_id, const std::string& tracking);
+    std::string confirm_received(const std::string& content_id);
     std::string accept(const std::string& ref);  // seller, then arbiter for 2-of-3
     std::string decline(const std::string& ref); // seller or arbiter, before accepting
     std::string approve_release(const std::string& ref);
@@ -132,7 +135,12 @@ private:
     bool outgoing_read = false; // once per round
     void buyer_payment(OrderView& view, const std::string& hash, uint64_t due);
     std::string direct_payout_address();
+    void acknowledge_order(const EscrowEnvelope& envelope, const std::string& digest);
     bool receive_direct(const EscrowEnvelope& envelope, const std::string& digest);
+    void update_shipping();
+    bool receive_shipping(const EscrowEnvelope& envelope, const std::string& digest);
+    std::string send_shipping(const std::string& content_id, const std::string* tracking);
+    std::string escrow_buyer_key(const std::string& ref);
     void queue_envelope(const std::string& slot, const std::string& key, EscrowEnvelope& envelope, const std::string& secret = "");
     struct Row;
     std::string ref_of(const std::string& order_id, const std::string& buyer_id) const;

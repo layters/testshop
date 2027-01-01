@@ -8,6 +8,9 @@
 #include <iostream>
 #include <string>
 #include <atomic>
+#ifdef _WIN32
+#include <thread>
+#endif
 
 #include <subprocess.h>
 
@@ -66,6 +69,9 @@ private:
     std::string torrc_path;
     bool is_running = false;
     bool external_tor = false;
+    #ifdef _WIN32
+    std::thread tor_reader;
+    #endif
     struct subprocess_s tor_proc;  // Store process handle
 };
 

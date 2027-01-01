@@ -27,7 +27,7 @@ SamClient::SamClient(SamSessionStyle style, const std::string& nickname) : sessi
     inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &server_addr.sin_addr);
 
     //------------------------------------------------------------
-    client_socket = ::socket(AF_INET, ((style == SamSessionStyle::Datagram) || (style == SamSessionStyle::Raw)) ? SOCK_DGRAM : SOCK_STREAM, 0);
+    client_socket = sockets::socket(AF_INET, ((style == SamSessionStyle::Datagram) || (style == SamSessionStyle::Raw)) ? SOCK_DGRAM : SOCK_STREAM, 0);
     if(client_socket < 0) {
         throw std::runtime_error("Error creating socket");
     }
@@ -38,10 +38,10 @@ SamClient::SamClient(SamSessionStyle style, const std::string& nickname) : sessi
     client_addr.sin_port = htons(client_port);
     if ((style == SamSessionStyle::Datagram) || (style == SamSessionStyle::Raw)) {
         client_addr.sin_addr.s_addr = INADDR_ANY;
-        if (::bind(client_socket, (sockaddr*)&client_addr, sizeof(client_addr)) < 0) {//throw std::runtime_error("Error binding socket to port " + std::to_string(SAM_DEFAULT_CLIENT_UDP));
+        if (sockets::bind(client_socket, (sockaddr*)&client_addr, sizeof(client_addr)) < 0) {//throw std::runtime_error("Error binding socket to port " + std::to_string(SAM_DEFAULT_CLIENT_UDP));
             // Try ephemeral port
             client_addr.sin_port = htons(0); // 0 = ephemeral
-            if (::bind(client_socket, (sockaddr*)&client_addr, sizeof(client_addr)) < 0) {
+            if (sockets::bind(client_socket, (sockaddr*)&client_addr, sizeof(client_addr)) < 0) {
                 throw std::runtime_error("Error binding to ephemeral port");
             }
             // Get the actual port number used by the socket
@@ -54,12 +54,17 @@ SamClient::SamClient(SamSessionStyle style, const std::string& nickname) : sessi
         }
     } else {
         inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &client_addr.sin_addr);
-        if (::connect(client_socket, (sockaddr*)&client_addr, sizeof(client_addr)) < 0) {
+        if (sockets::connect(client_socket, (sockaddr*)&client_addr, sizeof(client_addr)) < 0) {
             throw std::runtime_error("Error connecting to " + std::string(SAM_DEFAULT_ADDRESS) + ":" + std::to_string(SAM_DEFAULT_CLIENT_TCP));
         }
     }
     
     // Set socket to non-blocking mode (allows for SIGINT)
+    #ifdef _WIN32
+    if (sockets::set_nonblocking(client_socket, true) < 0) {
+        throw std::runtime_error("ioctlsocket FIONBIO failed");
+    }
+    #else
     int flags = fcntl(client_socket, F_GETFL, 0);
     if (flags == -1) {
         throw std::runtime_error("Failed to get socket flags");
@@ -67,12 +72,13 @@ SamClient::SamClient(SamSessionStyle style, const std::string& nickname) : sessi
     if (fcntl(client_socket, F_SETFL, flags | O_NONBLOCK) == -1) {
         throw std::runtime_error("Failed to set socket to non-blocking mode");
     }
+    #endif
 }
 
 //-----------------------------------------------------------------------------
 
 void SamClient::connect_session_socket() {
-    session_socket = ::socket(AF_INET, SOCK_STREAM, 0); // Always use TCP for the control socket
+    session_socket = sockets::socket(AF_INET, SOCK_STREAM, 0); // Always use TCP for the control socket
     if (session_socket < 0) {
         throw std::runtime_error("Error creating socket");
     }
@@ -81,9 +87,9 @@ void SamClient::connect_session_socket() {
     addr.sin_family = AF_INET;
     addr.sin_port = htons(SAM_DEFAULT_PORT_TCP); // Always TCP control socket (7656)
     inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &addr.sin_addr);
-    if (::connect(session_socket, (sockaddr*)&addr, sizeof(addr)) < 0) {
+    if (sockets::connect(session_socket, (sockaddr*)&addr, sizeof(addr)) < 0) {
         const std::string reason = strerror(errno);
-        ::close(session_socket);
+        sockets::close(session_socket);
         session_socket = -1;
         throw std::runtime_error("Error connecting to SAM bridge at " + std::string(SAM_DEFAULT_ADDRESS) + ":" + std::to_string(SAM_DEFAULT_PORT_TCP) +
             " (" + reason + "). Is the I2P router running? Java I2P: SAM has to be started at http://127.0.0.1:7657/configclients");
@@ -98,11 +104,11 @@ SamClient::~SamClient() {
 
 //-----------------------------------------------------------------------------
 
-std::string SamClient::read_sam_reply(int sockfd) {
+std::string SamClient::read_sam_reply(sockets::Handle sockfd) {
     std::string line;
     char ch;
     ssize_t n;
-    while ((n = ::recv(sockfd, &ch, 1, 0)) == 1) { 
+    while ((n = sockets::recv(sockfd, &ch, 1, 0)) == 1) {
         if (ch == '\n') break;
         line += ch;
     }
@@ -307,11 +313,11 @@ static std::string hide_private_key(std::string line) {
 
 //-----------------------------------------------------------------------------
 
-SamReply SamClient::send_sam_command(const std::string& command, int sockfd) {
+SamReply SamClient::send_sam_command(const std::string& command, sockets::Handle sockfd) {
     if (sockfd < 0) { throw std::runtime_error("socket is closed"); }
     ssize_t sent_bytes = -1; // invalid until proven otherwise
     
-    sent_bytes = ::send(sockfd, command.data(), command.size(), 0);
+    sent_bytes = sockets::send(sockfd, command.data(), command.size(), 0);
     if (sent_bytes < 0) {
         perror("send failed");
         if (errno == EBADF) {
@@ -337,7 +343,7 @@ SamReply SamClient::send_sam_command(const std::string& command, int sockfd) {
 
 //-----------------------------------------------------------------------------
 
-SamReply SamClient::hello(int sockfd) {
+SamReply SamClient::hello(sockets::Handle sockfd) {
     std::string command = "HELLO VERSION MIN=3.1 MAX=3.3\n";
     auto reply = send_sam_command(command, sockfd);
     
@@ -399,7 +405,7 @@ void SamClient::session_create() {
     for (int retry = 0; retry < SAM_CREATE_RETRIES && is_duplicate(); ++retry) {
         std::cerr << "\033[1;33mThe router still has a session with this key or ID, trying again\033[0m\n";
         std::this_thread::sleep_for(std::chrono::milliseconds(SAM_CREATE_INTERVAL));
-        ::close(session_socket);
+        sockets::close(session_socket);
         connect_session_socket();
         hello(session_socket);
         reply = send_sam_command(command, session_socket);
@@ -428,7 +434,7 @@ void SamClient::session_close() {
         if(control_thread.joinable()) {
             control_thread.join(); // shutdown() has woken it up. Must be gone before the descriptor is released
         }
-        ::close(session_socket);               // Actually release the socket
+        sockets::close(session_socket);               // Actually release the socket
         session_socket = -1;
         #ifdef NEROSHOP_DEBUG
         std::cout << "SAM session (" << get_nickname() << ") closed\n";//log_debug("SAM: Session {}{}{} closed", color_yellow, get_nickname(), color_reset);
@@ -444,11 +450,11 @@ bool SamClient::is_session_alive() const {
 
 //-----------------------------------------------------------------------------
 
-bool SamClient::send_line(int sockfd, const std::string& line) {
+bool SamClient::send_line(sockets::Handle sockfd, const std::string& line) {
     size_t sent = 0;
     while (sent < line.size()) {
         // MSG_NOSIGNAL: a router that went away must not kill the process with SIGPIPE
-        ssize_t n = ::send(sockfd, line.data() + sent, line.size() - sent, MSG_NOSIGNAL);
+        ssize_t n = sockets::send(sockfd, line.data() + sent, line.size() - sent, MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
         sent += static_cast<size_t>(n);
@@ -469,7 +475,7 @@ void SamClient::control_loop() {
     std::string buffer;
     char chunk[1024];
     while (true) {
-        ssize_t n = ::recv(session_socket, chunk, sizeof(chunk), 0);
+        ssize_t n = sockets::recv(session_socket, chunk, sizeof(chunk), 0);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break; // Closed by the router or by session_close()
         buffer.append(chunk, static_cast<size_t>(n));
@@ -510,16 +516,15 @@ void SamClient::control_handle_line(const std::string& line) {
 
 //-----------------------------------------------------------------------------
 
-std::string SamClient::lookup_command(int sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const {
+std::string SamClient::lookup_command(sockets::Handle sockfd, const std::string& command, std::chrono::steady_clock::time_point deadline) const {
     if (!send_line(sockfd, command)) throw std::runtime_error("Failed to send command to SAM bridge");
 
     std::string reply;
     char chunk[1024];
     while (std::chrono::steady_clock::now() < deadline) {
         if (!session_alive) throw std::runtime_error("SAM session is closed");
-        pollfd pfd = { sockfd, POLLIN, 0 };
-        if (::poll(&pfd, 1, 100) <= 0) continue; // wake up regularly so that session_close() is not held up
-        ssize_t n = ::recv(sockfd, chunk, sizeof(chunk), 0);
+        if (sockets::wait(sockfd, POLLIN, 100) <= 0) continue; // wake up regularly so that session_close() is not held up
+        ssize_t n = sockets::recv(sockfd, chunk, sizeof(chunk), 0);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) throw std::runtime_error("SAM bridge closed the connection");
         reply.append(chunk, static_cast<size_t>(n));
@@ -546,14 +551,14 @@ std::string SamClient::naming_lookup(const std::string& name, std::chrono::milli
     // Every lookup has its own connection. On a shared one, i2pd silently drops commands that
     // arrive while it is busy with a previous lookup, and one offline peer would delay all others
     struct Socket {
-        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        ~Socket() { if (fd >= 0) ::close(fd); }
+        sockets::Handle fd = sockets::socket(AF_INET, SOCK_STREAM, 0);
+        ~Socket() { if (fd >= 0) sockets::close(fd); }
     } sock;
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(SAM_DEFAULT_PORT_TCP);
     inet_pton(AF_INET, SAM_DEFAULT_ADDRESS, &addr.sin_addr);
-    if (sock.fd < 0 || ::connect(sock.fd, (sockaddr*)&addr, sizeof(addr)) < 0) {
+    if (sock.fd < 0 || sockets::connect(sock.fd, (sockaddr*)&addr, sizeof(addr)) < 0) {
         throw std::runtime_error("Error connecting to SAM bridge");
     }
 
@@ -670,7 +675,7 @@ void SamClient::send_raw_datagram(const std::string& destination, const uint8_t*
     datagram.insert(datagram.end(), header.begin(), header.end());
     datagram.insert(datagram.end(), data, data + size);
 
-    ssize_t sent_bytes = ::sendto(client_socket, datagram.data(), datagram.size(), 0,
+    ssize_t sent_bytes = sockets::sendto(client_socket, datagram.data(), datagram.size(), 0,
                                   (sockaddr*)&server_addr, sizeof(server_addr));
     if (sent_bytes < 0) {
         throw std::runtime_error("Failed to send datagram to SAM bridge");
@@ -699,7 +704,7 @@ std::vector<uint8_t> SamClient::datagram_receive() {
     std::vector<char> buffer(SAM_DATAGRAM_BUFSIZE);
     sockaddr_in sender_addr = {};
     socklen_t addr_len = sizeof(sender_addr);
-    ssize_t received_bytes = ::recvfrom(client_socket, buffer.data(), buffer.size(), 0, (sockaddr*)&sender_addr, &addr_len);
+    ssize_t received_bytes = sockets::recvfrom(client_socket, buffer.data(), buffer.size(), 0, (sockaddr*)&sender_addr, &addr_len);
 
     if (received_bytes < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -840,19 +845,19 @@ std::string SamClient::get_sam_maximum_version() {
     
 //-----------------------------------------------------------------------------
 
-int SamClient::get_session_socket() const {
+sockets::Handle SamClient::get_session_socket() const {
     return session_socket;
 }
 
 //-----------------------------------------------------------------------------
 
-int SamClient::get_client_socket() const {
+sockets::Handle SamClient::get_client_socket() const {
     return client_socket;
 }
 
 //-----------------------------------------------------------------------------
 
-int SamClient::get_socket() const {
+sockets::Handle SamClient::get_socket() const {
     return get_client_socket();
 }
 

@@ -22,6 +22,7 @@ struct EscrowSessionStatus {
     std::string phase;
     std::vector<std::string> actions; // live decisions, never restored from the database
     std::string hint; // display only, see EscrowStatus
+    bool may_ship = false; // live session permission, never restored from text
 };
 
 class EscrowSessionPort {
