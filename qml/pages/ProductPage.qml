@@ -19,8 +19,12 @@ Page {
     readonly property string listingKey: String((model && model.key) || "")
     readonly property var listing: details.listings[listingKey] || model || ({})
     readonly property string stateName: details.states[listingKey] || ""
-    readonly property string stockIssue: stateName === "unavailable" ? qsTr("Unavailable or delisted")
+    readonly property bool checkingStock: stateName === "loading" || stateName === "checking"
+    readonly property string stockIssue: checkingStock ? qsTr("Checking stock…")
+        : stateName === "unavailable" ? qsTr("Unavailable or delisted")
         : stateName === "unknown" || listing.quantity == null ? qsTr("Couldn't check the stock. Try again in a moment.") : ""
+    readonly property color stockColor: checkingStock ? NeroshopComponents.Style.mutedTextColor
+        : !stockIssue && inStock ? NeroshopComponents.Style.successColor : NeroshopComponents.Style.errorColor
     readonly property bool canAdd: inStock && stateName === "ready" && listing.price != null
 
     CartListings {
@@ -245,7 +249,7 @@ Page {
                             width: 8
                             height: 8
                             radius: 4
-                            color: !productPage.stockIssue && productPage.inStock ? NeroshopComponents.Style.successColor : NeroshopComponents.Style.errorColor
+                            color: productPage.stockColor
                         }
                         Text {
                             Layout.fillWidth: true
@@ -253,7 +257,7 @@ Page {
                             wrapMode: Text.WordWrap
                             font.bold: true
                             font.pointSize: 10
-                            color: !productPage.stockIssue && productPage.inStock ? NeroshopComponents.Style.successColor : NeroshopComponents.Style.errorColor
+                            color: productPage.stockColor
                             text: productPage.stockIssue || (!productPage.inStock ? qsTr("Out of stock")
                                 : (productPage.maxOrderQty < productPage.stockAvailable
                                     ? qsTr("In stock (%1 available) · Limit %2 per order").arg(productPage.stockAvailable).arg(productPage.maxOrderQty)
@@ -307,8 +311,8 @@ Page {
                         Layout.fillWidth: true
                         implicitHeight: 42
                         variant: "primary"
-                        enabled: productPage.canAdd || Boolean(productPage.stockIssue && productPage.listingKey)
-                        text: productPage.stockIssue ? qsTr("Retry") : productPage.inStock ? qsTr("Add to cart") : qsTr("Out of stock")
+                        enabled: productPage.canAdd || (!productPage.checkingStock && Boolean(productPage.stockIssue && productPage.listingKey))
+                        text: productPage.checkingStock ? qsTr("Add to cart") : productPage.stockIssue ? qsTr("Retry") : productPage.inStock ? qsTr("Add to cart") : qsTr("Out of stock")
                         onClicked: productPage.stockIssue ? details.refresh() : productPage.handleAddToCart()
                     }
                     NeroshopComponents.ActionButton {

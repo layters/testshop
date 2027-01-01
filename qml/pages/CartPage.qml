@@ -140,7 +140,7 @@ Page {
             }
             g.items.push({
                 groupKey: groupKey, itemKey: key, itemName: itemName, quantity: qty, stock: stock, maxQty: maxQty,
-                unitPrice: hasPrice ? price : 0, currency: currency, hasPrice: hasPrice, imageName: imageName, status: status
+                checking: rawState === "checking", unitPrice: hasPrice ? price : 0, currency: currency, hasPrice: hasPrice, imageName: imageName, status: status
             })
         }
 
@@ -339,7 +339,7 @@ Page {
                 section.property: "groupKey"
                 section.delegate: Item {
                     readonly property var grp: cartPage.sellerGroups[section] || ({})
-                    width: cartList.width - (cartList.ScrollBar.vertical.visible ? 12 : 2)
+                    width: cartList.width - 12
                     height: headerBar.implicitHeight + (grp.first ? 0 : 10)
                     Rectangle {
                         id: headerBar
@@ -398,7 +398,7 @@ Page {
                 }
 
                 delegate: NeroshopComponents.CartItemRow {
-                    width: cartList.width - (cartList.ScrollBar.vertical.visible ? 12 : 2)
+                    width: cartList.width - 12
                     row: model
                     listing: cartListings.listings[model.itemKey] || null
                     preferredFiat: cartPage.preferredFiat

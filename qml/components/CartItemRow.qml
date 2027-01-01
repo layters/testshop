@@ -15,13 +15,14 @@ Rectangle {
     signal removeItem()
 
     readonly property var r: row || ({})
-    readonly property string status: r.status || "ok"
+    readonly property string status: r.checking ? "checking" : r.status || "ok"
     readonly property bool hasListing: status !== "unavailable" && status !== "loading" && (status !== "unknown" || Boolean(r.hasPrice))
-    readonly property bool included: status === "ok" && Boolean(r.hasPrice)
+    readonly property bool included: r.status === "ok" && Boolean(r.hasPrice)
     readonly property string titleText: r.itemName
         ? r.itemName
         : (status === "loading" ? qsTr("Loading listing...") : qsTr("Listing unavailable (%1)").arg((r.itemKey || "").slice(0, 12)))
-    readonly property string issueMessage: status === "out_of_stock" ? qsTr("Out of stock")
+    readonly property string issueMessage: status === "checking" ? qsTr("Checking stock…")
+        : status === "out_of_stock" ? qsTr("Out of stock")
         : status === "insufficient_stock" ? qsTr("Only %1 left in stock (you have %2)").arg(r.stock).arg(r.quantity)
         : status === "unknown" ? qsTr("Couldn't check the stock. Try again in a moment.")
         : status === "unavailable" ? qsTr("Unavailable or delisted")
@@ -93,7 +94,7 @@ Rectangle {
                         inline: true
                     }
                     Text {
-                        visible: (root.status === "ok" || root.status === "unknown") && root.r.stock > 0
+                        visible: root.status === "ok" && root.r.stock > 0
                         textFormat: Text.PlainText
                         text: qsTr("· %1 in stock").arg(root.r.stock)
                         font.pointSize: 8.5
