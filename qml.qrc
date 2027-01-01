@@ -20,6 +20,7 @@
         <file>qml/components/MessageBox.qml</file>
         <file>qml/components/NavigationalBar.qml</file>
         <file>qml/components/NodeList.qml</file>
+        <file>qml/components/OpenAliasDialog.qml</file>
         <file>qml/components/OrderCard.qml</file>
         <file>qml/components/OrderStepBar.qml</file>
         <file>qml/components/PaginationBar.qml</file>
