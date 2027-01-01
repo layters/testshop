@@ -11,7 +11,8 @@ NeroshopComponents.SectionCard {
 
     readonly property bool showXmr: Boolean(summary.hasPriced) && (!summary.hasMissingXmr || (summary.subtotalXmr || 0) > 0)
     readonly property string summaryNotice: {
-        let msg = summary.hasIssue ? qsTr("Fix or remove the marked items to check out.")
+        let msg = summary.checking ? qsTr("Checking stock before checkout…")
+            : summary.hasIssue ? qsTr("Fix or remove the marked items to check out.")
             : (summary.loading ? qsTr("Wait for items to finish loading before checking out.") : "")
         if (summary.hasMissingXmr) {
             const note = qsTr("Items without an XMR rate aren't in the XMR total.")
@@ -105,7 +106,7 @@ NeroshopComponents.SectionCard {
         textFormat: Text.PlainText
         font.pointSize: 9
         color: NeroshopComponents.Style.mutedTextColor
-        text: qsTr("Shipping is worked out at checkout. Taxes are not calculated here.")
+        text: qsTr("This subtotal does not include shipping or taxes.")
     }
     NeroshopComponents.ActionButton {
         Layout.fillWidth: true
