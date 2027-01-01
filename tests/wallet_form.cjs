@@ -109,7 +109,9 @@ for (seed of ['', 'other wallet']) {
     assert.equal(clipboard.length,1)
 }
 vm.runInContext(main.match(/function onWalletChanged\(\) \{[^}]*}/)[0],ctx)
+ctx.syncDelayTimer = {running: true, stop() { this.running = false }}
 ctx.onWalletChanged()
+assert.equal(ctx.syncDelayTimer.running, false)
 assert.equal(ctx.walletSeedRepeater.model,null)
 seed = ''
 ctx.generateWalletKeys()

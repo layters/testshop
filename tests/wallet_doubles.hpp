@@ -397,6 +397,8 @@ struct monero_wallet_full {
         return !trace->offline && trace->fault != "offline";
     }
     bool is_daemon_synced() { return true; }
+    uint64_t get_height() { return 1; }
+    uint64_t get_daemon_height() { return 4; }
     int get_restore_height() { return 0; }
     void sync(int, monero_wallet_listener& l) {
         trace->stage(trace->fault == "block poll" && trace->reads > 0 ? "poll" : "sync");

@@ -23,6 +23,8 @@ void WalletManager::walletError(const QString& s) {
 }
 void WalletManager::localConnectionFinished(bool ok) { connections.push_back(ok); }
 void WalletManager::remoteConnectionFinished(bool ok, const QString&) { connections.push_back(ok); }
+int waitingChanges = 0;
+void WalletManager::syncWaitingChanged() { ++waitingChanges; }
 void WalletManager::paymentPendingChanged() {}
 void WalletManager::clearPaymentForm() { ++clears; }
 void WalletManager::transfersChanged() {}
@@ -375,9 +377,9 @@ void accessTest() {
                 std::this_thread::sleep_for(10ms);
             }
             tick();
-            assert(messages.size() == 1 && messages[0].find("waiting") != std::string::npos);
-            assert(!m.isSynced() && !m.isConnectedToDaemon() && m.paymentPending());
-            assert(!u.has_wallet_synced() && m.verifyPassword("correct"));
+            assert(messages.empty() && !m.syncWaiting() && waitingChanges == 0);
+            assert(m.isSynced() && m.isConnectedToDaemon() && m.paymentPending());
+            assert(u.has_wallet_synced() && m.verifyPassword("correct"));
             t->release = true;
             until([&] { return !m.paymentPending(); });
             until([&] { return m.isSynced() && m.isConnectedToDaemon(); });

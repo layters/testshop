@@ -20,7 +20,7 @@ public:
     using Probe = std::function<bool(Wallet&)>;
     using Payment = std::function<void(Wallet&)>;
     struct Event {
-        enum Kind { Connected, Offline, Waiting, SyncError, HistoryError, Updated, Paid, Incoming, Received, Unlocked, CloseError, Stopped } kind;
+        enum Kind { Connected, Offline, SyncError, HistoryError, Updated, Paid, Incoming, Received, Unlocked, CloseError, Stopped } kind;
         uint64_t generation;
         PaymentResult result = PaymentResult::NotSent;
         bool synced = false, daemonSynced = false;
@@ -71,14 +71,15 @@ public:
     std::deque<Event> takeEvents() {
         std::deque<Event> result;
         std::lock_guard<std::mutex> lock(mutex);
-        // The GUI can report a stalled RPC even while the worker is inside it.
-        if (waitingSince && Clock::now() - *waitingSince >= std::chrono::seconds(8)) {
-            waitingSince.reset();
-            wallet->ready = false;
-            events.emplace_back(Event::Waiting, generation);
-        }
         result.swap(events);
         return result;
+    }
+
+    bool stalled() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!waitingSince || Clock::now() - *waitingSince < std::chrono::seconds(60)) return false;
+        wallet->ready = false;
+        return true;
     }
 
     void on_sync_progress(uint64_t height, uint64_t start, uint64_t end, double done,
@@ -86,7 +87,8 @@ public:
         std::lock_guard<std::mutex> guard(mutex);
         if (wallet->cancel_payment) return;
         std::lock_guard<std::mutex> lock(wallet->wallet_data_mutex);
-        if (waitingSince && height != wallet->height) waitingSince = Clock::now();
+        if (done >= 1 || height >= end) waitingSince.reset();
+        else watchHeight(height);
         wallet->height = height;
         wallet->start_height = start;
         wallet->end_height = end;
@@ -120,6 +122,16 @@ private:
     bool closing = false, saveOnClose = false, dirty = false, paying = false;
     using Clock = std::chrono::steady_clock;
     std::optional<Clock::time_point> waitingSince;
+    uint64_t highest = 0;
+
+    // Called under mutex. Repeated heights and changes of target are not progress.
+    void watchHeight(uint64_t height) {
+        if (!waitingSince || height > highest) {
+            highest = height;
+            waitingSince = Clock::now();
+        }
+    }
+
     // Worker-only state
     std::shared_ptr<WalletSession> retained;
     bool listening = false, online = false, needHistory = true;
@@ -142,7 +154,6 @@ private:
 
     void post(Event event) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (event.kind == Event::Offline && generation == event.generation) waitingSince.reset();
         events.push_back(std::move(event));
     }
 
@@ -164,7 +175,7 @@ private:
         retained = shared_from_this();
     }
 
-    void update(bool sync) {
+    void update(bool sync, bool connecting) {
         Event event{Event::Updated, id};
         try {
             auto* rpc = wallet->get_monero_wallet();
@@ -172,7 +183,24 @@ private:
                 rpc->add_listener(*this);
                 listening = true;
             }
-            if (sync) rpc->sync();
+            if (sync) {
+                // The first progress callback may arrive only after a whole batch.
+                // Check for actual backlog once on connection, never on idle polls.
+                if (connecting) {
+                    try {
+                        const auto height = rpc->get_height();
+                        if (height < rpc->get_daemon_height()) {
+                            std::lock_guard<std::mutex> lock(mutex);
+                            if (closing || id != generation) return;
+                            watchHeight(height);
+                        }
+                    } catch (...) {} // Optional hint. Sync can still report progress.
+                }
+                if (wallet->cancel_payment) return;
+                rpc->sync();
+                std::lock_guard<std::mutex> lock(mutex);
+                waitingSince.reset(); // Never time the subsequent account or history reads.
+            }
             if (wallet->cancel_payment) return;
             if (!rpc->is_connected_to_daemon()) throw std::runtime_error("Daemon disconnected");
             if (wallet->cancel_payment) return;
@@ -201,6 +229,11 @@ private:
         if (closing || id != generation) return;
         waitingSince.reset();
         online = event.kind == Event::Updated;
+        if (sync && event.synced) {
+            // An already current wallet can finish without a progress callback.
+            std::lock_guard<std::mutex> data(wallet->wallet_data_mutex);
+            wallet->percentage = 1;
+        }
         wallet->ready = event.synced;
         events.push_back(std::move(event));
         if (!wallet->ready) cancelQueuedPayment();
@@ -251,7 +284,6 @@ private:
             const bool sync = attempt || (!send && Clock::now() >= nextSync);
             needHistory = needHistory || dirty || paying;
             dirty = false;
-            if (!send) waitingSince = Clock::now();
             lock.unlock();
             {
                 std::lock_guard<std::mutex> access(wallet->backend_mutex);
@@ -269,7 +301,7 @@ private:
                     paying = false;
                     events.emplace_back(Event::Paid, id, wallet->payment_result);
                 }
-                if (online && !wallet->cancel_payment) update(sync);
+                if (online && !wallet->cancel_payment) update(sync, attempt);
             }
             lock.lock();
             // Retry only the endpoint. A send is consumed once, even on disconnect.

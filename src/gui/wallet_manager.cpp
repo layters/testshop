@@ -33,6 +33,7 @@ void neroshop::WalletManager::retire(bool save) {
         retired.push_back(std::move(session));
     }
     connected = synced = daemonSynced = false;
+    setWaiting(false);
     syncError = historyError = false;
     accounts.clear();
     balance = unlocked = std::numeric_limits<double>::quiet_NaN();
@@ -419,6 +420,14 @@ void neroshop::WalletManager::requestConnection(bool isLocal, const QString& add
     connected = synced = daemonSynced = false;
     syncError = false;
     generation = session->connect(std::move(probe));
+    setWaiting(false);
+}
+
+void neroshop::WalletManager::setWaiting(bool value) {
+    if (waiting == value) return;
+    waiting = value;
+    if (waiting) synced = false;
+    emit syncWaitingChanged();
 }
 
 void neroshop::WalletManager::collect() {
@@ -456,10 +465,6 @@ void neroshop::WalletManager::collect() {
             break;
         case Event::CloseError:
             emit walletError(tr("Could not detach the previous node. The wallet may remain open until exit."));
-            break;
-        case Event::Waiting:
-            connected = synced = daemonSynced = false;
-            emit walletError(tr("Still waiting for the node. Your balance may be out of date."));
             break;
         case Event::SyncError:
             connected = synced = daemonSynced = false;
@@ -503,6 +508,7 @@ void neroshop::WalletManager::collect() {
             break;
         }
     }
+    if (session == active) setWaiting(active->stalled());
 }
 
 void neroshop::WalletManager::daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height) {//const {
