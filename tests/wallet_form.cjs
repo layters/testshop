@@ -109,9 +109,11 @@ for (seed of ['', 'other wallet']) {
     assert.equal(clipboard.length,1)
 }
 vm.runInContext(main.match(/function onWalletChanged\(\) \{[^}]*}/)[0],ctx)
+// The open worker can deliver walletChanged after the login handler armed the timer.
+assert.equal((main.match(/syncDelayTimer\.restart\(\)/g) || []).length, 3)
 ctx.syncDelayTimer = {running: true, stop() { this.running = false }}
 ctx.onWalletChanged()
-assert.equal(ctx.syncDelayTimer.running, false)
+assert.equal(ctx.syncDelayTimer.running, true)
 assert.equal(ctx.walletSeedRepeater.model,null)
 seed = ''
 ctx.generateWalletKeys()

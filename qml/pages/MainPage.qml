@@ -24,10 +24,7 @@ Page {
     }
     Connections {
         target: Wallet
-        function onWalletChanged() {
-            syncDelayTimer.stop()
-            walletSeedRepeater.model = null
-        }
+        function onWalletChanged() { walletSeedRepeater.model = null }
     }
     Timer {
         id: syncDelayTimer
@@ -144,7 +141,7 @@ Page {
         //console.log("Balance: ", Wallet.getBalanceLocked().toFixed(12))
         //console.log("Unlocked balance: ", Wallet.getBalanceUnlocked().toFixed(12))
         // start synching the monero node as soon we hit the register button (this confirms that we are satified with the wallet key that we've generated and won't turn back to re-generate a new one)
-        syncDelayTimer.start()
+        syncDelayTimer.restart()
     }
     ///////////////////////////
     // for login page
@@ -599,7 +596,7 @@ Page {
                 	        settingsDialog.lastOpenedWallet = walletFileField.text
                 	        settingsDialog.save()
                             // Start synching the monero node as soon we hit the login button only sync automatically if auto-sync option is turned on (will be turned on by default)
-                            syncDelayTimer.start();
+                            syncDelayTimer.restart();
                             // Switch to HomePage
                             pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)
                             //console.log("Seed:", Wallet.getSeed())
@@ -639,7 +636,7 @@ Page {
                 	            return;
                 	        }
                 	        seedInput.text = ""
-                	        syncDelayTimer.start();
+                            syncDelayTimer.restart();
                             // Switch to HomePage
                             pageStack.pushPage("qrc:/qml/pages/HomePage.qml", StackView.Immediate)//stack.push(home_page)                	        
                 	    }                	
