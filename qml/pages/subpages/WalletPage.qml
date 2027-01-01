@@ -65,6 +65,50 @@ Page {
         if (tabBar.currentIndex == 0) loadTransfers()
         else if (tabBar.currentIndex == 2) loadSubaddresses()
     }
+    // The seed and the passwords do not stay on the screen
+    property var seedWords: []
+    property string seedError: ""
+    property string passwordMessage: ""
+    property bool passwordChanged: false
+    function hideSeed() {
+        seedWords = []
+    }
+    function clearSecurity() {
+        hideSeed()
+        seedError = ""
+        passwordMessage = ""
+        seedPasswordField.text = ""
+        currentPasswordField.text = ""
+        newPasswordField.text = ""
+        confirmPasswordField.text = ""
+    }
+    function showSeed() {
+        if (seedPasswordField.length == 0) return
+        const result = Wallet.revealSeed(seedPasswordField.text)
+        seedPasswordField.text = ""
+        seedError = result.error || ""
+        seedWords = result.words || []
+    }
+    function changePassword() {
+        if (currentPasswordField.length == 0 || newPasswordField.length == 0 || Wallet.transferBusy) return
+        passwordMessage = ""
+        Wallet.changePassword(currentPasswordField.text, newPasswordField.text, confirmPasswordField.text)
+        currentPasswordField.text = ""
+        newPasswordField.text = ""
+        confirmPasswordField.text = ""
+    }
+    onVisibleChanged: if (!visible) clearSecurity()
+    Timer {
+        interval: 60000
+        running: walletSettingsPage.seedWords.length > 0
+        onTriggered: walletSettingsPage.hideSeed()
+    }
+    // the window loses the focus when the screen is locked
+    Connections {
+        target: Qt.application
+        function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive) walletSettingsPage.hideSeed() }
+    }
+
     function copy(text, message) {
         Backend.copyTextToClipboard(text)
         toast.showNotification(message)
@@ -99,7 +143,13 @@ Page {
         function onTransfersLoaded(list, connected) { walletSettingsPage.showTransfers(list, connected) }
         function onTransfersLoadFailed() { walletSettingsPage.historyState = "failed" } // the last list stays
         function onBalanceChanged() { reloadTimer.start() }
+        function onPasswordChangeFinished(error) {
+            walletSettingsPage.passwordChanged = !error
+            walletSettingsPage.passwordMessage = error || qsTr("Password changed. Use the new one the next time you log in")
+        }
+        function onWalletChanged() { walletSettingsPage.clearSecurity() }
         function onIsOpenedChanged() {
+            walletSettingsPage.clearSecurity()
             reviewDialog.close()
             walletSettingsPage.expanded = ({})
             walletSettingsPage.selectedIndex = 0
@@ -193,6 +243,20 @@ Page {
             text: iconButton.text
             pointer.visible: false
             delay: 500
+        }
+    }
+    component PasswordField: TextField {
+        implicitHeight: 36
+        echoMode: TextInput.Password
+        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhHiddenText
+        color: walletSettingsPage.textColor
+        placeholderTextColor: walletSettingsPage.secondaryTextColor
+        Accessible.name: placeholderText
+        selectByMouse: true
+        background: Rectangle {
+            color: walletSettingsPage.baseColor
+            border.color: parent.activeFocus ? walletSettingsPage.textColor : walletSettingsPage.borderColor
+            radius: 8
         }
     }
     // Selectable text that never interprets what it shows
@@ -311,13 +375,16 @@ Page {
         NeroshopComponents.TabBar {
             id: tabBar
             Layout.alignment: Qt.AlignHCenter
-            model: [qsTr("Transactions"), qsTr("Send"), qsTr("Receive")/*, "Change"*/]
+            model: [qsTr("Transactions"), qsTr("Send"), qsTr("Receive"), qsTr("Security")]
             buttonHeight: walletSettingsPage.compact ? 40 : 50
             color0: NeroshopComponents.Style.moneroOrangeColor
             Component.onCompleted: {
                 buttonAt(0).checked = true
             }
-            onCurrentIndexChanged: walletSettingsPage.reload()
+            onCurrentIndexChanged: {
+                walletSettingsPage.clearSecurity()
+                walletSettingsPage.reload()
+            }
         }
 
         StackLayout {
@@ -999,6 +1066,156 @@ Page {
                                 visible: !selectedColumn.entry.order
                                 text: qsTr("Copy address")
                                 onClicked: walletSettingsPage.copy(selectedColumn.entry.address, qsTr("Address copied"))
+                            }
+                        }
+                    }
+                }
+            }
+            // Security
+            Item {
+                id: securityTab
+                Flickable {
+                    anchors.fill: parent
+                    contentWidth: width; contentHeight: securityColumn.height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                    }
+                    Column {
+                        id: securityColumn
+                        readonly property bool hasFile: Wallet.opened && Wallet.hasWalletFile()
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(parent.width - 20, 800)
+                        spacing: 8
+                        Text {
+                            width: parent.width
+                            visible: !securityColumn.hasFile
+                            text: !Wallet.opened ? qsTr("No wallet is open") : qsTr("This wallet was opened without a wallet file, so it has no password and its seed phrase is not shown here.")
+                            wrapMode: Text.Wrap
+                            horizontalAlignment: Text.AlignHCenter
+                            color: walletSettingsPage.secondaryTextColor
+                        }
+                        Text {
+                            visible: securityColumn.hasFile
+                            text: qsTr("Seed phrase")
+                            font.bold: true
+                            color: walletSettingsPage.textColor
+                        }
+                        Row {
+                            visible: securityColumn.hasFile && walletSettingsPage.seedWords.length == 0
+                            spacing: 8
+                            PasswordField {
+                                id: seedPasswordField
+                                width: 320
+                                placeholderText: qsTr("Password to show the seed")
+                                onAccepted: walletSettingsPage.showSeed()
+                            }
+                            PlainButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("Show seed phrase")
+                                enabled: seedPasswordField.length > 0
+                                onClicked: walletSettingsPage.showSeed()
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            visible: securityColumn.hasFile && text != ""
+                            text: walletSettingsPage.seedError
+                            wrapMode: Text.Wrap
+                            color: NeroshopComponents.Style.warningColor
+                        }
+                        Text {
+                            width: parent.width
+                            visible: walletSettingsPage.seedWords.length > 0
+                            text: qsTr("Anyone who has these words can take your money. Do not show them to anyone.")
+                            wrapMode: Text.Wrap
+                            color: NeroshopComponents.Style.warningColor
+                        }
+                        Grid {
+                            id: seedGrid
+                            visible: walletSettingsPage.seedWords.length > 0
+                            columns: 5
+                            spacing: 5
+                            Repeater {
+                                model: walletSettingsPage.seedWords
+                                delegate: Rectangle {
+                                    width: (securityColumn.width - 4 * seedGrid.spacing) / 5; height: 30
+                                    color: walletSettingsPage.baseColor
+                                    border.color: walletSettingsPage.borderColor
+                                    radius: 5
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: 10
+                                        textFormat: Text.PlainText
+                                        text: (index + 1) + ". " + modelData
+                                        color: walletSettingsPage.textColor
+                                    }
+                                }
+                            }
+                        }
+                        Row {
+                            visible: walletSettingsPage.seedWords.length > 0
+                            spacing: 8
+                            PlainButton {
+                                text: qsTr("Copy seed phrase")
+                                onClicked: {
+                                    Wallet.copySeed()
+                                    toast.showNotification(qsTr("Copied. The clipboard is cleared after a minute"))
+                                }
+                            }
+                            PlainButton {
+                                text: qsTr("Hide")
+                                onClicked: walletSettingsPage.hideSeed()
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            visible: walletSettingsPage.seedWords.length > 0
+                            text: qsTr("The words are hidden again after a minute. Clipboard history tools may keep a copy.")
+                            wrapMode: Text.Wrap
+                            color: walletSettingsPage.secondaryTextColor
+                        }
+                        // Change password
+                        Column {
+                            visible: securityColumn.hasFile && walletSettingsPage.seedWords.length == 0
+                            width: parent.width
+                            topPadding: 10
+                            spacing: 8
+                            Text {
+                                text: qsTr("Change password")
+                                font.bold: true
+                                color: walletSettingsPage.textColor
+                            }
+                            PasswordField {
+                                id: currentPasswordField
+                                width: 320
+                                placeholderText: qsTr("Current password")
+                                onAccepted: walletSettingsPage.changePassword()
+                            }
+                            PasswordField {
+                                id: newPasswordField
+                                width: 320
+                                placeholderText: qsTr("New password (at least 8 characters)")
+                                onAccepted: walletSettingsPage.changePassword()
+                            }
+                            PasswordField {
+                                id: confirmPasswordField
+                                width: 320
+                                placeholderText: qsTr("New password again")
+                                onAccepted: walletSettingsPage.changePassword()
+                            }
+                            PlainButton {
+                                text: qsTr("Change password")
+                                enabled: !Wallet.transferBusy && currentPasswordField.length > 0 && newPasswordField.length > 0
+                                onClicked: walletSettingsPage.changePassword()
+                            }
+                            Text {
+                                width: parent.width
+                                visible: text != ""
+                                text: walletSettingsPage.passwordMessage
+                                wrapMode: Text.Wrap
+                                color: walletSettingsPage.passwordChanged ? walletSettingsPage.receivedColor : NeroshopComponents.Style.warningColor
                             }
                         }
                     }

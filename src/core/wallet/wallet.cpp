@@ -71,7 +71,6 @@ int Wallet::create_random(const std::string& password, const std::string& confir
     if(monero_wallet_obj.get()) std::cout << "\033[1;35;49m" << "created wallet \"" << path << ".keys\"" << "\033[0m" << std::endl;
     // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
     password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
     
     return static_cast<int>(WalletError::Ok);
 }
@@ -98,7 +97,6 @@ int Wallet::create_from_seed(const std::string& seed, const std::string& passwor
     std::cout << "\033[1;35;49m" << "created wallet \"" << path << ".keys\" (from seed)" << "\033[0m" << std::endl;
     // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
     password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
         
     return static_cast<int>(WalletError::Ok);
 }
@@ -128,7 +126,6 @@ int Wallet::create_from_keys(const std::string& primary_address, const std::stri
     std::cout << "\033[1;35;49m" << "created wallet \"" << path << ".keys\" (from keys)" << "\033[0m" << std::endl;
     // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
     password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
         
     return static_cast<int>(WalletError::Ok);
 }
@@ -210,7 +207,6 @@ int Wallet::open(const std::string& path, const std::string& password) {
     std::cout << "\033[1;35;49m" << "opened wallet \"" << path << "\"\033[0m" << std::endl;
     // Sign password to generate a temporary password hash (signature) that will be used to verify password whenever user inactivity is detected or when user attempts to withdraw funds
     password_hash = sign_message(password, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
-    log_debug("Password hash generated: {}", password_hash);
         
     return static_cast<int>(WalletError::Ok);
 }

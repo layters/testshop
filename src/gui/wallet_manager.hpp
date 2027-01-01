@@ -5,9 +5,11 @@
 
 #if defined(NEROSHOP_USE_QT)
 #include <QObject>
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <QTimer>
 #endif
 #include <future>
 #include <memory> // std::unique_ptr
@@ -74,6 +76,10 @@ public:
     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index) const;
     Q_INVOKABLE double getBalanceUnlocked(unsigned int account_index, unsigned int subaddress_index) const;
     Q_INVOKABLE void loadTransfers(bool quick = false); // the history comes with transfersLoaded
+    Q_INVOKABLE bool hasWalletFile() const; // wallets restored in memory have no file and no password
+    Q_INVOKABLE QVariantMap revealSeed(const QString& password) const; // {words} or {error}
+    Q_INVOKABLE void copySeed(); // cleared from the clipboard after a minute
+    Q_INVOKABLE void changePassword(const QString& current_password, const QString& new_password, const QString& confirm_pwd);
     Q_INVOKABLE neroshop::Wallet * getWallet() const;
     bool isTransferBusy() const;
     
@@ -108,6 +114,7 @@ signals:
     void transferBusyChanged();
     void transfersLoaded(const QVariantList& transfers, bool connected);
     void transfersLoadFailed();
+    void passwordChangeFinished(const QString& error); // empty if it worked
     void transferPrepared(const QVariantMap& details); // {recipients: [{address, amount}], amount, fee, total, count}
     void transferSent(const QString& tx_ids);
     void transferFailed(const QString& message);
@@ -117,6 +124,9 @@ private:
     std::vector<std::shared_ptr<monero::monero_tx_wallet>> _pending_txs;
     unsigned int _transfer_generation = 0;
     bool _transfer_busy = false;
+    QTimer _clipboard_timer;
+    QByteArray _copied_seed_hash; // to clear the clipboard only if it still holds the seed
+    void clearCopiedSeed();
     std::future<void> _history_job; // reads the history, away from the window
     bool _history_busy = false, _history_again = false;
     unsigned int _history_generation = 0;

@@ -3,7 +3,12 @@
 #include "notification_manager.hpp"
 #include "../core/tools/logger.hpp"
 
+#include <QClipboard>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QGuiApplication>
 #include <QRegularExpression>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <set>
@@ -11,6 +16,10 @@
 neroshop::WalletManager::WalletManager(QObject *parent) : QObject(parent)
 {
     _wallet = std::make_unique<neroshop::Wallet>(WalletType::Monero); // TODO: replace with: std::make_unique<neroshop::MoneroWallet>();
+    _clipboard_timer.setSingleShot(true);
+    _clipboard_timer.setInterval(60000);
+    connect(&_clipboard_timer, &QTimer::timeout, this, &WalletManager::clearCopiedSeed);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &WalletManager::clearCopiedSeed);
 }
 
 neroshop::WalletManager::~WalletManager() {
@@ -152,10 +161,11 @@ void neroshop::WalletManager::dropTransfer() {
     ++_transfer_generation;
     freeTxs(_pending_txs);
     setTransferBusy(false);
+    clearCopiedSeed();
 }
 
 void neroshop::WalletManager::prepareTransfer(const QVariantList &recipients) {
-    if(_transfer_busy) { emit transferFailed(tr("The previous transfer is still being processed. Please try again in a moment")); return; }
+    if(_transfer_busy) { emit transferFailed(tr("The wallet is still busy. Please try again in a moment")); return; }
     freeTxs(_pending_txs);
     const unsigned int generation = ++_transfer_generation;
     monero_wallet_full * wallet = _wallet->get_monero_wallet();
@@ -309,6 +319,7 @@ QVariantList neroshop::WalletManager::getSubaddresses() const {
 QVariantMap neroshop::WalletManager::addSubaddress() {
     monero_wallet_full * wallet = _wallet->get_monero_wallet();
     if(!wallet) return {{"error", tr("No wallet is open")}};
+    if(_transfer_busy) return {{"error", tr("The wallet is still busy. Please try again in a moment")}};
     try {
         // an unsynced wallet can hand out an address that already received money
         if(!wallet->is_synced()) return {{"error", tr("The wallet must be fully synced with the daemon")}};
@@ -326,6 +337,119 @@ QVariantMap neroshop::WalletManager::addSubaddress() {
     } catch(const std::exception& e) {
         return {{"error", QString::fromStdString(e.what())}};
     }
+}
+
+bool neroshop::WalletManager::hasWalletFile() const {
+    monero_wallet_full * wallet = _wallet->get_monero_wallet();
+    try {
+        return wallet && !wallet->get_path().empty();
+    } catch(const std::exception& e) { neroshop::log_error("{}", e.what()); }
+    return false;
+}
+
+QVariantMap neroshop::WalletManager::revealSeed(const QString& password) const {
+    if(!_wallet->get_monero_wallet()) return {{"error", tr("No wallet is open")}};
+    // without a file there is no password that could protect the seed
+    if(!hasWalletFile()) return {{"error", tr("This wallet was opened without a wallet file, so it has no password and the seed phrase is not shown here")}};
+    try {
+        if(!_wallet->verify_password(password.toStdString())) return {{"error", tr("Wrong password")}};
+    } catch(const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return {{"error", tr("The password could not be checked")}};
+    }
+    try {
+        const QStringList words = QString::fromStdString(_wallet->get_seed()).split(' ');
+        if(!words.isEmpty()) return {{"words", words}};
+    } catch(const std::exception& e) { neroshop::log_error("{}", e.what()); }
+    return {{"error", tr("This wallet has no seed phrase. It is view-only or was restored from keys")}};
+}
+
+void neroshop::WalletManager::copySeed() {
+    if(!_wallet->get_monero_wallet()) return;
+    try {
+        const QString seed = QString::fromStdString(_wallet->get_seed());
+        QGuiApplication::clipboard()->setText(seed);
+        _copied_seed_hash = QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256);
+        _clipboard_timer.start();
+    } catch(const std::exception& e) { neroshop::log_error("{}", e.what()); }
+}
+
+void neroshop::WalletManager::clearCopiedSeed() {
+    if(_copied_seed_hash.isEmpty()) return;
+    QClipboard * clipboard = QGuiApplication::clipboard();
+    if(QCryptographicHash::hash(clipboard->text().toUtf8(), QCryptographicHash::Sha256) == _copied_seed_hash) clipboard->clear();
+    _copied_seed_hash.clear();
+    _clipboard_timer.stop();
+}
+
+static bool writeFile(const QString& path, const QByteArray& data) {
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+
+// Returns an empty text if it worked. Whatever fails, the old password has to keep working
+static QString changeWalletPassword(neroshop::Wallet * core, monero_wallet_full * wallet, const std::string& current, const std::string& next) {
+    const QString not_changed = neroshop::WalletManager::tr("The password was not changed. Your current password still works");
+    QString keys_path, cache_path;
+    QByteArray keys, cache;
+    try {
+        cache_path = QString::fromStdString(wallet->get_path());
+        keys_path = cache_path + ".keys";
+        wallet->save(); // the copy below is current and the folder can be written
+    } catch(const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        return not_changed;
+    }
+    // wallet2 writes the keys file and then the cache file: keep both to put them back together
+    QFile keys_file(keys_path), cache_file(cache_path);
+    if(!keys_file.open(QIODevice::ReadOnly) || !cache_file.open(QIODevice::ReadOnly)) return not_changed;
+    keys = keys_file.readAll();
+    cache = cache_file.readAll();
+    keys_file.close();
+    cache_file.close();
+    try {
+        return core->change_password(current, next) ? QString() : neroshop::WalletManager::tr("The current password is wrong");
+    } catch(const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+    }
+    const bool keys_restored = writeFile(keys_path, keys);
+    const bool cache_restored = writeFile(cache_path, cache);
+    try {
+        wallet->change_password(current, current); // the open wallet goes back to the current password too
+    } catch(const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+    }
+    if(keys_restored && cache_restored) return not_changed;
+    return neroshop::WalletManager::tr("The password could not be changed and the wallet files could not be put back. Write down your seed phrase before you close the app");
+}
+
+void neroshop::WalletManager::changePassword(const QString& current_password, const QString& new_password, const QString& confirm_pwd) {
+    monero_wallet_full * wallet = _wallet->get_monero_wallet();
+    if(!wallet) { emit passwordChangeFinished(tr("No wallet is open")); return; }
+    if(!hasWalletFile()) { emit passwordChangeFinished(tr("This wallet has no wallet file, so there is no password to change")); return; }
+    if(_transfer_busy || !_pending_txs.empty()) { emit passwordChangeFinished(tr("Finish the transfer first")); return; }
+    try {
+        if(!_wallet->verify_password(current_password.toStdString())) { emit passwordChangeFinished(tr("The current password is wrong")); return; }
+    } catch(const std::exception& e) {
+        neroshop::log_error("{}", e.what());
+        emit passwordChangeFinished(tr("The password could not be checked")); return;
+    }
+    // the same rules as at registration
+    if(new_password.length() < 8) { emit passwordChangeFinished(tr("The new password is too short (minimum length: 8)")); return; }
+    if(new_password != confirm_pwd) { emit passwordChangeFinished(tr("The new passwords do not match")); return; }
+
+    setTransferBusy(true); // no transfer and no change of wallet while the files are written
+    const unsigned int generation = _history_generation;
+    neroshop::Wallet * core = _wallet.get();
+    const std::string current = current_password.toStdString(), next = new_password.toStdString();
+    _transfer_job = std::async(std::launch::async, [this, core, wallet, current, next, generation]() {
+        const QString error = changeWalletPassword(core, wallet, current, next);
+        QMetaObject::invokeMethod(this, [this, error, generation]() {
+            if(generation != _history_generation) return; // another wallet by now
+            setTransferBusy(false);
+            emit passwordChangeFinished(error);
+        }, Qt::QueuedConnection);
+    });
 }
 
 QString neroshop::WalletManager::signMessage(const QString& message) const {
