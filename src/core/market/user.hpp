@@ -40,9 +40,9 @@ public:
     void add_to_favorites(const std::string& listing_key);
     void remove_from_favorites(const std::string& listing_key);
     void clear_favorites();
-    // avatar-related stuff (10% complete)
-    void upload_avatar(const std::string& filename);
-    void delete_avatar();
+    // avatar-related stuff. Both publish the account again and return false if that failed
+    bool upload_avatar(const Image& image);
+    bool delete_avatar();
     // private messages
     void send_message(const std::string& recipient_id, const std::string& content, const std::string& recipient_public_key);
     std::pair<std::string, std::string> decrypt_message(const std::string& content_encoded, const std::string& sender_encoded);
@@ -122,6 +122,7 @@ private:
     std::vector<std::string> favorites;
     std::string get_private_key() const;
     std::unique_ptr<Image> avatar;
+    bool save_avatar(std::unique_ptr<Image> image);
 };
 }
 #endif

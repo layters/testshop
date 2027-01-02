@@ -28,6 +28,8 @@
 
 namespace neroshop {
 
+bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing); // Returns false if it is not a listing
+
 // Loads values from the daemon without blocking the GUI. Shared by all models
 class ListingsLoader : public QObject {
     Q_OBJECT
