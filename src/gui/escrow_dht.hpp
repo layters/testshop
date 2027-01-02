@@ -10,6 +10,7 @@
 #include "../core/protocol/transport/client.hpp"
 
 #include <memory>
+#include <mutex>
 
 namespace neroshop {
 
@@ -34,6 +35,7 @@ public:
     std::vector<DirectTransfer> incoming() override;
     std::vector<DirectTransfer> outgoing() override;
 private:
+    std::unique_lock<std::mutex> lock_backend();
     bool behind = false;
     const User& user;
     std::string user_id, public_pem, private_pem;

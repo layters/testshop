@@ -45,8 +45,8 @@ Page {
                         id: balanceUnlockedText
                         Accessible.name: qsTr("Unlocked balance in XMR") + (balanceUnlockedText.text ? ": " + balanceUnlockedText.text : "")
                         visible: (settingsDialog.balanceDisplay == 1) ? false : true
-                        property double balance: !Wallet.opened ? 0.000000000000 : Wallet.balanceUnlocked
-                        text: balance.toFixed(settingsDialog.balanceAmountPrecision)
+                        property double balance: Wallet.balanceUnlocked
+                        text: isFinite(balance) ? balance.toFixed(settingsDialog.balanceAmountPrecision) : qsTr("Unavailable")
                         font.bold: true
                         font.pointSize: 48
                         color: balanceTxColumn.textColor
@@ -97,8 +97,8 @@ Page {
                         id: balanceLockedText
                         Accessible.name: qsTr("Locked balance in XMR") + (balanceLockedText.text ? ": " + balanceLockedText.text : "")
                         visible: (settingsDialog.balanceDisplay == 2) ? false : true
-                        property double balance: !Wallet.opened || (Wallet.balanceLocked == Wallet.balanceUnlocked) ? 0.000000000000 : Wallet.balanceLocked - Wallet.balanceUnlocked
-                        text: balance.toFixed(settingsDialog.balanceAmountPrecision)
+                        property double balance: Wallet.balanceLocked - Wallet.balanceUnlocked
+                        text: isFinite(balance) ? balance.toFixed(settingsDialog.balanceAmountPrecision) : qsTr("Unavailable")
                         font.bold: !balanceUnlockedText.visible ? true : false
                         font.pointSize: !balanceUnlockedText.visible ? 48 : 24
                         color: balanceTxColumn.textColor
@@ -349,6 +349,32 @@ Page {
             // Send
             Item {
                 id: sendTab
+                function submitPayment() {
+                    if (Wallet.paymentPending) return
+                    const recipients = []
+                    for (let i = 0; i < recipientRepeater.count; ++i) {
+                        const fields = recipientRepeater.itemAt(i).children
+                        const amount = Number(fields[1].text)
+                        if (!isFinite(amount) || amount < 1e-12) {
+                            messageBox.text = qsTr("Payment not sent. Enter at least 0.000000000001 XMR for each recipient.")
+                            messageBox.open()
+                            return
+                        }
+                        recipients.push({address: fields[0].text, amount: amount})
+                    }
+                    if (recipients.length === 1) Wallet.transfer(recipients[0].address, recipients[0].amount)
+                    else Wallet.transfer(recipients)
+                }
+                Connections {
+                    target: Wallet
+                    function onClearPaymentForm() {
+                        for (let i = 0; i < recipientRepeater.count; ++i) {
+                            const fields = recipientRepeater.itemAt(i).children
+                            fields[0].clear()
+                            fields[1].clear()
+                        }
+                    }
+                }
                 onVisibleChanged: if (!visible && aliasDialog && aliasDialog.visible) aliasDialog.close()
 
                 NeroshopComponents.OpenAliasDialog {
@@ -368,6 +394,7 @@ Page {
                     }
                     Column {
                         id: sendTabColumn
+                        enabled: Wallet.opened && !Wallet.paymentPending
                         anchors.fill: parent
                         spacing: 20 // spacing between each item inside the column
                         ListModel {
@@ -449,6 +476,7 @@ Page {
                                         anchors.verticalCenter: parent.verticalCenter
                                         implicitWidth: 32; implicitHeight: 24
                                         hoverEnabled: true
+                                        enabled: isFinite(Wallet.balanceUnlocked)
                                         onClicked: amountField.text = Wallet.getBalanceUnlocked().toFixed(12)
                                         background: Rectangle {
                                             color: NeroshopComponents.Style.moneroGrayColor
@@ -554,7 +582,7 @@ Page {
                                     walletPasswordSendPrompt.open()
                                     walletPasswordSendPrompt.editAt(1).forceActiveFocus()
                                 }
-                                else Wallet.transfer(recipientRepeater.itemAt(0).children[0].text, recipientRepeater.itemAt(0).children[1].text)
+                                else sendTab.submitPayment()
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -599,36 +627,15 @@ Page {
                             close()
                         }
                         buttonAt(1).onClickedCallback = function() {
-                            if(!Wallet.verifyPassword(password_edit.text)) {
+                            if(!Wallet.opened || !Wallet.verifyPassword(password_edit.text)) {
                                 error_edit.color = "#b22222"
-                                error_edit.text = qsTr("Password is incorrect. Try again")
+                                error_edit.text = Wallet.opened ? qsTr("Incorrect password.") : qsTr("Wallet is closed.")
                                 password_edit.text = ""
                                 return;
                             }
-                            if(recipientRepeater.count == 1) {
-                                Wallet.transfer(recipientRepeater.itemAt(0).children[0].text, recipientRepeater.itemAt(0).children[1].text)
-                            } else {
-                                let recipients = [];
-                                
-                                for (let i = 0; i < recipientRepeater.count; i++) {
-                                    let address = recipientRepeater.itemAt(i).children[0].text;
-                                    let amount = recipientRepeater.itemAt(i).children[1].text;
-                                    
-                                    // Create an object with address and amount fields
-                                    let recipientObject = {
-                                        address: address,
-                                        amount: amount
-                                    };
-
-                                    // Push the object into the recipients array
-                                    recipients.push(recipientObject);
-                                }
-                                
-                                Wallet.transfer(recipients)
-                            }
-                            // TODO: clear address and amount field if transfer was successful
                             onCloseCallback()
                             close()
+                            sendTab.submitPayment()
                         }
                     }    
                 }

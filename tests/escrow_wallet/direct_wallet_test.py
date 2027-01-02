@@ -6,7 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 source = (root / "src/gui/escrow_dht.cpp").read_text()
-ready = source[source.index("bool UserEscrowIdentity::ready("):source.index("std::string UserEscrowIdentity::network")]
+ready = source[source.index("std::unique_lock<std::mutex> UserEscrowIdentity::lock_backend("):source.index("std::string UserEscrowIdentity::network")]
 manager = (root / "src/gui/user_manager.cpp").read_text()
 manager = manager[manager.index("void neroshop::UserManager::pauseEscrow("):]
 manager = manager[:manager.index("\n}", manager.index("::resumeEscrow(")) + 2].replace("neroshop::UserManager", "Manager")
@@ -17,6 +17,7 @@ program = r'''
 #include "core/market/direct_payment.hpp"
 #include <cassert>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 
@@ -48,6 +49,7 @@ struct monero_incoming_transfer : Transfer {
 };
 }
 struct Wallet {
+    std::mutex backend_mutex;
     bool connected = false, caught_up = false, open = true, synced = true;
     bool is_opened() { return open; }
     bool is_connected_to_daemon() { return connected; }
@@ -75,6 +77,7 @@ struct UserEscrowIdentity {
     Wallet user;
     std::string user_id = "seller";
     bool behind = false;
+    std::unique_lock<std::mutex> lock_backend();
     bool ready();
     bool valid(const std::string&);
     std::vector<DirectTransfer> incoming();

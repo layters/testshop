@@ -14,7 +14,6 @@
 #include "../core/market/escrow_text.hpp"
 #include "../core/database/database.hpp"
 #include "../core/market/order_seal.hpp"
-#include "../core/wallet/monero/signature.hpp"
 #include "../core/wallet/wallet.hpp"
 #include "../neroshop_config.hpp"
 #include "../core/protocol/transport/client.hpp"
@@ -711,7 +710,8 @@ QString neroshop::UserManager::escrowRuleDispute(const QString& order_id, bool b
 }
 //----------------------------------------------------------------
 bool neroshop::UserManager::verifySpendKey(const std::string& message, const std::string& address, const std::string& signature) const {
-    return is_signed_by(*_user->get_wallet()->get_monero_wallet(), monero_utils::is_valid_address, message, address, signature);
+    const auto* wallet = _user ? _user->get_wallet() : nullptr;
+    return wallet && wallet->verify_spend_key(message, address, signature);
 }
 //----------------------------------------------------------------
 neroshop::PaymentChoice neroshop::UserManager::paymentChoice() const {
@@ -1259,9 +1259,8 @@ QVariantList neroshop::UserManager::getMessages() const {
                 message_object.insert("recipient_id", QString::fromStdString(value_obj["recipient_id"].get<std::string>()));
                 message_object.insert("timestamp", QString::fromStdString(value_obj["timestamp"].get<std::string>()));
                 std::string signature = value_obj["signature"].get<std::string>();
-                const auto * wallet = _user->get_wallet()->get_monero_wallet();
-                const bool verified = monero_utils::is_valid_address(message_decrypted.second, wallet->get_network_type())
-                    && wallet->verify_message(message_decrypted.first, message_decrypted.second, signature).m_is_good;
+                auto* wallet = _user->get_wallet();
+                bool verified = wallet && wallet->verify_sender(message_decrypted.first, message_decrypted.second, signature);
                 message_object.insert("verified", verified);
             }
             if(message_object.isEmpty()) continue; // the answer had no value
