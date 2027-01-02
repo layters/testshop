@@ -1015,7 +1015,9 @@ Page {
                 contentItem: Column {
                     spacing: 4
                     Repeater {
+                        // "Mark as shipped" on the Orders page also tells the buyer, so "Shipped" is only here when the order already has it
                         model: sellerHub.saleStatusChoices.filter(function(c) {
+                            if (c.status === "Shipped" && statusPopup.delivered !== "Shipped" && statusPopup.current !== c.text) return false
                             return !statusPopup.delivered || c.group !== "open" || c.status === statusPopup.delivered
                         })
                         NeroshopComponents.EscrowButton {
@@ -1033,7 +1035,7 @@ Page {
                     Text {
                         width: parent.width
                         topPadding: 4
-                        text: qsTr("Only you see this status. It is saved on this computer.")
+                        text: qsTr("Only you see this status. To tell the buyer that you shipped, use \"Manage orders\".")
                         wrapMode: Text.Wrap
                         font.pointSize: 9
                         color: sellerHub.subColor
