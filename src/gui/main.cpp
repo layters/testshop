@@ -138,11 +138,12 @@ int main(int argc, char *argv[])
             return 1;
         }
     }    
-    // Truncate Tor log before starting daemon and proxy
+    // Truncate Tor log before starting daemon and proxy, unless Tor is already running and has logged its progress there
     {
         QString torLogPath = QString::fromStdString(neroshop::get_default_config_path() + "/tor/data/tor.log");
         QFile torLog(torLogPath);
-        if (torLog.exists() && torLog.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        if (torLog.exists() && !ProxyManager::isTorRunning() &&
+            torLog.open(QIODevice::WriteOnly | QIODevice::Truncate))
             torLog.close();
     }
     // Create an instance of DaemonManager and expose it to QML
