@@ -23,6 +23,7 @@ class WalletManager : public QObject
     Q_OBJECT 
     // properties (for use in QML)
     Q_PROPERTY(neroshop::Wallet* wallet READ getWallet NOTIFY walletChanged);
+    Q_PROPERTY(bool syncWaiting READ syncWaiting NOTIFY syncWaitingChanged)
     Q_PROPERTY(bool paymentPending READ paymentPending NOTIFY paymentPendingChanged)
     Q_PROPERTY(bool opened READ isOpened NOTIFY isOpenedChanged);
     Q_PROPERTY(double balanceLocked READ getBalanceLocked NOTIFY balanceChanged);
@@ -76,6 +77,7 @@ public:
     Q_INVOKABLE void setNetworkTypeByString(const QString& network_type);
     //Q_INVOKABLE <type> <function_name>() const {}
     
+    Q_INVOKABLE void cancelNodeSync();
     Q_INVOKABLE void nodeConnect(const QString& ip, const QString& port, const QString& username = "", const QString& password = "");
     Q_INVOKABLE void daemonConnect(const QString& username = "", const QString& password = "");
     Q_INVOKABLE void daemonExecute(const QString& daemon_dir, bool confirm_external_bind, bool restricted_rpc, QString data_dir, unsigned int restore_height);
@@ -87,6 +89,7 @@ public:
     Q_INVOKABLE bool fileExists(const QString& filename) const;
     Q_INVOKABLE bool isValidAddress(const QString& address) const;
     Q_INVOKABLE bool isValidOpenAliasAddress(const QString& address) const;
+    bool syncWaiting() const { return waiting; }
     bool paymentPending() const { return pendingPayment; }
     void shutdown();
     bool drained() const { return !session && retired.empty(); }
@@ -99,6 +102,7 @@ signals:
     void walletError(const QString& message);
     void localConnectionFinished(bool connected);
     void remoteConnectionFinished(bool connected, const QString& address);
+    void syncWaitingChanged();
     void paymentPendingChanged();
     void clearPaymentForm();
     void transfersChanged();
@@ -115,6 +119,8 @@ private:
     QStringList addresses(int used) const;
     QVariantList history;
     double balance = std::numeric_limits<double>::quiet_NaN(), unlocked = balance;
+    bool waiting = false;
+    void setWaiting(bool value);
     void collect();
     void retire(bool save);
     void install(std::shared_ptr<Wallet> next);

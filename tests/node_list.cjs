@@ -19,7 +19,7 @@ const ctx = vm.createContext({
     moneroNodeIPField: {text: ''}, moneroNodePortField: {text: ''},
     remoteNodeConnectButton: {enabled: true}, remoteLogin: {loginNode:'',node:''}, selectedNode: '',
     messageBox: {open() { messages.push(this.text) }}, qsTr: s => s,
-    manualConnection: false, moneroNodeType: 0, lastSelectedNode: b,
+    manualConnection: false, moneroDaemonAutoSync: true, pendingRemoteSync: false, moneroNodeType: 0, lastSelectedNode: b,
     rememberWallet: false, lastOpenedWallet: '', listView, ListView: {Contain: 1},
     customNodes: []
 })
@@ -35,7 +35,7 @@ function click(id) {
     const body = settings.split('id: ' + id)[1].match(/^( +)onClicked: \{([^]*?)\n\1}/m)[2]
     run('(function(){' + body + '})()')
 }
-for (const name of ['nodeAddress','nodeKey','connectRemoteNode','clearCustomNode']) method(settings, name)
+for (const name of ['nodeAddress','nodeKey','connectRemoteNode','resumeRemoteSync','clearCustomNode']) method(settings, name)
 for (const name of ['rowsFor','restoreSelection','saveSelectedNode']) method(list, name)
 method(login,'startWalletSync')
 const save = method(settings, 'save')
@@ -62,9 +62,17 @@ function refresh(nodes, expected) {
 }
 assert.match(list, /onModelChanged: root.restoreSelection\(\)/)
 refresh([], -1)
+ctx.startWalletSync()
+assert.ok(ctx.pendingRemoteSync && !calls.length && !messages.length)
+assert.match(settings, /onSelectedNodeChanged: if .selectedNode. Qt.callLater\(settingsDialog.resumeRemoteSync\)/)
+ctx.resumeRemoteSync()
+assert.equal(calls.length, 0)
 refresh([row('u:p@127.0.0.1:38089')], -1)
 refresh([row(a), row('http://' + b)], 1)
-ctx.startWalletSync()
+ctx.resumeRemoteSync()
+ctx.resumeRemoteSync()
+assert.equal(calls.length, 1)
+assert.equal(ctx.pendingRemoteSync, false)
 assert.deepEqual(calls.pop(), ['http://127.0.0.1','38089','',''])
 ctx.index = 0
 ctx.modelData = row(a)
@@ -84,7 +92,7 @@ assert.equal(stored.json.escrow_arbiter.id, 'arbiter')
 ctx.startWalletSync()
 click('remoteNodeConnectButton')
 assert.equal(calls.length, 0)
-assert.equal(messages.length, 2)
+assert.equal(messages.length, 1)
 assert.ok(messages.every(s => /choose/i.test(s)))
 ctx.lastSelectedNode = 'HTTPS://' + b
 refresh([row(b)], -1)

@@ -29,6 +29,22 @@ for (const name of ['nodeAddress','nodeKey','connectRemoteNode']) method(setting
 for (const name of ['showWalletMessage','onRemoteConnectionFinished','onLocalConnectionFinished'])
     method(main, name)
 method(login, 'startWalletSync')
+method(settings, 'cancelNodeSync')
+let cancelled = 0
+ctx.Wallet.cancelNodeSync = () => ++cancelled
+const change = name => vm.runInContext(settings.split('on' + name + 'Changed: ')[1].split('\n')[0],ctx)
+ctx.pendingRemoteSync = true
+change('MoneroNodeType')
+assert.equal(ctx.pendingRemoteSync, false)
+assert.equal(cancelled, 1)
+ctx.moneroDaemonAutoSync = false
+ctx.manualConnection = true
+change('MoneroDaemonAutoSync')
+assert.equal(cancelled, 1)
+ctx.manualConnection = false
+change('MoneroDaemonAutoSync')
+assert.equal(cancelled, 2)
+ctx.moneroDaemonAutoSync = true
 for (const [host, port, expected] of [
     ['127.0.0.1', '', '127.0.0.1:38081'],
     ['http://127.0.0.1:18081', '', 'http://127.0.0.1:18081'],
@@ -77,7 +93,16 @@ ctx.save()
 assert.ok(writes.length > 1)
 assert.doesNotMatch(JSON.stringify(writes), /example|local-pass|local-user/)
 ctx.remoteUsername.clear = ctx.remotePassword.clear = function () { this.text = '' }
-vm.runInContext(settings.match(/onNodeChanged: \{([^}]+)\}/)[1], ctx)
+function changeNode(node) {
+    ctx.node = node
+    ctx.loginNode = ctx.remoteLogin.loginNode
+    vm.runInContext('(function(){' + settings.match(/onNodeChanged: \{([^}]+)\}/)[1] + '})()', ctx)
+}
+ctx.moneroNodeIPField.text = ''
+changeNode('')
+changeNode(saved)
+assert.equal(ctx.remotePassword.text, 'example')
+changeNode('http://127.0.0.1:38081')
 assert.equal(ctx.remoteUsername.text + ctx.remotePassword.text, '')
 ctx.manualConnection = false
 ctx.moneroNodeType = 1

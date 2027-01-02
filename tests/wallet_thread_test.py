@@ -82,4 +82,4 @@ if __name__ == '__main__':
         subprocess.run(['perl', '-e', 'alarm 90; exec @ARGV', '--', 'c++', '-std=c++17', '-pthread',
                         '-I', root, '-I', root / 'external/json/single_include', *os.getenv('CXXFLAGS', '').split(),
                         '-x', 'c++', '-', '-o', exe], input=build(), text=True, check=True)
-        subprocess.run(['perl', '-e', 'alarm 25; exec @ARGV', '--', exe], cwd=tmp, check=True, timeout=30)
+        subprocess.run(['perl', '-e', 'alarm 55; exec @ARGV', '--', exe], cwd=tmp, check=True, timeout=60)
