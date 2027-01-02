@@ -43,8 +43,6 @@ Popup {
     property alias hideNsfwProducts: hideNsfwProductsSwitch.checked
     // Monero tab properties
     property alias moneroNodeType: nodeTypeStackLayout.currentIndex//nodeTypeGroup.checkedButton.stackLayoutIndex
-    property string moneroNodeAddress: (nodeTypeStackLayout.currentIndex == remoteNodeButton.stackLayoutIndex) ? moneroRemoteNodeList.selectedNode.replace(/^(https?:|)\/\//, '') : (moneroDaemonIPField.placeholderText + ":" + moneroDaemonPortField.placeholderText)
-    property string moneroNodeDefaultPort: moneroDaemonPortField.placeholderText
     property string monerodPath: monerodPathField.text
     property string moneroDataDir: (moneroDataDirField.text.length < 1) ? moneroDataDirField.placeholderText : moneroDataDirField.text
     property bool confirmExternalBind: confirmExternalBindSwitch.checked
@@ -59,6 +57,72 @@ Popup {
     // Listing properties
     property int lastUsedListingSorting: 0
     
+    property bool manualConnection: false
+    property bool pendingRemoteSync: false
+    onManualConnectionChanged: if (manualConnection) pendingRemoteSync = false
+    onMoneroDaemonAutoSyncChanged: if (!moneroDaemonAutoSync && !manualConnection) cancelNodeSync()
+    onMoneroNodeTypeChanged: cancelNodeSync()
+
+    function cancelNodeSync() {
+        pendingRemoteSync = false
+        if (Wallet.opened) Wallet.cancelNodeSync()
+    }
+
+    function resumeRemoteSync() {
+        if (pendingRemoteSync && moneroDaemonAutoSync && moneroNodeType === 0)
+            connectRemoteNode(true)
+    }
+
+    function nodeAddress(host, port) {
+        // Keep the scheme and bracketed IPv6 host together. Reject inline logins.
+        if (!host) return ""
+        const match = /^(?:(https?):\/\/)?(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]+))?\/?$/i.exec(host.trim())
+        if (!match) return ""
+        port = port.trim()
+        if (port && match[3] && port !== match[3]) return ""
+        port = port || match[3] || Wallet.getNetworkPort()
+        if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return ""
+        return (match[1] ? match[1].toLowerCase() + "://" : "") + match[2] + ":" + Number(port)
+    }
+
+    function nodeKey(address) {
+        return nodeAddress(address, "").toLowerCase().replace(/^http:\/\//, "")
+    }
+
+    function clearCustomNode() {
+        moneroNodeIPField.text = ""
+        moneroNodePortField.text = ""
+    }
+
+    function connectRemoteNode(automatic) {
+        if (!Wallet.opened || (automatic && manualConnection)) return
+        const custom = !automatic && moneroNodeIPField.text.length > 0
+        const address = custom ? nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
+                               : nodeAddress(moneroRemoteNodeList.selectedNode, "")
+        // The login timer can fire before the directory or the saved row arrives.
+        pendingRemoteSync = automatic && (!address || (!!lastSelectedNode && nodeKey(lastSelectedNode) !== nodeKey(address)))
+        if (pendingRemoteSync) return
+        if (!address) {
+            messageBox.text = qsTr("Choose a remote node or enter a valid address and port.")
+            messageBox.open()
+            return
+        }
+        if (!automatic) manualConnection = true
+        const split = address.lastIndexOf(":")
+        const useLogin = nodeKey(remoteLogin.loginNode) === nodeKey(address) &&
+                         nodeKey(remoteLogin.node) === nodeKey(address)
+        Wallet.nodeConnect(address.slice(0, split), address.slice(split + 1),
+                           useLogin ? remoteUsername.text : "", useLogin ? remotePassword.text : "")
+    }
+
+    Connections {
+        target: Wallet
+        function onIsOpenedChanged() {
+            settingsDialog.manualConnection = false
+            settingsDialog.pendingRemoteSync = false
+        }
+    }
+
     function resetScrollBar() {
         scrollView.ScrollBar.vertical.position = 0.0
     }
@@ -100,7 +164,7 @@ Popup {
                     auto_sync: settingsDialog.moneroDaemonAutoSync,
                     node_type: settingsDialog.moneroNodeType,
                     executable: settingsDialog.monerodPath,
-                    last_selected_node: moneroRemoteNodeList.selectedNode,
+                    last_selected_node: nodeAddress(lastSelectedNode || moneroRemoteNodeList.selectedNode, ""),
                 }),
                 wallet: Object.assign({}, monero.wallet, {
                     balance_display: balanceDisplayBox.currentText,//currentIndex,
@@ -161,7 +225,8 @@ Popup {
         Settings.setBool("monero/daemon/auto_sync", settingsDialog.moneroDaemonAutoSync);
         Settings.setInt("monero/daemon/node_type", settingsDialog.moneroNodeType);
         Settings.setString("monero/daemon/executable", settingsDialog.monerodPath);
-        Settings.setString("monero/daemon/last_selected_node", moneroRemoteNodeList.selectedNode);
+        lastSelectedNode = settings_obj.monero.daemon.last_selected_node
+        Settings.setString("monero/daemon/last_selected_node", lastSelectedNode)
 
         // Monero wallet group
         Settings.setString("monero/wallet/balance_display", balanceDisplayBox.currentText);
@@ -979,7 +1044,7 @@ Popup {
             ColumnLayout {
                 id: networkSettings
                 Layout.minimumWidth: parent.width - 10 // 10 is the scrollView's right margin
-                Layout.minimumHeight: 500 // Increase this value whenever more items are added inside the scrollview
+                Layout.minimumHeight: 555 // Leave room for the remote login fields
                 //rowSpacing:  // The default value is 5 but we'll set this later
 
                     
@@ -1098,9 +1163,9 @@ Item {
 
                 NeroshopComponents.NodeList {
                     id: moneroRemoteNodeList
+                    // Let the selection handler finish saving the address first.
+                    onSelectedNodeChanged: if (selectedNode) Qt.callLater(settingsDialog.resumeRemoteSync)
                     anchors.fill: parent
-                    property int lastSelectedIndex: model.findIndex(function(item){ return item.address === settingsDialog.lastSelectedNode })
-                    currentIndex: (lastSelectedIndex != -1) ? lastSelectedIndex : 0
                 }
             }
                 RowLayout {
@@ -1159,44 +1224,19 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: {
-                            if(moneroNodeIPField.length == 0) {
+                            const address = settingsDialog.nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
+                            if (!address) {
+                                messageBox.text = qsTr("Enter a valid node address and port without a login.")
+                                messageBox.open()
                                 return
                             }
-                                
-                            let remoteNodeArray = moneroRemoteNodeList.model
-                            if (!Array.isArray(remoteNodeArray)) return;
-                            
-                            let node_address = (moneroNodePortField.length > 0) ? (moneroNodeIPField.text + ":" + moneroNodePortField.text) : (moneroNodeIPField.text + ":" + moneroNodePortField.placeholderText)// moneroNodeIPField.text.replace(/^(https?:|)\/\//, '')
-                            
-                            let isDuplicate = remoteNodeArray.some(item => {
-                                if (typeof item === "string") {
-                                    return item === node_address;
-                                } else {
-                                    return item.address === node_address;
-                                }
-                            });
-                            
-                            if(isDuplicate) {
-                                console.log(node_address + " has already been added to node list")
-                                return
-                            }
-                            
-                            if(typeof remoteNodeArray[0] === "string") {
-                                remoteNodeArray.push(node_address)
-                            } else {
-                                remoteNodeArray.push({
-                                    available: false,
-                                    address: node_address,
-                                    last_height: "- -"
-                                })
-                            }
-                            moneroRemoteNodeList.model = remoteNodeArray
-                            moneroRemoteNodeList.currentIndex = moneroRemoteNodeList.count - 1
-                            moneroRemoteNodeList.list.positionViewAtIndex(moneroRemoteNodeList.currentIndex, ListView.Contain)
+                            const list = moneroRemoteNodeList
+                            settingsDialog.lastSelectedNode = address
+                            if (list.customNodes.indexOf(address) < 0)
+                                list.customNodes = list.customNodes.concat([address])
+                            list.restoreSelection()
                             settingsDialog.save()
-                            
-                            moneroNodeIPField.text = ""
-                            moneroNodePortField.text = ""
+                            settingsDialog.clearCustomNode()
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1206,6 +1246,43 @@ Item {
                     }
                 }
                 
+                RowLayout {
+                    id: remoteLogin
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 500
+                    property string node: moneroNodeIPField.text.length > 0
+                        ? settingsDialog.nodeAddress(moneroNodeIPField.text, moneroNodePortField.text)
+                        : settingsDialog.nodeAddress(moneroRemoteNodeList.selectedNode, "")
+                    property string loginNode: ""
+                    onNodeChanged: {
+                        // A directory update can temporarily hide the saved row.
+                        const key = settingsDialog.nodeKey(node || (!moneroNodeIPField.text ? settingsDialog.lastSelectedNode : ""))
+                        if (key && key === settingsDialog.nodeKey(loginNode)) return
+                        loginNode = ""
+                        if (remoteUsername) remoteUsername.clear()
+                        if (remotePassword) remotePassword.clear()
+                    }
+                    TextField {
+                        id: remoteUsername
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Remote username (optional)")
+                        Accessible.name: placeholderText
+                        inputMethodHints: Qt.ImhSensitiveData
+                        enabled: remoteLogin.node.length > 0
+                        onTextEdited: remoteLogin.loginNode = remoteLogin.node
+                    }
+                    TextField {
+                        id: remotePassword
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Remote password")
+                        Accessible.name: placeholderText
+                        echoMode: TextInput.Password
+                        inputMethodHints: Qt.ImhSensitiveData
+                        enabled: remoteLogin.node.length > 0
+                        onTextEdited: remoteLogin.loginNode = remoteLogin.node
+                    }
+                }
+
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 500
@@ -1229,14 +1306,7 @@ Item {
                         onClicked: {
                             if(!remoteNodeConnectButton.enabled) return;
                             if(!Wallet.isOpened()) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;}
-                            let remote_node = (moneroNodeIPField.length > 0) ? (moneroNodePortField.length > 0 ? (moneroNodeIPField.text + ":" + moneroNodePortField.text) : (moneroNodeIPField.text + ":" + moneroNodePortField.placeholderText)) : moneroRemoteNodeList.selectedNode.replace(/^(https?:|)\/\//, '')//console.log("remote_node", remote_node)
-                            let remote_node_ip = remote_node.split(":")[0]
-                            let remote_node_port = remote_node.split(":")[1]
-                            console.log("connecting to remote node:", (remote_node_ip + ":" + remote_node_port))
-                            Wallet.nodeConnect(remote_node_ip, remote_node_port)
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-                            }
+                            settingsDialog.connectRemoteNode(false)
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -1561,15 +1631,9 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         onClicked: {
-                            //localNodeConnectButton.disabled = (!Backend.isWalletDaemonRunning() || !Wallet.isOpened()) // doesn't work :(
-                            if(!localNodeConnectButton.enabled) return; // button is disabled, exit function
-                            if(!Wallet.opened) {messageBox.text="Wallet must be opened first before connecting to a node";messageBox.open();return;} // make sure wallet is opened beforehand
-                            if(Wallet.isDaemonSynced()) return; // local node is already synced so there's no need to connect to it again
-                            ////if(!Backend.isWalletDaemonRunning()) {messageBox.text="monerod must be launched first before connecting to it";messageBox.open();return;}
-                            Wallet.daemonConnect()//(moneroDaemonRpcLoginUser.text, moneroDaemonRpcLoginPwd.text)     
-                            if(Wallet.isConnectedToDaemon()) {
-                                moneroDaemonSyncBar.title = settingsDialog.moneroNodeAddress
-                            }
+                            if (!localNodeConnectButton.enabled || !Wallet.opened) return
+                            settingsDialog.manualConnection = true
+                            Wallet.daemonConnect(settingsDialog.moneroDaemonUsername, settingsDialog.moneroDaemonPassword)
                         }
                         MouseArea {
                             anchors.fill: parent

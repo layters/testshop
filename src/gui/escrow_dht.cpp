@@ -8,12 +8,13 @@
 #include "../core/protocol/transport/put_result.hpp"
 #include "../core/settings.hpp"
 #include "../core/tools/timestamp.hpp"
-#include "../core/wallet/monero/signature.hpp"
 #include "../core/wallet/wallet.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <mutex>
+#include <set>
 #include <stdexcept>
 
 namespace neroshop {
@@ -28,17 +29,29 @@ std::string UserEscrowIdentity::sign(const std::string& text) {
 }
 
 bool UserEscrowIdentity::verify(const std::string& text, const std::string& address, const std::string& signature) {
-    return is_signed_by(*user.get_wallet()->get_monero_wallet(), monero_utils::is_valid_address, text, address, signature);
+    const auto* wallet = user.get_wallet();
+    return wallet && wallet->verify_spend_key(text, address, signature);
 }
 
 std::string UserEscrowIdentity::public_key() const { return public_pem; }
 
 std::string UserEscrowIdentity::private_key() const { return private_pem; }
 
+// WalletSession holds this lock during sync and payment. Do not block logout.
+std::unique_lock<std::mutex> UserEscrowIdentity::lock_backend() {
+    auto* wallet = user.get_wallet();
+    if (!wallet) throw std::runtime_error("no wallet is open");
+    std::unique_lock<std::mutex> access(wallet->backend_mutex, std::try_to_lock);
+    if (!access) throw std::runtime_error("Wallet is busy. Try again later.");
+    return access;
+}
+
 bool UserEscrowIdentity::ready() {
     const auto wallet = user.get_wallet();
     behind = false;
-    if(!wallet || !wallet->is_opened() || !wallet->is_connected_to_daemon()) return false;
+    if(!wallet || !wallet->is_opened()) return false;
+    std::unique_lock<std::mutex> access(wallet->backend_mutex, std::try_to_lock);
+    if(!access || !wallet->is_connected_to_daemon()) return false;
     behind = !wallet->is_daemon_synced();
     return !behind && wallet->is_synced() && wallet->get_monero_wallet()->get_primary_address() == user_id;
 }
@@ -54,6 +67,7 @@ bool UserEscrowIdentity::valid(const std::string& address) {
 }
 
 std::vector<DirectAddress> UserEscrowIdentity::list() {
+    auto access = lock_backend();
     std::vector<DirectAddress> addresses;
     for(const auto& a : user.get_wallet()->get_monero_wallet()->get_account(0, true).m_subaddresses)
         addresses.push_back({a.m_index.get(), a.m_address.get(), a.m_label ? *a.m_label : ""});
@@ -61,10 +75,12 @@ std::vector<DirectAddress> UserEscrowIdentity::list() {
 }
 
 std::string UserEscrowIdentity::address_at(unsigned index) {
+    auto access = lock_backend();
     return user.get_wallet()->get_monero_wallet()->get_address(0, index);
 }
 
 DirectAddress UserEscrowIdentity::create(const std::string& label) {
+    auto access = lock_backend();
     // Wallet::create_subaddress rejects used indices. A restored index may
     // already have receipts, so let the allocator distinguish recovery from reuse.
     const auto a = user.get_wallet()->get_monero_wallet()->create_subaddress(0, label);
@@ -72,12 +88,17 @@ DirectAddress UserEscrowIdentity::create(const std::string& label) {
 }
 
 void UserEscrowIdentity::set_label(unsigned index, const std::string& label) {
+    auto access = lock_backend();
     user.get_wallet()->get_monero_wallet()->set_subaddress_label(0, index, label);
 }
 
-void UserEscrowIdentity::save() { user.get_wallet()->get_monero_wallet()->save(); }
+void UserEscrowIdentity::save() {
+    auto access = lock_backend();
+    user.get_wallet()->get_monero_wallet()->save();
+}
 
 std::vector<DirectTransfer> UserEscrowIdentity::incoming() {
+    auto access = lock_backend();
     monero::monero_transfer_query query;
     query.m_is_incoming = true;
     query.m_account_index = 0;
@@ -101,6 +122,7 @@ std::vector<DirectTransfer> UserEscrowIdentity::incoming() {
 }
 
 std::vector<DirectTransfer> UserEscrowIdentity::outgoing() {
+    auto access = lock_backend();
     const auto opened = user.get_wallet();
     // A query waits for a sync that's still running, and would hold up signing out.
     if(!opened || !opened->is_opened() || (opened->is_connected_to_daemon() && !opened->is_synced()))

@@ -18,6 +18,11 @@ constexpr double WOWOSHI  = 0.00000000001;   // https://codeberg.org/wownero/wow
 #include <wallet/monero_wallet_keys.h>
 #include <wallet/monero_wallet_model.h>
 
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <future>
 #include <iostream>
 #include <string>
@@ -46,6 +51,8 @@ static std::map<WalletNetworkType, std::vector<std::string>> WalletNetworkPortMa
     { WalletNetworkType::Stagenet, { "38081", "38089" } },
 };
 
+enum class PaymentResult { NotSent, Sent, Unknown };
+
 enum class WalletError {
     Ok = 0, 
     WrongPassword, 
@@ -62,7 +69,7 @@ enum class WalletError {
     InvalidSpendKey,
 };
 
-class Wallet : public monero_wallet_listener {
+class Wallet : public monero_wallet_listener, public std::enable_shared_from_this<Wallet> {
 public:
     Wallet(WalletType wallet_type);
     virtual ~Wallet();
@@ -110,12 +117,14 @@ public:
     // daemon or node-related functions
     void daemon_open(const std::string& daemon_dir, bool confirm_external_bind = false, bool restricted_rpc = true, std::string data_dir = "", unsigned int restore_height = 0);
     bool daemon_connect_local(const std::string& username = "", const std::string& password = "");
-    void daemon_connect_remote(const std::string& ip, const std::string& port, const std::string& username = "", const std::string& password = "", const monero_wallet_listener* listener = nullptr);
+    bool daemon_connect_remote(const std::string& ip, const std::string& port, const std::string& username = "", const std::string& password = "");
     void daemon_close();
     
     void wallet_info();
     
     virtual std::string sign_message(const std::string& message, monero_message_signature_type signature_type) const;
+    bool verify_spend_key(const std::string& message, const std::string& address, const std::string& signature) const;
+    bool verify_sender(const std::string& message, const std::string& address, const std::string& signature) const;
     virtual bool verify_message(const std::string& message, const std::string& signature) const;
     // setters
     void set_wallet_type(WalletType wallet_type);
@@ -196,6 +205,7 @@ public:
     //static bool is_valid_wownero_address(const std::string& address);
     static bool is_valid_openalias_address(const std::string& address);
     bool is_cryptonote_based() const;
+    bool session_synced() const { return ready && !cancel_payment; }
     // friends
     friend class Seller; // seller can access wallet private members
     friend class WalletManager;
@@ -205,13 +215,34 @@ protected:
     std::unique_ptr<monero::monero_wallet_full> monero_wallet_obj;
     //std::unique_ptr<wownero::wownero_wallet_full> wownero_wallet_obj;
     ////std::unique_ptr<Process> process; // monerod process - every wallet will have its own process
-    volatile double percentage; // sync progress
-    std::vector<std::future<void>> sync_tasks; // they use monero_wallet_obj until they end
+    double percentage; // sync progress
     mutable std::mutex wallet_data_mutex;
-    volatile unsigned int height, start_height, end_height;
+    unsigned int height = 0, start_height = 0, end_height = 0;
     /*volatile */std::string message;
     uint64_t/*unsigned long long*/ restore_height;
     std::string password_hash;
+private:
+    friend class WalletSession;
+    friend class UserEscrowIdentity;
+    mutable std::mutex backend_mutex, keys_mutex;
+    std::unique_ptr<monero::monero_wallet_keys> keys;
+    bool has_seed = false;
+    int init_keys(const std::string& password, bool require_seed);
+    void clear_keys();
+
+    template<class F> auto with_keys(F read) const -> decltype(read()) {
+        std::lock_guard<std::mutex> lock(keys_mutex);
+        if (keys) {
+            try { return read(); } catch (...) {}
+        }
+        return {};
+    }
+
+    std::atomic<bool> ready{false};
+    std::atomic<bool> cancel_payment{false};
+    PaymentResult payment_result = PaymentResult::NotSent;
+    void start_transfer(std::function<bool(bool&)> send);
+    bool relay_payment(monero_tx_config& config, bool& broadcasting);
 };
 
 }

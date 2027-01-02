@@ -1004,6 +1004,7 @@ QVariantList neroshop::Backend::registerUser(WalletManager* wallet_manager, cons
     if (!client->is_connected()) return { false, "Not connected to local daemon IPC server" };
     // Serialize user object
     auto data = Serializer::serialize(*user_manager->_user);
+    if (data.second.empty()) return { false, "Could not sign the account." };
     // Old versions ignore the additional signature
     nlohmann::json record = nlohmann::json::parse(data.second);
     if(!order_seal::sign_user_record(record, [&](const std::string& message) {
@@ -1272,13 +1273,7 @@ void neroshop::Backend::logout(WalletManager* wallet_manager, UserManager * user
     emit user_manager->userLogged();
     if(!wallet_manager->isOpened()) return;
     // A wallet that was restored from a seed has no file
-    const bool has_file = !wallet_manager->getWallet()->get_path().empty();
-    try {
-        wallet_manager->close(has_file);
-    } catch (const std::exception& e) {
-        neroshop::log_error("Failed to save the wallet: " + std::string(e.what()));
-        wallet_manager->close(false);
-    }
+    wallet_manager->close(!wallet_manager->getWallet()->get_path().empty());
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
