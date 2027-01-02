@@ -367,7 +367,7 @@ Page {
                     RowLayout {
                         id: stats
                         Layout.alignment: Qt.AlignHCenter | Qt.AlignTop// <- this is not working :/
-                        property real boxWidth: (overviewColumn.width - spacing * 2) / 3
+                        property real boxWidth: Math.floor((overviewColumn.width - spacing * 2) / 3)
                         property real boxHeight: 76
                         spacing: 12
                         Repeater {
