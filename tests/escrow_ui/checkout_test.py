@@ -14,8 +14,9 @@ app = QGuiApplication(sys.argv[:1])
 
 def click_row(page, label):
     row = page.button(label)
-    point = row.mapToScene(QPointF(0, row.height() / 2)).toPoint()
-    point.setX(page.window.width() - 70)  # Far enough right to miss the title.
+    row.forceActiveFocus()
+    wait()
+    point = row.mapToScene(QPointF(row.width() - 24, row.height() / 2)).toPoint()
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
 
@@ -29,7 +30,7 @@ for dark in (True, False):
             assert [o for o in options if page.button(o).property("checked")] == [option]
             consent, = [b for b in page.buttons() if "CheckBox" in b.metaObject().className()]
             assert not consent.property("checked"), "consent carried over from another payment method"
-            assert not page.button("Place order")
+            assert not page.button("Place order").isEnabled()
             page.click(consent.property("text"))
             assert page.button("Place order").isEnabled()
         click_row(page, ESCROW)
@@ -51,6 +52,38 @@ try:
 finally:
     page.close()
 
+# Two mugs from Oak still mean one seller. Adding Pine creates two orders.
+page = Page(CHECKOUT, (1280, 900))
+try:
+    page.click(DIRECT)
+    assert page.field("riskAccepted").property("text") == "I trust this seller and accept the risk"
+    page.user.items.append(dict(key="Pine", seller_id="Pine", quantity=1, name="Mug"))
+    page.user.cartQuantityChanged.emit()
+    wait(120)
+    assert page.field("riskAccepted").property("text") == "I trust these sellers and accept the risk"
+    assert page.button("Pay the sellers directly").property("checked")
+    page.fill_address()
+    page.click("I trust these sellers and accept the risk")
+    assert page.shows("Order Summary") and page.shows("Combined total")
+    page.click("Place orders")
+    assert page.shows("2 orders placed.")
+    assert page.shows("Go to Orders for each seller’s address and the exact amount to pay.")
+finally:
+    page.close()
+
+# Without escrow, readiness errors arrive on submission, before any order is sent.
+for code, message in (("node", "Connect your wallet to a node first."),
+                      ("sync", "Wait for your wallet to finish syncing, then try again.")):
+    page = Page(CHECKOUT, (1024, 600), enabled=False)
+    try:
+        page.user.reply = lambda shipping, reviewed: dict(code=code)
+        page.click("I trust this seller and accept the risk")
+        page.fill_address()
+        page.click("Place order")
+        assert page.field("checkoutFeedback").property("text") == message, code
+    finally:
+        page.close()
+
 # With escrow off, say why the other options are missing, but not if the listing has none.
 NOTE = "Escrow is turned off, so you can only pay the seller directly."
 OTHER = 'not accepted for "Mug"'
@@ -67,6 +100,7 @@ for enabled, refused, expected in (
         assert bool(page.shows(NOTE)) == expected, (enabled, refused)
         assert not page.overflowing()
         if expected:
+            page.fill_address()
             page.click("I trust this seller and accept the risk")
             page.click("Place order")
             assert page.shows("Order placed.") and not page.shows(NOTE)
@@ -77,21 +111,22 @@ for enabled, refused, expected in (
 for option, risk, code in ((MULTISIG, "I accept that the money can be locked forever", 1),
                            (DIRECT, "I trust this seller and accept the risk", 2)):
     page = Page(CHECKOUT, (540, 640))
+    page.fill_address()
     page.click(option)
     page.click(risk)
     button = page.button("Place order")
     point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
     page.click(risk)
-    assert not button.isVisible() and not button.isEnabled()
+    assert button.isVisible() and not button.isEnabled()
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
     assert not page.user.calls
     page.click(risk)
     page.click("Place order")
-    assert not button.isVisible() and not button.isEnabled()
+    assert not page.button("Place order")
     QTest.mouseClick(page.window, Qt.LeftButton, Qt.NoModifier, point)
     wait()
-    assert page.user.calls == [["createOrder", code]]
+    assert page.user.calls == [["checkout", code]]
     if option == DIRECT:
         assert page.shows("come online") and page.shows("update") and page.shows("Do not pay")
     page.close()

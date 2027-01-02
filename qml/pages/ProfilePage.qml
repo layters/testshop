@@ -1110,7 +1110,7 @@ Page {
                              
                             Image {
                                 id: productImage
-                                source: modelData.product_images && modelData.product_images.length ? "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images[0].name) : ""
+                                source: "image://listing?id=%1&image_id=%2".arg(modelData.key).arg(modelData.product_images && modelData.product_images.length ? modelData.product_images[0].name : "thumbnail.jpg")
                                 anchors.fill: parent
                                 fillMode: Image.PreserveAspectFit
                                 mipmap: true

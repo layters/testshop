@@ -94,11 +94,11 @@ double Converter::get_price(neroshop::Currency from, neroshop::Currency to) {
 double Converter::convert_to_xmr(double amount, const std::string& currency) {
     std::string map_key = neroshop::string_tools::upper(currency);
     
+    if(map_key == "XMR") return amount;
     if(neroshop::CurrencyMap.count(map_key) > 0) {
-        auto map_value = neroshop::CurrencyMap.at(map_key);
-        neroshop::Currency from_currency = std::get<0>(map_value);        
-        double rate = Converter::get_price(neroshop::Currency::XMR, from_currency); // 1 xmr = ? currency//std::cout << amount << " " << map_key << " is equal to " << neroshop::string_tools::precision((amount / rate), 12) << " XMR\n";
-        return (amount / rate);
+        const auto currency_id = std::get<0>(neroshop::CurrencyMap.at(map_key));
+        const double rate = Converter::get_price(neroshop::Currency::XMR, currency_id);
+        return rate > 0.0 ? amount / rate : 0.0;
     }
     neroshop::log_error(neroshop::string_tools::upper(currency) + " is not supported");
     return 0.0;

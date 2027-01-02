@@ -331,6 +331,8 @@ std::pair<std::string, std::string/*std::vector<uint8_t>*/> Serializer::serializ
     std::string key = neroshop::crypto::sha3_256(value);//std::string key = neroshop::crypto::sha3_256(value_bytes);
     //-------------------------------------------------------------
     #ifdef NEROSHOP_DEBUG0
+    // The order still contains the unencrypted shipping note at this point.
+    if(std::holds_alternative<Order>(obj)) return std::make_pair(key, value);
     std::cout << json_object.dump(4) << "\n";
     
     std::cout << "\nkey (hash of value): " << key << "\n";
@@ -459,7 +461,8 @@ std::shared_ptr<neroshop::Object> Serializer::deserialize(const std::pair<std::s
         order.set_shipping_cost(value["shipping_cost"].get<double>());
         order.set_total(value["total"].get<double>());
         order.set_payment_option_by_string(value["payment_option"].get<std::string>());
-        order.set_payment_coin_by_string(value["payment_coin"].get<std::string>());
+        // Older XMR orders sometimes omitted the coin.
+        if(value.contains("payment_coin")) order.set_payment_coin_by_string(value.at("payment_coin").get<std::string>());
         order.set_delivery_option_by_string(value["delivery_option"].get<std::string>());
         order.set_notes(value["notes"].get<std::string>());
         assert(value["items"].is_array()); // items should be an array of objects

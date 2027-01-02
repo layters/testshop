@@ -179,10 +179,12 @@ void connectionLoss() {
         until([&] { return !m.isConnectedToDaemon(); });
         assert(!m.isConnectedToDaemon() && !m.isSynced() && !m.isDaemonSynced());
         assert(messages.size() == 1 && !m.getWallet()->session_synced());
+        assert(!m.getWallet()->session_connected());
         // No callback or manual reconnect after the drop.
         t->offline = t->probeError = false;
         until([&] { return m.isSynced(); });
         assert(m.isConnectedToDaemon() && m.isDaemonSynced());
+        assert(m.getWallet()->session_connected());
         assert(connections.size() == 1 && messages.size() == 1);
         finish(m);
     }

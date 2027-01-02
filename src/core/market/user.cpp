@@ -314,8 +314,8 @@ int User::add_to_cart(const std::string& listing_key, int quantity) {
     return static_cast<int>(error);
 }
 ////////////////////
-void User::remove_from_cart(const std::string& listing_key, int quantity) {
-    cart->remove(this->id, listing_key, quantity);
+bool User::remove_from_cart(const std::string& listing_key, int quantity) {
+    return cart && cart->remove(this->id, listing_key, quantity);
 }
 ////////////////////
 void User::clear_cart() {
@@ -326,7 +326,7 @@ void User::clear_cart() {
 ////////////////////
 // order-related stuff here
 ////////////////////
-void User::create_order(const std::string& shipping_address, PaymentOption payment_option, const OrderListings& listings) {
+void User::create_order(const std::string& shipping_address, PaymentOption payment_option, const OrderListings& listings, Checkout* checkout) {
     // name(first, last), address1(street, p.o box, company name, etc.), address2(apt number, suite, unit, building, floor, etc.) city, zip/postal_code, state/province/region country, optional(phone, email)
     try {
         std::shared_ptr<neroshop::Order> order(std::make_shared<neroshop::Order>());//(new neroshop::Order());
@@ -337,10 +337,11 @@ void User::create_order(const std::string& shipping_address, PaymentOption payme
         order->set_verifier([this](const std::string& message, const std::string& address, const std::string& signature) {
             return wallet && wallet->verify_spend_key(message, address, signature);
         });
-        order->create_order(*cart.get(), shipping_address, payment_option, listings); // we are using crypto, not debit/credit cards so no billing address is needed
+        order->create_order(*cart.get(), shipping_address, payment_option, listings, checkout); // we are using crypto, not debit/credit cards so no billing address is needed
         order_list.push_back(order); // whether an order fails or succeeds, store it regardless
-    } catch(std::exception& e) {
-        std::cout << e.what() << "\n";
+    } catch(...) {
+        // Serialization errors may contain part of the shipping note.
+        neroshop::log_error("Could not complete the order");
     }
 }
 ////////////////////

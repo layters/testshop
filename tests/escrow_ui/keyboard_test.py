@@ -47,7 +47,17 @@ def open_by_key(page, label, key=Qt.Key_Space):
 
 
 page = Page(CHECKOUT, (540, 640))
-tab(page, ESCROW)
+fields = set()
+for _ in range(14):
+    press(page, Qt.Key_Tab)
+    current = page.window.activeFocusItem()
+    if current == page.button(ESCROW):
+        break
+    if current and current.objectName() in ("name", "address", "city", "state", "zip_code", "country"):
+        fields.add(current.objectName())
+        press(page, Qt.Key_1 if current.objectName() == "zip_code" else Qt.Key_A)
+assert {"name", "address", "city", "zip_code", "country"} <= fields
+focused(page, ESCROW)
 tab(page, MULTISIG)
 press(page, Qt.Key_Space)
 assert page.button(MULTISIG).property("checked")
@@ -58,7 +68,8 @@ press(page, Qt.Key_Space)
 assert consent.property("checked") and not page.user.calls
 tab(page, "Place order")
 press(page, Qt.Key_Space)
-assert page.user.calls == [["createOrder", 1]]
+wait(120)
+assert page.user.calls == [["checkout", 1]]
 page.close()
 
 page = Page(ORDERS, (540, 640), **SCENARIOS["08_paid_buyer_can_release"])

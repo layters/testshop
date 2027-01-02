@@ -2,6 +2,11 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopedValueRollback>
+
+#include "currency_rate_provider.hpp"
 #include <QtConcurrent>
 
 #include <ctime> // std::time
@@ -272,11 +277,20 @@ void neroshop::UserManager::delistProducts(const QStringList& listing_keys) {
 int neroshop::UserManager::addToCart(const QString& listing_key, int quantity) {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");
     int error = _user->add_to_cart(listing_key.toStdString(), quantity);
-    emit cartQuantityChanged(); // TODO: emit this when removing an item from the cart as well
+    emit cartQuantityChanged();
     return error;
 }
 //----------------------------------------------------------------
-//void removeFromCart(const QString& listing_key, int quantity) {}
+bool neroshop::UserManager::removeFromCart(const QString& listing_key, int quantity) {
+    try {
+        if (!_user || !_user->remove_from_cart(listing_key.toStdString(), quantity)) return false;
+    } catch (const std::exception& error) {
+        log_error("Could not update cart: {}", error.what());
+        return false;
+    }
+    emit cartQuantityChanged();
+    return true;
+}
 //----------------------------------------------------------------
 //----------------------------------------------------------------
 // Read-only connections owned by this task. Missing databases and tables are normal.
@@ -722,17 +736,113 @@ neroshop::PaymentChoice neroshop::UserManager::paymentChoice() const {
     }, !arbiter.id.empty() && !arbiter.fee_address.empty());
 }
 //----------------------------------------------------------------
-QVariantMap neroshop::UserManager::getPaymentChoice() const {
-    const PaymentChoice choice = paymentChoice();
-    QVariantMap refused, object;
-    for (const auto& [option, reason] : choice.refused) refused.insert(QString::fromStdString(get_payment_option_as_string(option)), QString::fromStdString(reason));
-    object.insert("refused", refused);
-    object.insert("problem", QString::fromStdString(choice.problem));
-    return object;
+namespace {
+
+QVariantMap checkoutProblem(const QString& code, const QString& problem) {
+    return {{"code", code}, {"refused", QVariantMap{}}, {"problem", problem}};
+}
+
+QVariantMap checkoutReadiness(const neroshop::User* user) {
+    if(!user || !user->get_wallet() || !user->get_wallet()->is_opened())
+        return checkoutProblem("wallet", "Open your wallet to place an order.");
+    if(!user->get_wallet()->session_connected())
+        return checkoutProblem("node", "Connect your wallet to a node first.");
+    if(!user->has_wallet_synced())
+        return checkoutProblem("sync", "Wait for your wallet to finish syncing.");
+    if(!user->is_online())
+        return checkoutProblem("network", "The connection to neroshop was lost. Reconnect and try again.");
+    return {};
+}
+
+QVariantMap paymentDetails(const neroshop::PaymentChoice& choice) {
+    QVariantMap refused;
+    for(const auto& [option, reason] : choice.refused)
+        refused.insert(QString::fromStdString(neroshop::get_payment_option_as_string(option)), QString::fromStdString(reason));
+    return {{"code", choice.problem.empty() ? "ok" : choice.missing_listing ? "unknown" : "payment"}, {"refused", refused},
+            {"problem", QString::fromStdString(choice.problem)}};
+}
+
+} // namespace
+//----------------------------------------------------------------
+QVariantMap neroshop::UserManager::getPaymentChoice() const try {
+    const auto problem = checkoutReadiness(_user.get());
+    if(!problem.isEmpty()) return problem;
+    const auto choice = paymentChoice();
+    if(!choice.problem.empty() && !_user->is_online()) return checkoutReadiness(_user.get());
+    return paymentDetails(choice);
+} catch(...) {
+    return checkoutProblem("unknown", "We couldn't check the payment options. Try again later.");
 }
 //----------------------------------------------------------------
-Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) {
-    if (!_user) throw std::runtime_error("neroshop::User is not initialized");
+QVariantMap neroshop::UserManager::checkout(const QString& shipping_address, int payment_option, const QVariantList& reviewed) try {
+    const QVariantMap unknown{{"code", "unknown"}};
+    if(placing_order) return unknown;
+    // The sealed note allows two RSA-OAEP blocks, including all JSON punctuation.
+    constexpr int max_bytes = 2 * (NEROSHOP_RSA_DEFAULT_BITS / 8 - 42);
+    const auto note = shipping_address.toUtf8();
+    if(note.size() > max_bytes) return {{"code", "address"}};
+    const auto fields = QJsonDocument::fromJson(note).object();
+    for(const auto* field : {"name", "address", "city", "zip_code", "country"}) {
+        if(fields.value(field).toString().trimmed().isEmpty()) return {{"code", "address"}};
+    }
+    QScopedValueRollback<bool> guard(placing_order, true);
+    const auto problem = checkoutReadiness(_user.get());
+    if(!problem.isEmpty()) return problem;
+    const auto* cart = _user->get_cart();
+    if(!cart || cart->is_empty() || cart->get_owner_id() != _user->get_id()) return unknown;
+
+    std::map<std::string, CheckoutItem> seen;
+    for(const auto& row : reviewed) {
+        const auto item = row.toMap();
+        const auto key = item.value("key").toString().toStdString();
+        if(key.empty() || !seen.emplace(key, CheckoutItem{key, item.value("seller_id").toString().toStdString(),
+                item.value("currency").toString().toStdString(), item.value("quantity").toUInt(),
+                item.value("stock").toInt(), item.value("price").toDouble(), item.value("rate").toDouble(),
+                item.value("listing_uuid").toString().toStdString(), item.value("product_name").toString().toStdString()}).second)
+            return unknown;
+    }
+
+    Checkout attempt(experimental_escrow_enabled());
+    const auto option = static_cast<PaymentOption>(payment_option);
+    const auto choice = paymentChoice();
+    if(!choice.problem.empty()) return _user->is_online() ? paymentDetails(choice) : checkoutReadiness(_user.get());
+    if(!choice.allows(option) || (!attempt.escrow && option != PaymentOption::Finalize))
+        return checkoutProblem("payment", "This payment method is no longer available. Choose another one.");
+
+    const auto code = attempt.review(cart->get_items(), choice.listings, seen,
+        [](const std::string& currency) {
+            const QString code = QString::fromStdString(currency).toUpper();
+            return code == "XMR" ? 1.0 : CurrencyExchangeRatesProvider::instance()->getPrice("XMR", code);
+        },
+        [](const nlohmann::json& listing) {
+            const auto expiry = QDateTime::fromString(QString::fromStdString(listing.value("expiration_date", "")), Qt::ISODate);
+            return expiry.isValid() && expiry <= QDateTime::currentDateTimeUtc();
+        });
+    if(code == "unavailable") return {{"code", "unavailable"}, {"key", QString::fromStdString(attempt.expired_key)}};
+    if(code != "ok") {
+        QVariantList changes;
+        for(const auto& item : attempt.changes)
+            changes.append(QVariantMap{{"key", QString::fromStdString(item.key)}, {"quantity", item.stock},
+                {"currency", QString::fromStdString(item.currency)}, {"price", item.price}, {"rate", item.rate}});
+        return {{"code", QString::fromStdString(code)}, {"changes", changes}};
+    }
+
+    _user->create_order(note.toStdString(), option, choice.listings, &attempt);
+    refreshEscrows();
+    QVariantList sellers;
+    for(const auto& [seller, result] : attempt.sellers)
+        sellers.append(QVariantMap{{"seller_id", QString::fromStdString(seller)}, {"code", QString::fromStdString(result)}});
+    emit cartQuantityChanged();
+    return {{"code", QString::fromStdString(attempt.result())}, {"sellers", sellers}};
+} catch(...) {
+    // Do not pass exception text (which can include user input) to QML or the log.
+    return {{"code", "unknown"}};
+}
+//----------------------------------------------------------------
+Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_address, int payment_option) try {
+    if(placing_order) return "An order is already in progress.";
+    QScopedValueRollback<bool> guard(placing_order, true);
+    if(!_user || !_user->get_wallet() || !_user->get_wallet()->is_opened()) return "Open your wallet first.";
     if (_user->get_cart()->is_empty()) return "Your cart is empty.";
     const auto option = static_cast<PaymentOption>(payment_option);
     if (!experimental_escrow_enabled() && option != PaymentOption::Finalize)
@@ -744,6 +854,8 @@ Q_INVOKABLE QString neroshop::UserManager::createOrder(const QString& shipping_a
     refreshEscrows();
     emit cartQuantityChanged();
     return _user->get_cart()->is_empty() ? "" : "The order could not be placed completely. Look at your orders before you try again.";
+} catch(...) {
+    return "Check Orders before trying again.";
 }
 //----------------------------------------------------------------
 //----------------------------------------------------------------
@@ -835,6 +947,21 @@ int neroshop::UserManager::getReputation() const {
     return seller->get_reputation();
 }
 //----------------------------------------------------------------
+//----------------------------------------------------------------
+QVariantList neroshop::UserManager::getCartItems() const {
+    QVariantList rows;
+    if (!_user || !_user->get_cart()) return rows;
+    const auto* cart = _user->get_cart();
+    for (const auto& item : cart->get_items()) {
+        QVariantMap row;
+        row.insert("key", QString::fromStdString(item.key));
+        row.insert("name", QString::fromStdString(cart->get_listing_name(item.key)));
+        row.insert("quantity", item.quantity);
+        row.insert("seller_id", QString::fromStdString(item.seller_id));
+        rows.append(row);
+    }
+    return rows;
+}
 //----------------------------------------------------------------
 int neroshop::UserManager::getCartQuantity() const {
     if (!_user) throw std::runtime_error("neroshop::User is not initialized");

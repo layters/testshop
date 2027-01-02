@@ -1,4 +1,5 @@
 #include "listings_model.hpp"
+#include "image_loader.hpp"
 
 #include "../core/database/database.hpp"
 #include "../core/market/category.hpp"
@@ -21,6 +22,7 @@
 
 #include <cctype>
 #include <iterator>
+#include <limits>
 #include <algorithm>
 #include <cmath>
 
@@ -29,7 +31,6 @@ namespace neroshop {
 //-----------------------------------------------------------------------------
 
 static bool parseListing(const QString& key, const QByteArray& json, QVariantMap& listing) {
-    QVariantList product_images;
     QStringList product_categories;
     const std::string value = json.toStdString();
     try {
@@ -39,9 +40,14 @@ static bool parseListing(const QString& key, const QByteArray& json, QVariantMap
         listing.insert("key", key);
         listing.insert("listing_uuid", QString::fromStdString(value_obj["id"].get<std::string>()));
         listing.insert("seller_id", QString::fromStdString(value_obj["seller_id"].get<std::string>()));
-        listing.insert("quantity", value_obj["quantity"].get<int>());
+        const auto& stock = value_obj["quantity"];
+        if (!stock.is_number_unsigned() || stock.get<uint64_t>() > std::numeric_limits<int>::max()
+            || !value_obj["price"].is_number() || value_obj["price"].get<double>() < 0
+            || listing.value("seller_id").toString().isEmpty()) return false;
+        listing.insert("quantity", stock.get<int>());
         listing.insert("price", value_obj["price"].get<double>());
         listing.insert("currency", QString::fromStdString(value_obj["currency"].get<std::string>()));
+        if (listing.value("currency").toString().trimmed().isEmpty()) return false;
         listing.insert("condition", QString::fromStdString(value_obj["condition"].get<std::string>()));
         if(value_obj.contains("location") && value_obj["location"].is_string()) {
             listing.insert("location", QString::fromStdString(value_obj["location"].get<std::string>()));
@@ -123,18 +129,7 @@ static bool parseListing(const QString& key, const QByteArray& json, QVariantMap
         }
         // product images
         if (product_obj.contains("images") && product_obj["images"].is_array()) {
-            const auto& images_array = product_obj["images"];
-            for (const auto& image : images_array) {
-                if (image.contains("name") && image.contains("id")) {
-                    const auto& image_name = image["name"].get<std::string>();
-                    const auto& image_id = image["id"].get<int>();
-                    QVariantMap image_map;
-                    image_map.insert("name", QString::fromStdString(image_name));
-                    image_map.insert("id", image_id);
-                    product_images.append(image_map);
-                }
-            }
-            listing.insert("product_images", product_images);
+            listing.insert("product_images", ImageLoader::productImages(product_obj["images"]));
         }
         // product thumbnail
         if (product_obj.contains("thumbnail") && product_obj["thumbnail"].is_string()) {
@@ -386,6 +381,87 @@ bool ProductRatings::update(const QString& key, const QByteArray& value) {
 void ProductRatings::onLoaded(const QString& key, const QByteArray& value, bool lost) {
     if(!keys.contains(key)) return;
     if(lost ? entries.remove(key) : update(key, value)) emit ratingsChanged();
+}
+
+//-----------------------------------------------------------------------------
+
+static CartListingSessionCache<QVariantMap>& cartSessionCache() {
+    static CartListingSessionCache<QVariantMap> cache;
+    return cache;
+}
+
+CartListings::CartListings(QObject * parent)
+    : QObject(parent), loader(ListingsLoader::instance()) {
+    connect(this, &CartListings::sessionKeyChanged, this, &CartListings::syncKeys);
+    connect(this, &CartListings::keysChanged, this, &CartListings::syncKeys);
+    connect(loader.data(), &ListingsLoader::freshLoaded, this, &CartListings::onFreshLoaded, Qt::QueuedConnection);
+}
+
+CartListings::~CartListings() {
+    cancelTickets(tracker.activeTickets());
+}
+
+void CartListings::cancelTickets(const std::vector<uint64_t>& tickets) {
+    if (!loader) return;
+    for (uint64_t ticket : tickets) loader->cancelFresh(ticket);
+}
+
+void CartListings::request(const std::string& key) {
+    if (loader) tracker.registerTicket(key, loader->loadFresh(QString::fromStdString(key)));
+}
+
+void CartListings::syncKeys() {
+    auto& cache = cartSessionCache();
+    const auto session = sessionKey.toStdString();
+    const bool changed = tracker.sessionId() != session;
+    if (changed) {
+        cache.switchSession(session);
+        cancelTickets(tracker.resetSession(session));
+        entries.clear();
+        itemStates.clear();
+    }
+
+    std::vector<std::string> next;
+    if (!session.empty()) {
+        next.reserve(keys.size());
+        for (const auto& key : keys) next.push_back(key.toStdString());
+    }
+    const auto diff = tracker.syncKeys(next, [&cache](const std::string& key) { return cache.find(key); });
+    cancelTickets(diff.cancelTickets);
+    for (const auto& raw : diff.removed) {
+        const auto key = QString::fromStdString(raw);
+        entries.remove(key);
+        itemStates.remove(key);
+    }
+    for (const auto& raw : diff.toFetch) {
+        const auto key = QString::fromStdString(raw);
+        if (const auto* cached = cache.find(raw)) entries.insert(key, *cached);
+        itemStates.insert(key, QString::fromLatin1(cartListingStatusName(tracker.statusOf(raw))));
+        request(raw);
+    }
+    if (changed || !diff.removed.empty() || !diff.toFetch.empty()) emit listingsChanged();
+}
+
+void CartListings::refresh() {
+    for (const auto& key : tracker.retryKeys()) request(key);
+}
+
+void CartListings::onFreshLoaded(quint64 ticket, const QString& key, const QByteArray& value, bool lost) {
+    const auto raw = key.toStdString();
+    if (!tracker.accepts(ticket, raw)) return;
+
+    // "lost" is any daemon error. Even "Key not found" can mean a provider
+    // timed out. Neither that nor an empty or malformed reply proves removal.
+    QVariantMap listing;
+    const bool valid = !lost && !value.isEmpty() && parseListing(key, value, listing);
+    const auto expiry = QDateTime::fromString(listing.value("expiration_date").toString(), Qt::ISODate);
+    const bool expired = expiry.isValid() && expiry <= QDateTime::currentDateTimeUtc();
+    if (!tracker.onReply(ticket, raw, cartSessionCache(), valid ? &listing : nullptr, expired)) return;
+    const auto result = tracker.statusOf(raw);
+    if (result == CartListingStatus::Ready) entries.insert(key, listing);
+    if (result == CartListingStatus::Unavailable) entries.remove(key);
+    itemStates.insert(key, QString::fromLatin1(cartListingStatusName(result)));
+    emit listingsChanged();
 }
 
 //-----------------------------------------------------------------------------

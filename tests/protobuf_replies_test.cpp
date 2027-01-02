@@ -4,6 +4,7 @@
 #include "../version.hpp"
 #include <algorithm>
 #include <cassert>
+#include <filesystem>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -83,7 +84,7 @@ std::shared_ptr<TorManager> Node::get_tor_manager() const { return {}; }
 std::vector<Peer> Node::get_peers() const { return {}; }
 void Node::on_ping(const std::vector<uint8_t>&, const std::string&) {}
 void Node::on_map(const std::vector<uint8_t>&, const std::string&) {}
-bool Node::send_tor_reply(const std::string&, const std::vector<uint8_t>&) { return false; }
+bool Node::send_tor_reply(const std::weak_ptr<Socks5Client>&, const std::vector<uint8_t>&) { return false; }
 std::vector<std::shared_ptr<Node>> Node::find_node(const std::string&, int) const {
     return {std::make_shared<Node>("peer", 1)};
 }
@@ -93,6 +94,18 @@ static bool is_misplaced(const std::string&, const std::string&) {
     throw std::logic_error("unexpected local record");
 }
 
+// No photo providers or files in this fixture.
+bool Node::is_running() const { return true; }
+constexpr auto NEROSHOP_CATALOG_FOLDER_NAME = "listings";
+std::string get_default_database_path() { return {}; }
+namespace images {
+bool provider_address(const std::string&, uint16_t) { return false; }
+template<class... T> std::string dispatch(T&&...) { return {}; }
+}
+namespace rpc {
+std::vector<uint8_t> protobuf_process(const std::vector<uint8_t>&, Node&, bool,
+                                      const std::function<bool()>& = {});
+}
 #include "methods.inc"
 
 std::vector<uint8_t> encode(const DhtMessage& msg) {
@@ -101,7 +114,8 @@ std::vector<uint8_t> encode(const DhtMessage& msg) {
     return bytes;
 }
 
-void Node::send_query(const std::string&, uint16_t, const std::vector<uint8_t>& bytes) {
+std::weak_ptr<Socks5Client> Node::send_query(const std::string&, uint16_t, const std::vector<uint8_t>& bytes,
+        std::optional<std::chrono::steady_clock::time_point>, const std::function<bool()>&) {
     DhtMessage request;
     assert(request.ParseFromArray(bytes.data(), bytes.size()));
     request_tid = request.query().tid();
@@ -119,8 +133,15 @@ void Node::send_query(const std::string&, uint16_t, const std::vector<uint8_t>& 
     }
     last_reply = response;
     if (reticulum) handle_reticulum_message(response);
-    else handle_tor_message(response, "peer", 1, "connection");
+    else {
+        TorUploads uploads(1);
+        auto frame = std::make_shared<TorFrames::Frame>(response.size(),
+            std::make_shared<std::atomic_size_t>(0), std::make_shared<std::atomic_size_t>(0));
+        frame->bytes = response;
+        handle_tor_message(frame, "peer", 1, {}, uploads);
+    }
     matched = pending_requests.count(request_tid) == 0;
+    return {};
 }
 } // namespace neroshop
 
@@ -187,6 +208,8 @@ int main() {
     query->set_query("get");
     (*query->mutable_args())["key"] = "missing";
     expect_error(encode(msg), "abc", "Key not found");
+    query->set_query("get_image");
+    expect_error(encode(msg), "abc", get_dht_result_code_as_string(DhtResultCode::RetrieveFailed), true);
     query->set_query("clear");
     expect_error(encode(msg), "abc", "Remove failed", true);
     return failures != 0;
