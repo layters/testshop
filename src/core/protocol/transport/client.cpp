@@ -20,6 +20,7 @@ Client::Client() : sockfd(-1), socket_type(SocketType::Socket_TCP) {
 Client::Client(sockets::Handle sockfd, struct sockaddr_in client_addr) : socket_type(SocketType::Socket_TCP) {
     this->sockfd = sockfd;
     this->addr = client_addr;
+    accepted = true;
 }
 
 //-----------------------------------------------------------------------------
@@ -208,7 +209,7 @@ ssize_t Client::receive(std::vector<uint8_t>& message, int timeout_ms) {
         ssize_t recv_bytes = sockets::recv(sockfd, buffer.data(), buffer.size(), 0);
         if (recv_bytes <= 0) {
             if (recv_bytes < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-            neroshop::log_error("Client::receive: connection to server lost");
+            if (!accepted) neroshop::log_error("Client::receive: connection to server lost");
             connection_lost = true;
             break;
         }

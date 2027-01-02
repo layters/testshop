@@ -404,7 +404,7 @@ ApplicationWindow {
                         }
                         Connections {
                             target: Backend
-                            onNetworkStatusReady: {
+                            function onNetworkStatusReady(status) {
                                 networkMonitor.networkStatus = status
                                 peerCounterText.text = status.hasOwnProperty("connected_peers") ? status.connected_peers : 0
                             }
