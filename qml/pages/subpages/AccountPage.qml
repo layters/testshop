@@ -561,7 +561,7 @@ Page {
 
                                 Rectangle {
                                     Layout.preferredWidth: 56; Layout.preferredHeight: 56
-                                    color: favoriteRow.found ? "#ffffff" : NeroshopComponents.Style.surfaceAltColor
+                                    color: NeroshopComponents.Style.surfaceAltColor
                                     border.color: accountPage.dividerColor
                                     radius: 5
                                     Image {
