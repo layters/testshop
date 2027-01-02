@@ -310,7 +310,9 @@ assert len(tiles) == len(rows) and all(58 <= t.width() < 80 for t in tiles)
 assert not any(t.property("isBroken") for t in tiles)  # a missing photo is no warning
 assert sum(i.property("text") == "No photo" for i in page.items()) == 4
 images = [child for tile in tiles for child in tile.childItems() if child.property("asynchronous")]
-assert len(images) == len(rows) and sum(i.isVisible() for i in images) == 2
+# Orders use the plain image. The one for full listings stays hidden.
+assert sum(i.property("imageIndex") is None for i in images) == len(rows)
+assert [i.property("imageIndex") for i in images if i.isVisible()] == [None, None]
 changes = []
 for child in images:
     child.visibleChanged.connect(lambda: changes.append("visibility"))

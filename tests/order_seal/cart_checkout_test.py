@@ -30,7 +30,7 @@ namespace uuid {
 std::string generate() { static int next = 0; return "cart-" + std::to_string(++next); }
 }
 static nlohmann::json get_listing_object(const std::string& key) {
-    return {{"seller_id", "seller-" + key}, {"quantity", 10}};
+    return {{"seller_id", "seller-" + key}, {"quantity", 10u}};
 }
 class Backend {
 public:

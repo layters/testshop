@@ -136,11 +136,11 @@ inline int recv(Handle fd, void* data, size_t size, int flags) {
     return result(::recv(fd, static_cast<char*>(data), stream_size(size), flags));
 }
 
-inline int recv_nowait(Handle fd, void* data, size_t size) {
+inline int recv_nowait(Handle fd, void* data, size_t size, int flags = 0) {
     // Recheck under the peer lock in case select() saw a socket that was replaced.
     int ready = wait(fd, POLLIN, 0);
     if (ready == 0) errno = EAGAIN;
-    return ready > 0 ? sockets::recv(fd, data, size, 0) : -1;
+    return ready > 0 ? sockets::recv(fd, data, size, flags) : -1;
 }
 
 inline int write(Handle fd, const void* data, size_t size) { return sockets::send(fd, data, size, 0); }
@@ -198,9 +198,17 @@ inline int wait(Handle fd, short events, int timeout_ms) {
     return ::poll(&pfd, 1, timeout_ms);
 }
 
-inline ssize_t recv_nowait(Handle fd, void* data, size_t size) {
-    return ::recv(fd, data, size, MSG_DONTWAIT);
+inline ssize_t recv_nowait(Handle fd, void* data, size_t size, int flags = 0) {
+    return ::recv(fd, data, size, flags | MSG_DONTWAIT);
 }
 #endif
+
+inline bool selectable(Handle fd) {
+#ifdef _WIN32
+    return fd >= 0; // Winsock limits the number of entries, not the handle value.
+#else
+    return fd >= 0 && fd < FD_SETSIZE;
+#endif
+}
 
 } // namespace neroshop::sockets

@@ -6,6 +6,10 @@ Rectangle {
     id: root
     property string listingKey: ""
     property string imageName: ""
+    property var listing: null
+    property int imageIndex: 0
+    readonly property bool useListing: !!(listing && listing.key && listing.product_images &&
+                                          listing.product_images[imageIndex] && listing.product_images[imageIndex].name)
     property bool fallbackToThumbnail: true
     property string emptyText: qsTr("No photo")
     property string errorText: qsTr("Image unavailable")
@@ -20,8 +24,11 @@ Rectangle {
         : (listingKey && fallbackToThumbnail && imageName !== "thumbnail.jpg" && !fallbackFailed
             ? "image://listing?id=%1&image_id=thumbnail.jpg".arg(listingKey) : "")
     // Where a missing photo is normal, errorText equals emptyText and no warning is shown.
-    readonly property bool isBroken: !resolvedSource && (primaryFailed || fallbackFailed) && errorText !== emptyText
-    readonly property bool isLoading: resolvedSource.length > 0 && img.status === Image.Loading
+    readonly property bool isBroken: errorText !== emptyText && (useListing
+        ? photo.status === Image.Error : !resolvedSource && (primaryFailed || fallbackFailed))
+    readonly property bool isLoading: useListing ? photo.status === Image.Loading
+        : resolvedSource.length > 0 && img.status === Image.Loading
+    function reload(manual) { if (useListing) photo.reload(manual) }
     onPrimarySourceChanged: {
         primaryFailed = false
         fallbackFailed = false
@@ -32,11 +39,20 @@ Rectangle {
     radius: 5
     clip: true
 
+    NeroshopComponents.ListingImage {
+        id: photo
+        anchors.fill: parent
+        anchors.margins: root.imagePadding
+        listing: root.useListing ? root.listing : null
+        imageIndex: root.imageIndex
+        showPlaceholder: false
+        visible: root.useListing
+    }
     Image {
         id: img
         anchors.fill: parent
         anchors.margins: root.imagePadding
-        source: root.resolvedSource
+        source: root.useListing ? "" : root.resolvedSource
         fillMode: Image.PreserveAspectFit
         mipmap: true
         asynchronous: true
@@ -52,7 +68,7 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.max(0, parent.width - (root.compact ? 6 : 16))
         spacing: root.compact ? 3 : 8
-        visible: !(root.resolvedSource && img.status === Image.Ready)
+        visible: root.useListing ? photo.status !== Image.Ready : !(root.resolvedSource && img.status === Image.Ready)
         Rectangle {
             visible: !root.isLoading && !root.isBroken
             anchors.horizontalCenter: parent.horizontalCenter
