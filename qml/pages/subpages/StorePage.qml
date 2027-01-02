@@ -860,7 +860,7 @@ Page {
                             hoverEnabled: true
                             background: Rectangle {
                                 radius: 5
-                                color: parent.hovered ? sellerHub.primaryHoverColor : NeroshopComponents.Style.neroshopPurpleColor
+                                color: parent.down ? "#445f12" : parent.hovered ? "#58751c" : "#506d13"
                                 border.color: parent.visualFocus ? sellerHub.focusColor : "transparent"
                                 border.width: 2
                             }
