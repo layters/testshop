@@ -435,7 +435,7 @@ QVariantList neroshop::UserManager::getOrders() const {
                    || *qty < 1 || *qty > Cart::get_max_quantity()) continue;
                 const auto& id = key->get_ref<const std::string&>();
                 if(id.empty() || id.size() > 128) continue;
-                QVariantMap row{{"key", QString::fromStdString(id)}, {"quantity", qty->get<int>()}};
+                QVariantMap row{{"key", QString::fromStdString(id)}, {"listing_key", QString::fromStdString(id)}, {"quantity", qty->get<int>()}};
                 if(item.contains("seller_id") && item["seller_id"] != seller_id) {
                     items.append(row);
                     continue;
@@ -666,6 +666,18 @@ bool neroshop::UserManager::confirmOrder(const QString& order_id) {
     const std::string id = order_id.toStdString(), user_id = _user->get_id();
     db::Sqlite3 * database = neroshop::get_client_database();
     return confirm_order(database, id, user_id) && confirmed_orders(database->get_handle(), user_id).count(id);
+}
+//----------------------------------------------------------------
+QVariantMap neroshop::UserManager::getSaleStatuses() const {
+    QVariantMap statuses;
+    if (!_user) return statuses;
+    for (const auto& [order_ref, status] : sale_statuses(neroshop::get_client_database()->get_handle(), _user->get_id()))
+        statuses.insert(QString::fromStdString(order_ref), QString::fromStdString(status));
+    return statuses;
+}
+//----------------------------------------------------------------
+bool neroshop::UserManager::setSaleStatus(const QString& order_ref, const QString& status) {
+    return _user && set_sale_status(neroshop::get_client_database(), _user->get_id(), order_ref.toStdString(), status.toStdString());
 }
 //----------------------------------------------------------------
 QString neroshop::UserManager::escrowAccept(const QString& order_id) {

@@ -3,7 +3,7 @@ import QtQuick.Controls 2.12
 
 Button {
     id: control
-    readonly property color ink: Style.darkTheme ? "#f7f7fb" : "#21212b"
+    property color ink: Style.darkTheme ? "#f7f7fb" : "#21212b"
     property bool compact: false
     property bool danger: false
     hoverEnabled: true
