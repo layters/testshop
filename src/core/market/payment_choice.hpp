@@ -33,6 +33,7 @@ struct PaymentChoice {
     OrderListings listings; // the exact records checked for this purchase
     std::map<PaymentOption, std::string> refused; // the options that are not possible, and why
     std::string problem;                          // set if no order can be placed at all
+    bool missing_listing = false; // a missing reply does not prove a listing was removed
     bool allows(PaymentOption option) const {
         return problem.empty() && option >= PaymentOption::Escrow && option <= PaymentOption::Finalize && !refused.count(option);
     }
@@ -50,6 +51,7 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
     if(!has_arbiter) choice.refused[PaymentOption::Escrow] = "no arbiter is configured";
     for(const auto& [seller_id, listing] : cart) try {
         if(!listing.is_object() || listing.value("metadata", "") != "listing") {
+            choice.missing_listing = true;
             choice.problem = "A listing in your cart could not be loaded. Try again later.";
             return choice;
         }
@@ -61,7 +63,6 @@ inline PaymentChoice payment_choice(const std::vector<CartListing>& cart, const 
             choice.problem = "A listing in your cart has no price. Remove it from your cart.";
             return choice;
         }
-        // Each seller gets one order, and create_order adds up its prices as if they were in one currency
         const auto currency = listing.at("currency").get<std::string>();
         if(currencies.emplace(seller_id, currency).first->second != currency) {
             choice.problem = "Your cart has products of one seller in different currencies. Order them one after the other.";

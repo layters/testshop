@@ -21,6 +21,7 @@ enum class CartError {
     ItemQuantitySurpassed,
     ItemQuantityNotSpecified,
     SellerAddOwnItem,
+    StockUnknown, // The listing could not be read
 };
 
 struct CartItem {
@@ -34,7 +35,7 @@ public:
     Cart();
     ~Cart();
     CartError add(const std::string& user_id, const std::string& listing_key, int quantity = 1);
-    void remove(const std::string& user_id, const std::string& listing_key, int quantity = 1);
+    bool remove(const std::string& user_id, const std::string& listing_key, int quantity = 1);
 
     void remove(const std::string& listing_key); // the whole row
     void empty(); // remove all items from cart
@@ -65,6 +66,8 @@ public:
 	neroshop::Product * get_item(unsigned int index) const; //unsigned int get_id() const;//static std::string get_file();
 	std::vector<std::shared_ptr<neroshop::Product>> get_contents_list() const;
     // getters - user
+    const std::vector<CartItem>& get_items() const { return contents; }
+    std::string get_listing_name(const std::string& key) const;
     std::string get_id() const;
 	std::string get_owner_id() const; // returns the id of the user who owns this cart
 	static unsigned int get_owner_id(unsigned int cart_id); // returns the id of the user who owns this cart	
@@ -84,6 +87,7 @@ private:
     std::string id;
     std::string owner_id;
     std::vector<CartItem> contents;
+    std::map<std::string, std::string> listing_names;
     static unsigned int max_items; // cart can only hold up to 10 unique items
     static unsigned int max_quantity; // the max quantity each item can add up to is 100, so 10 unique items can each have a quantity of 10, making the total quantity 100
     void load(const std::string& user_id); // loads cart data from database to memory (called on user login)

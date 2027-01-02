@@ -25,3 +25,7 @@ target_include_directories(order_inbox_test PRIVATE ${ROOT}/src ${ROOT}/external
 target_compile_definitions(order_inbox_test PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(order_inbox_test PRIVATE OpenSSL::Crypto)
 add_test(NAME order_inbox COMMAND order_inbox_test)
+
+add_executable(checkout_test checkout_test.cpp)
+target_include_directories(checkout_test PRIVATE ${ROOT}/src ${ROOT}/external/json/single_include)
+add_test(NAME checkout COMMAND checkout_test)

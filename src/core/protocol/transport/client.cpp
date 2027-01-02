@@ -36,7 +36,7 @@ Client::~Client() {
 //-----------------------------------------------------------------------------
 
 void Client::create() {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32) || defined(__APPLE__)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     if(sockfd > 0) return; // socket must be -1 before a new one can be created (if socket is not null then it means it was never closed)
 	sockfd = sockets::socket(AF_INET, (socket_type == SocketType::Socket_UDP) ? SOCK_DGRAM : SOCK_STREAM, 0);
 	if(sockfd < 0) {
@@ -124,7 +124,7 @@ bool Client::connect(uint16_t port, std::string address) {
 //-----------------------------------------------------------------------------
 
 void Client::write(const std::string& text) {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32) || defined(__APPLE__)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
 	ssize_t write_result = sockets::write(sockfd, text.c_str(), text.length());
 	if(write_result < 0) { // -1 = error
 		std::cerr << "Could not write to server" << std::endl;
@@ -136,7 +136,7 @@ void Client::write(const std::string& text) {
 
 std::string Client::read()
 {
-    #if (defined(__gnu_linux__) || defined(_WIN32)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
+    #if (defined(__gnu_linux__) || defined(_WIN32) || defined(__APPLE__)) && defined(NEROSHOP_USE_SYSTEM_SOCKETS)
     char buffer[1024];
 	memset(buffer, 0, 1024); // clear buffer (fills buffer with 0's) before reading into buffer//bzero(buffer, 1024); // bzero is deprecated
 	ssize_t read_result = sockets::read(sockfd, buffer, 1023);
@@ -383,6 +383,9 @@ void Client::clear(std::vector<uint8_t>& reply) {
 
 void Client::close() {
 	sockets::close(sockfd);
+    #ifdef __APPLE__
+    sockfd = -1; // A later create() must open a fresh socket after a failed connect().
+    #endif
 }
 
 //-----------------------------------------------------------------------------

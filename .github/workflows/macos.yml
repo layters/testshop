@@ -1,0 +1,135 @@
+name: macos
+
+# Apple Silicon, signed ad hoc. The zip is a workflow artifact.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  TOR_VERSION: 16.0.4
+  TOR_SHA256: cad68d130daeaa24a10a6dd3c42174f5c20cbc0a91e84a9e0a88422fafebf0c8 # sha256sums-signed-build.txt
+  UNBOUND_VERSION: 1.26.3
+  UNBOUND_SHA256: 9a5d920d9bfbfda561a9e14fad286f3d76906d037c5a152c75c895539da5df04 # Homebrew unbound source
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  MACOSX_DEPLOYMENT_TARGET: '15.0'
+  CMAKE_BUILD_PARALLEL_LEVEL: 3
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          brew install -q cmake boost openssl@3 expat zeromq libsodium hidapi libusb protobuf qt@5
+          prefix=$(brew --prefix)
+          ssl=$(brew --prefix openssl@3)
+          {
+            echo "OPENSSL_ROOT_DIR=$ssl"
+            echo "CPATH=$ssl/include:$prefix/include"
+            echo "LIBRARY_PATH=$ssl/lib:$prefix/lib"
+            echo "QT=$(brew --prefix qt@5)"
+          } >> "$GITHUB_ENV"
+          git submodule update --init --recursive --depth 1 external/monero-cpp
+          git submodule status --recursive external/monero-cpp > dependencies.txt
+          brew list --versions boost openssl@3 expat >> dependencies.txt
+      - uses: actions/cache/restore@v4
+        id: monero
+        with:
+          path: |
+            external/monero-cpp/external/monero-project/build
+            ~/unbound
+          key: macos-15-arm64-${{ env.UNBOUND_SHA256 }}-${{ hashFiles('dependencies.txt') }}
+      - name: Static libunbound with OpenSSL 3
+        if: steps.monero.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 --max-time 180 -o unbound.tar.gz \
+            "https://nlnetlabs.nl/downloads/unbound/unbound-$UNBOUND_VERSION.tar.gz"
+          echo "$UNBOUND_SHA256  unbound.tar.gz" | shasum -a 256 -c -
+          tar xzf unbound.tar.gz
+          cd "unbound-$UNBOUND_VERSION"
+          ./configure --prefix="$HOME/unbound" --with-ssl="$OPENSSL_ROOT_DIR" \
+            --with-libexpat="$(brew --prefix expat)" --with-libunbound-only \
+            --with-libevent=no --enable-static --disable-shared --with-pic
+          make -j3
+          make install
+          test -s "$HOME/unbound/lib/libunbound.a"
+      - name: Monero libraries
+        if: steps.monero.outputs.cache-hit != 'true'
+        working-directory: external/monero-cpp/external/monero-project
+        run: |
+          cmake -S . -B build/release -DSTATIC=ON -DARCH=armv8-a -DBUILD_64=ON \
+            -DCMAKE_BUILD_TYPE=Release -DUSE_DEVICE_TREZOR=OFF -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+            -DUNBOUND_ROOT="$HOME/unbound" -DCMAKE_PREFIX_PATH="$HOME/unbound"
+          cmake --build build/release --target wallet cryptonote_protocol
+      - uses: actions/cache/save@v4
+        if: steps.monero.outputs.cache-hit != 'true'
+        with:
+          path: |
+            external/monero-cpp/external/monero-project/build
+            ~/unbound
+          key: ${{ steps.monero.outputs.cache-primary-key }}
+      - name: External libraries
+        run: |
+          mkdir -p build/pb
+          protoc -I proto --cpp_out=build/pb proto/message.proto
+          cmake -S external -B cmake-build-external -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17
+          cmake --build cmake-build-external --target monero-cpp qrcodegen sqlite3 lua fmt
+      - name: neroshop
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
+            -DCMAKE_PREFIX_PATH="$QT;$HOME/unbound" -DUNBOUND_ROOT="$HOME/unbound"
+          cmake --build build --target neroshop neroshopd
+      - name: Package
+        working-directory: build
+        run: |
+          app=neroshop.app/Contents
+          mkdir -p "$app/Resources/licenses" "$app/PlugIns/imageformats" icon.iconset
+          for s in 16 32 128 256; do
+            sips -z "$s" "$s" ../assets/neroshop.png --out "icon.iconset/icon_${s}x$s.png"
+          done
+          iconutil -c icns icon.iconset -o "$app/Resources/neroshop.icns"
+          cp neroshopd "$app/MacOS/"
+          cp ../LICENSE "$app/Resources/licenses/"
+          # macdeployqt misses the SVG image reader used by the logo.
+          images=$app/PlugIns/imageformats
+          cp "$QT/plugins/imageformats/"libq{svg,jpeg}.dylib "$images/"
+          "$QT/bin/macdeployqt" neroshop.app -qmldir=../qml -executable="$app/MacOS/neroshopd" \
+            -executable="$images/libqsvg.dylib" -executable="$images/libqjpeg.dylib"
+          test -s "$images/libqsvg.dylib"
+          test -s "$images/libqjpeg.dylib"
+
+          curl -fsSL --retry 3 --max-time 180 -o tor.tar.gz \
+            "https://archive.torproject.org/tor-package-archive/torbrowser/$TOR_VERSION/tor-expert-bundle-macos-aarch64-$TOR_VERSION.tar.gz"
+          echo "$TOR_SHA256  tor.tar.gz" | shasum -a 256 -c -
+          mkdir torx "$app/MacOS/tor"
+          tar xzf tor.tar.gz -C torx
+          cp torx/tor/tor torx/tor/libevent*.dylib "$app/MacOS/tor/"
+          cp torx/docs/*.txt "$app/Resources/licenses/"
+          /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string $MACOSX_DEPLOYMENT_TARGET" "$app/Info.plist"
+          python3 ../packaging/macos/relocate.py
+
+          # install_name_tool invalidates signatures. Sign inside out.
+          find neroshop.app -type f -name '*.dylib' -exec codesign --force --sign - {} +
+          codesign --force --sign - "$app/MacOS/tor/tor" "$app/MacOS/neroshopd"
+          codesign --force --deep --sign - neroshop.app
+          codesign --verify --deep --strict neroshop.app
+          env -i "$app/MacOS/tor/tor" --version
+          ditto -c -k --keepParent neroshop.app neroshop-macos-arm64.zip
+          shasum -a 256 neroshop-macos-arm64.zip | tee neroshop-macos-arm64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: error
+          name: neroshop-macos-arm64
+          path: build/neroshop-macos-arm64.zip*

@@ -185,7 +185,7 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
-        #ifdef _WIN32
+        #if defined(_WIN32) || defined(__APPLE__)
         // Probe the address that run_tor() will bind. A wildcard bind can succeed while loopback is taken.
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         #else
@@ -207,8 +207,21 @@ uint16_t Socks5Client::reserve_available_port(uint16_t start_port) {
 
 //-----------------------------------------------------------------------------
 
+// During image discovery and transfer the IPC client may leave at any point.
+void Socks5Client::wait_io(short events, int timeout_ms, const std::function<bool()>& stop) {
+    using namespace std::chrono;
+    const auto end = steady_clock::now() + milliseconds(timeout_ms);
+    while (steady_clock::now() < end) {
+        if (stop && stop()) throw std::runtime_error("Tor request cancelled");
+        const int ready = sockets::wait(sockfd_, events, stop ? 50 : timeout_ms);
+        if (ready > 0) return;
+        if (ready < 0 && errno != EINTR) break;
+    }
+    throw std::runtime_error("Tor I/O timeout or error");
+}
+
 // Connect to SOCKS5 proxy and then to dest_host:dest_port via Tor
-void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
+void Socks5Client::connect(const char* dest_host, uint16_t dest_port, const std::function<bool()>& stop) {
     if (strlen(dest_host) > MAX_DOMAIN_LEN) {
         throw std::runtime_error("Destination host too long");
     }
@@ -243,11 +256,7 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
         }
         
         // Poll for connect completion
-        int rv = sockets::wait(sockfd_, POLLOUT, CONNECT_TIMEOUT_MS);
-        if (rv <= 0) {
-            throw std::runtime_error("Connect timeout or error");
-        }
-        
+        wait_io(POLLOUT, CONNECT_TIMEOUT_MS, stop);
         int err;
         socklen_t len = sizeof(err);
         sockets::getsockopt(sockfd_, SOL_SOCKET, SO_ERROR, &err, &len);
@@ -266,12 +275,12 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
 
     // === PHASE 1: Greeting ===
     unsigned char greeting[4] = {0x05, 0x02, 0x00, 0x02}; // no auth, or username and password
-    if (send_all(greeting, 4, 0, IO_TIMEOUT_MS) != 4) {
+    if (send_all(greeting, 4, 0, IO_TIMEOUT_MS, stop) != 4) {
         throw std::runtime_error("SOCKS5 greeting send failed");
     }
 
     unsigned char method_reply[2] = {0x00, 0xFF};
-    if (recv_all(method_reply, 2, 0, IO_TIMEOUT_MS) != 2 || (method_reply[1] != 0x00 && method_reply[1] != 0x02)) {
+    if (recv_all(method_reply, 2, 0, IO_TIMEOUT_MS, stop) != 2 || (method_reply[1] != 0x00 && method_reply[1] != 0x02)) {
         throw std::runtime_error("SOCKS5 auth method rejected: " + std::to_string(method_reply[1]));
     }
 
@@ -287,8 +296,8 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
         auth += static_cast<char>(password.size());
         auth += password;
         unsigned char auth_reply[2] = {0x00, 0xFF};
-        if (send_all(auth.data(), auth.size(), 0, IO_TIMEOUT_MS) != static_cast<ssize_t>(auth.size())
-            || recv_all(auth_reply, 2, 0, IO_TIMEOUT_MS) != 2 || auth_reply[1] != 0x00) {
+        if (send_all(auth.data(), auth.size(), 0, IO_TIMEOUT_MS, stop) != static_cast<ssize_t>(auth.size())
+            || recv_all(auth_reply, 2, 0, IO_TIMEOUT_MS, stop) != 2 || auth_reply[1] != 0x00) {
             throw std::runtime_error("SOCKS5 authentication failed");
         }
     }
@@ -303,13 +312,13 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
     uint16_t net_port = htons(dest_port);
     std::memcpy(req.data() + 5 + host_len, &net_port, 2);
 
-    if (send_all(req.data(), req_len, 0, IO_TIMEOUT_MS) != static_cast<ssize_t>(req_len)) {
+    if (send_all(req.data(), req_len, 0, IO_TIMEOUT_MS, stop) != static_cast<ssize_t>(req_len)) {
         throw std::runtime_error("SOCKS5 connect request send failed");
     }
 
     // === PHASE 3: CONNECT reply (dynamic length) ===
     unsigned char header[4];
-    if (recv_all(header, 4, 0, IO_TIMEOUT_MS) != 4) {
+    if (recv_all(header, 4, 0, IO_TIMEOUT_MS, stop) != 4) {
         throw std::runtime_error("SOCKS5 connect failed: no answer in time");
     }
     if (header[0] != 0x05 || header[1] != 0x00) {
@@ -321,7 +330,7 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
         case 0x01: remaining_bytes = 6; break;  // IPv4 + port
         case 0x03: {
             unsigned char len_byte[1];
-            recv_all(len_byte, 1, 0, IO_TIMEOUT_MS);
+            if (recv_all(len_byte, 1, 0, IO_TIMEOUT_MS, stop) != 1) throw std::runtime_error("Short SOCKS5 address");
             remaining_bytes = 2 + len_byte[0];  // port + domain
             break;
         }
@@ -330,7 +339,8 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
     }
     
     std::vector<unsigned char> bind_addr(remaining_bytes);
-    recv_all(bind_addr.data(), remaining_bytes, 0, IO_TIMEOUT_MS);
+    if (recv_all(bind_addr.data(), remaining_bytes, 0, IO_TIMEOUT_MS, stop) != static_cast<ssize_t>(remaining_bytes))
+        throw std::runtime_error("Short SOCKS5 reply");
 
     connected_.store(true);
     log_info("SOCKS5 connected to {}:{}", dest_host, dest_port);
@@ -339,11 +349,19 @@ void Socks5Client::connect(const char* dest_host, uint16_t dest_port) {
 //-----------------------------------------------------------------------------
 
 // Send data through Tor SOCKS5 connection
-ssize_t Socks5Client::send(const void* buf, size_t len, int flags) {
+ssize_t Socks5Client::send(const void* buf, size_t len, int flags, const std::function<bool()>& stop) {
+    std::unique_lock<std::timed_mutex> lock(writer, std::defer_lock);
+    if (!stop) lock.lock();
+    else while (!lock.try_lock_for(std::chrono::milliseconds(50))) {
+        if (stop()) throw std::runtime_error("Tor request cancelled");
+    }
     if (!connected_.load()) throw std::runtime_error("Not connected");
+    // Only cancel before starting a frame. A partial write would desynchronise the stream.
+    if (stop) wait_io(POLLOUT, IO_TIMEOUT_MS, stop);
     ssize_t rv = send_all(buf, len, flags, IO_TIMEOUT_MS);
-    if (rv < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+    if (rv != static_cast<ssize_t>(len)) {
         connected_.store(false);
+        ::shutdown(sockfd_, SHUT_RDWR);
         throw std::runtime_error("Connection closed by peer");
     }
     return rv;
@@ -351,7 +369,7 @@ ssize_t Socks5Client::send(const void* buf, size_t len, int flags) {
 
 //-----------------------------------------------------------------------------
 
-ssize_t Socks5Client::send_all(const void* buf, size_t len, int flags, int timeout_ms) {
+ssize_t Socks5Client::send_all(const void* buf, size_t len, int flags, int timeout_ms, const std::function<bool()>& stop) {
     if (sockfd_ == -1) return -1;
     
     size_t sent = 0;
@@ -359,6 +377,7 @@ ssize_t Socks5Client::send_all(const void* buf, size_t len, int flags, int timeo
     
     while (sent < len) {
         set_socket_timeout(timeout_ms);
+        if (stop) wait_io(POLLOUT, timeout_ms, stop);
         ssize_t rv = sockets::send(sockfd_, ptr + sent, len - sent, flags);
         if (rv <= 0) return rv;
         sent += rv;
@@ -381,7 +400,7 @@ ssize_t Socks5Client::recv(void* buf, size_t len, int flags) {
 
 //-----------------------------------------------------------------------------
 
-ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms) {
+ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms, const std::function<bool()>& stop) {
     if (sockfd_ == -1) return -1;
     
     size_t received = 0;
@@ -389,6 +408,7 @@ ssize_t Socks5Client::recv_all(void* buf, size_t len, int flags, int timeout_ms)
     
     while (received < len) {
         set_socket_timeout(timeout_ms);
+        if (stop) wait_io(POLLIN, timeout_ms, stop);
         ssize_t rv = sockets::recv(sockfd_, ptr + received, len - received, flags);
         if (rv <= 0) return rv;
         received += rv;
@@ -412,6 +432,13 @@ void Socks5Client::close() {
         sockfd_ = -1;
         connected_.store(false);
     }
+}
+
+//-----------------------------------------------------------------------------
+
+void Socks5Client::retire() {
+    connected_.store(false);
+    ::shutdown(sockfd_, SHUT_RDWR);
 }
 
 //-----------------------------------------------------------------------------

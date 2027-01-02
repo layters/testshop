@@ -8,7 +8,7 @@
 #include <iostream>
 #include <string>
 #include <atomic>
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 #include <thread>
 #endif
 
@@ -69,7 +69,7 @@ private:
     std::string torrc_path;
     bool is_running = false;
     bool external_tor = false;
-    #ifdef _WIN32
+    #if defined(_WIN32) || defined(__APPLE__)
     std::thread tor_reader;
     #endif
     struct subprocess_s tor_proc;  // Store process handle

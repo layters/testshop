@@ -15,6 +15,7 @@
 #include "../tools/timestamp.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
+#include <cmath>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -60,14 +61,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
     }
     if (resp_msg.has_error()) {
         log_trace("Received error (get): {}", resp_msg.error().DebugString());
-        // Remove obsolete key from local storage
-        std::vector<uint8_t> response2;
-        client->remove(listing_key, response2);
-        neroshop::DhtMessage resp_msg2;
-        if (resp_msg2.ParseFromArray(response2.data(), static_cast<int>(response2.size()))) {
-            if(resp_msg2.has_response()) log_info("Removed key {}", listing_key);//log_trace("Received response (remove): {}", resp_msg2.response().DebugString());
-        }
-        return nlohmann::json(); // Key is lost or missing from DHT, return empty object
+        return nlohmann::json(); // The seller may just be offline, so keep the key
     } else if(resp_msg.has_response()) {
         log_trace("Received response (get): {}", resp_msg.response().DebugString());
     }
@@ -78,7 +72,7 @@ static nlohmann::json get_listing_object(const std::string& listing_key) {
         std::string value = data_map.at("value");
     #endif
         nlohmann::json value_obj = nlohmann::json::parse(value);
-        assert(value_obj.is_object());//std::cout << value_obj.dump(4) << "\n";
+        if(!value_obj.is_object() || !order_seal::is_shallow(value_obj, 16)) return nullptr;
         std::string metadata = value_obj["metadata"].get<std::string>();
         if (metadata != "listing") { std::cerr << "Invalid metadata. \"listing\" expected, got \"" << metadata << "\" instead\n"; return nlohmann::json(); }
         return value_obj;
@@ -150,13 +144,16 @@ static std::string get_seller_public_key(const std::string& seller_id, const ord
 ////////////////////
 // The key and value to put in the DHT: note encrypted for the seller, signed by the buyer.
 // Empty on failure, so that nothing is sent in plain text
-static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer, const order_seal::Verifier& verifier, bool check_total) {
+static std::pair<std::string, std::string> seal_order(const Order& order, const order_seal::Signer& signer, const order_seal::Verifier& verifier, bool check_total, Checkout* checkout) {
     auto data = Serializer::serialize(order);
     nlohmann::json value = nlohmann::json::parse(data.second, nullptr, false);
     std::string error = "malformed order";
     if(value.is_object() && !order.get_items().empty()) {
         const auto minimum = check_total ? minimum_order_total(order.get_payment_option()) : 0;
-        error = order_seal::seal(value, get_seller_public_key(order.get_items().front().seller_id, verifier), signer, minimum);
+        const auto seller = order.get_items().front().seller_id;
+        const auto public_key = get_seller_public_key(seller, verifier);
+        if(checkout && public_key.empty()) checkout->sellers.at(seller) = "seller";
+        error = order_seal::seal(value, public_key, signer, minimum);
     }
     if(!error.empty()) {
         neroshop::log_error("Order request failed (Reason: " + error + ")");
@@ -211,7 +208,7 @@ static std::string purchase_names(const Order& order, const std::unordered_map<s
     return names.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); // never throws, the order comes first
 }
 ////////////////////
-void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings) {
+void Order::create_order(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings, Checkout* checkout) {
     // Transition from Sqlite to DHT:
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
@@ -253,7 +250,7 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
                 ////neroshop::log_error("You cannot order items from different sellers in a single order");
                 // TODO: Switch to batch mode (create order in batches)
                 std::cout << "Order contains items from different sellers.\n\033[1;35mSwitching to batch mode\033[0m\n";
-                create_order_batch(cart, shipping_address, option, listings);
+                create_order_batch(cart, shipping_address, option, listings, checkout);
                 return;
             }
             
@@ -291,7 +288,13 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     // Convert price to Monero (XMR), each currency at its own rate
     double subtotal_monero = 0.00;
     for(const auto& [currency, amount] : subtotals) {
-        subtotal_monero += (currency == "XMR") ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
+        const double converted = checkout ? amount / checkout->rates.at(currency)
+            : (currency == "XMR") ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
+        if(converted <= 0.0 || !std::isfinite(subtotal_monero + converted)) {
+            neroshop::log_error("Cannot price this order in XMR. Check the price and exchange rate for " + currency);
+            return;
+        }
+        subtotal_monero += converted;
     }
     double discount_monero = 0.00, shipping_cost_monero = 0.00; // not implemented yet
     double total_monero = (subtotal_monero - discount_monero) + shipping_cost_monero;
@@ -321,12 +324,17 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
         notes, order_items
     };
 
-    auto data = seal_order(order, signer, verifier, !listings.empty());
+    auto data = seal_order(order, signer, verifier, !listings.empty(), checkout);
     if(data.first.empty()) return;
     std::string key = data.first;
     std::string value = data.second;
     
     if(!send_order(order, key, value, purchase_names(order, listing_cache))) return; // the cart stays as it is
+    if(checkout) {
+        checkout->sellers.at(first_seller_id) = "ok";
+        const_cast<neroshop::Cart&>(cart).empty();
+        return; // the page has the totals, no second exchange-rate lookup for the log
+    }
     //----------------------------------------------------------------------------
     // Print order message
     neroshop::log_info("Thank you for using neroshop.");
@@ -342,19 +350,25 @@ void Order::create_order(const neroshop::Cart& cart, const std::string& shipping
     std::string your_currency = preferred != json.end() && preferred->is_string() ? preferred->get<std::string>() : "USD";
     if(your_currency.empty() || !neroshop::Converter::is_supported_currency(your_currency)) your_currency = "USD"; // default //neroshop::Converter::from_xmr(neroshop::Converter::to_xmr(, currency), your_currency);
     neroshop::log_info("Sit tight as we notify the seller(s) about your order.");
-    auto from = Converter::get_currency_enum("XMR");
-    auto to = Converter::get_currency_enum(your_currency);
-    std::cout << "Subtotal: " << std::fixed << std::setprecision(12) << subtotal_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * subtotal_monero) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl; // (() ? : "")
-    if(discount_monero > 0) std::cout << "Discount: -" << std::fixed << std::setprecision(12) << discount_monero << " xmr" << std::fixed << std::setprecision(2) << " (-" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * discount_monero) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
-    std::cout << "Shipping: " << std::fixed << std::setprecision(12) << shipping_cost_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * shipping_cost_monero) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
-    std::cout << "Order total: " << std::fixed << std::setprecision(12) << total_monero << " xmr" << std::fixed << std::setprecision(2) << " (" << neroshop::Converter::get_currency_sign(your_currency) << (neroshop::Converter::get_price(from, to) * total_monero) << " " << neroshop::string_tools::upper(your_currency) << ")" <<  std::endl;
+    const double rate = your_currency == "XMR" ? 0.0 :
+        Converter::get_price(Converter::get_currency_enum("XMR"), Converter::get_currency_enum(your_currency));
+    const auto print_amount = [&](const char* label, double amount) {
+        std::cout << label << std::fixed << std::setprecision(12) << amount << " xmr";
+        if(rate > 0.0 && std::isfinite(rate * amount)) std::cout << " (" << std::setprecision(2) << Converter::get_currency_sign(your_currency)
+                                << rate * amount << " " << string_tools::upper(your_currency) << ")";
+        std::cout << std::endl;
+    };
+    print_amount("Subtotal: ", subtotal_monero);
+    if(discount_monero > 0) print_amount("Discount: ", -discount_monero);
+    print_amount("Shipping: ", shipping_cost_monero);
+    print_amount("Order total: ", total_monero);
     //std::cout << "Estimated delivery date: " << delivery_date_est << std::endl;    
 
     // Empty cart after completing order
     const_cast<neroshop::Cart&>(cart).empty();
 }
 ////////////////////
-void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings) {
+void Order::create_order_batch(const neroshop::Cart& cart, const std::string& shipping_address, PaymentOption option, const OrderListings& listings, Checkout* checkout) {
     if(cart.is_empty()) {
         neroshop::log_error("You are unable to place an order because your cart is empty");
         return;
@@ -427,7 +441,13 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         // Convert price to Monero (XMR), each currency at its own rate
         double subtotal_monero = 0.00;
         for(const auto& [currency, amount] : subtotals) {
-            subtotal_monero += (currency == "XMR") ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
+            const double converted = checkout ? amount / checkout->rates.at(currency)
+                : (currency == "XMR") ? amount : neroshop::Converter::convert_to_xmr(amount, currency);
+            if(converted <= 0.0 || !std::isfinite(subtotal_monero + converted)) {
+                neroshop::log_error("Cannot price this order in XMR. Check the price and exchange rate for " + currency);
+                return;
+            }
+            subtotal_monero += converted;
         }
         double discount_monero = 0.00, shipping_cost_monero = 0.00; // not implemented yet
         double total_monero = (subtotal_monero - discount_monero) + shipping_cost_monero;
@@ -463,7 +483,7 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
     std::vector<std::string> sent; // listing keys
     std::vector<std::pair<std::string, std::string>> sealed; // seal all of them before any is sent
     for (const auto& order : orders) {
-        sealed.push_back(seal_order(order, signer, verifier, !listings.empty()));
+        sealed.push_back(seal_order(order, signer, verifier, !listings.empty(), checkout));
         if(sealed.back().first.empty()) return;
     }
     std::size_t next = 0;
@@ -472,8 +492,15 @@ void Order::create_order_batch(const neroshop::Cart& cart, const std::string& sh
         std::string key = data.first;
         std::string value = data.second;
 
-        if(!send_order(order, key, value, purchase_names(order, listing_cache))) continue; // stays in the cart
+        try {
+            if(!send_order(order, key, value, purchase_names(order, listing_cache))) continue; // stays in the cart
+        } catch(...) {
+            // Stop sending, but still remove orders confirmed before this exception.
+            break;
+        }
+        if(checkout) checkout->sellers.at(order.get_items().front().seller_id) = "ok";
         for(const auto& item : order.get_items()) sent.push_back(item.key);
+        if(checkout) continue; // the page reports each seller separately
         //----------------------------------------------------------------------------
         // Print order message
         neroshop::log_info("Thank you for using neroshop.");

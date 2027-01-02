@@ -37,6 +37,7 @@ public:
         ItemQuantitySurpassed,
         ItemQuantityNotSpecified,
         SellerAddOwnItem,
+        StockUnknown,
     };
     Q_ENUM(CartError)
     

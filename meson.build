@@ -240,9 +240,9 @@ fmt_dep = declare_dependency(
 ######################################
 # qt5
 if get_option('NEROSHOP_BUILD_GUI')
-    qt5_modules = ['Qml', 'Quick', 'Gui', 'Concurrent']
+    qt5_modules = ['Qml', 'Quick', 'Gui', 'Network', 'Concurrent']
     qt5_widgets_arg = []
-    if host_machine.system() == 'linux'
+    if host_machine.system() in ['linux', 'darwin']
         qt5_modules += 'Widgets'
         qt5_widgets_arg += '-DNEROSHOP_USE_QT_WIDGETS'
     endif
@@ -255,7 +255,6 @@ if get_option('NEROSHOP_BUILD_GUI')
         'src/gui/currency_rate_provider.hpp',
         'src/gui/daemon_manager.hpp',
         'src/gui/enum_wrapper.hpp',
-        'src/gui/image_loader.hpp',
         'src/gui/listings_model.hpp',
         'src/gui/openalias_resolver.hpp',
         'src/gui/proxy_manager.hpp',
@@ -270,7 +269,6 @@ if get_option('NEROSHOP_BUILD_GUI')
         'src/gui/currency_rate_provider.cpp',
         'src/gui/daemon_manager.cpp',
         'src/gui/enum_wrapper.cpp',
-        'src/gui/image_loader.cpp',
         'src/gui/listings_model.cpp',
         'src/gui/proxy_manager.cpp',
         'src/gui/settings_manager.cpp',
@@ -347,6 +345,7 @@ neroshop_protocol_srcs = [
     neroshop_core_src_dir + '/protocol/p2p/serializer.cpp',
     neroshop_core_src_dir + '/protocol/rpc/json_rpc.cpp',
     neroshop_core_src_dir + '/protocol/rpc/msgpack.cpp',
+    neroshop_core_src_dir + '/protocol/rpc/protobuf.cpp',
     neroshop_core_src_dir + '/protocol/transport/client.cpp',
     neroshop_core_src_dir + '/protocol/transport/server.cpp'
 ]
@@ -364,7 +363,12 @@ neroshop_wallet_srcs = [
     neroshop_core_src_dir + '/wallet/monero/multisig_wallet.cpp'
 ]
 
+# Use the same generated message definitions as the CMake targets.
+neroshop_proto_src = files('build/pb/message.pb.cc')
+add_project_arguments('-DNEROSHOP_USE_PROTOBUF', language: 'cpp')
+
 neroshop_client_srcs = [
+    neroshop_proto_src,
     neroshop_crypto_srcs,
     neroshop_database_srcs,
     neroshop_market_srcs,
@@ -386,6 +390,7 @@ endif
 
 neroshop_daemon = 'neroshopd'
 neroshop_daemon_srcs = [
+    neroshop_proto_src,
     neroshop_daemon_src_dir + '/main.cpp',
     neroshop_crypto_srcs,
     neroshop_database_srcs,
@@ -396,13 +401,14 @@ neroshop_daemon_srcs = [
     neroshop_core_src_dir + '/protocol/p2p/routing_table.cpp',
     neroshop_core_src_dir + '/protocol/rpc/json_rpc.cpp',
     neroshop_core_src_dir + '/protocol/rpc/msgpack.cpp',
+    neroshop_core_src_dir + '/protocol/rpc/protobuf.cpp',
     neroshop_core_src_dir + '/protocol/transport/client.cpp',
     neroshop_core_src_dir + '/protocol/transport/server.cpp',
     neroshop_core_src_dir + '/tools/base64.cpp',
     neroshop_core_src_dir + '/tools/timestamp.cpp'
 ]
 executable(neroshop_daemon, neroshop_daemon_srcs,
-    include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, cxxopts_inc],
+    include_directories: [monero_inc, monero_cpp_inc, sqlite3_inc, json_inc, zlib_inc, i2pd_inc, fmt_inc, cxxopts_inc, include_directories('external/subprocess.h')],
     cpp_args: ['-DNEROSHOP_DEBUG', '-DNEROSHOP_USE_SYSTEM_SOCKETS'],
     link_args: cxx_flags,
     dependencies: [i2pd_dep, i2pd_daemon_dep, monero_cpp_dep, sqlite3_dep, monero_dep, zlib_dep, fmt_dep, pthread_dep, dl_dep, m_dep]

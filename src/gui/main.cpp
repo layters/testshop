@@ -147,7 +147,11 @@ int main(int argc, char *argv[])
     }
     // Create an instance of DaemonManager and expose it to QML
     DaemonManager * daemonManager = new DaemonManager(&engine);
+    #ifdef Q_OS_MACOS
+    daemonManager->startDaemonProcess();
+    #else
     daemonManager->startDaemonProcessDetached();
+    #endif
     engine.rootContext()->setContextProperty("DaemonManager", daemonManager);
     ProxyManager * proxyManager = new ProxyManager(&engine);
     engine.rootContext()->setContextProperty("ProxyManager", proxyManager);
@@ -195,6 +199,7 @@ int main(int argc, char *argv[])
     ////qmlRegisterType<TableModel>("neroshop.TableModel", 1, 0, "TableModel"); // Usage: import neroshop.TableModel  ...  TableModel { id: tableModel }
     // Register enums
     qmlRegisterType<ProductRatings>("neroshop.ListingsModel", 1, 0, "ProductRatings");
+    qmlRegisterType<CartListings>("neroshop.ListingsModel", 1, 0, "CartListings");
     qmlRegisterType<ListingsModel>("neroshop.ListingsModel", 1, 0, "ListingsModel");
     qmlRegisterType<SellerProfile>("neroshop.ListingsModel", 1, 0, "SellerProfile");
     qmlRegisterType<CatalogPageModel>("neroshop.ListingsModel", 1, 0, "CatalogPageModel");

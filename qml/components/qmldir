@@ -1,7 +1,19 @@
 singleton Style 1.0 Style.qml
+ActionButton 1.0 ActionButton.qml
+CartItemRow 1.0 CartItemRow.qml
+CartSummary 1.0 CartSummary.qml
+singleton CheckoutSession 1.0 CheckoutSession.qml
+CheckoutSummary 1.0 CheckoutSummary.qml
+ListingThumbnail 1.0 ListingThumbnail.qml
+NoticeBanner 1.0 NoticeBanner.qml
+PriceDisplay 1.0 PriceDisplay.qml
+ProductGallery 1.0 ProductGallery.qml
+QuantityStepper 1.0 QuantityStepper.qml
+SectionCard 1.0 SectionCard.qml
+StarRating 1.0 StarRating.qml
 EscrowButton 1.0 EscrowButton.qml
 EscrowPayment 1.0 EscrowPayment.qml
-ListingThumbnail 1.0 ListingThumbnail.qml
+ListingImage 1.0 ListingImage.qml
 OrderCard 1.0 OrderCard.qml
 OrderStepBar 1.0 OrderStepBar.qml
 OpenAliasDialog 1.0 OpenAliasDialog.qml

@@ -3,6 +3,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
 #endif
 
 #include <thread>
@@ -125,8 +127,21 @@ void TorManager::start_tor() {
         return; // Exit function without starting tor
     }
 
-    std::string tor_path = base_dir + "/tor";
     std::string program;
+    #ifdef __APPLE__
+    // Find the signed copy next to neroshopd, even when launched from another directory.
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string executable(size, '\0');
+    if (_NSGetExecutablePath(executable.data(), &size) != 0)
+        throw std::runtime_error("Cannot locate neroshopd");
+    program = (std::filesystem::canonical(executable.c_str()).parent_path() / "tor/tor").string();
+    if (!std::filesystem::exists(program) && std::filesystem::exists("/opt/homebrew/bin/tor"))
+        program = "/opt/homebrew/bin/tor";
+    if (!std::filesystem::exists(program))
+        throw std::runtime_error("Tor binary not found");
+    #else
+    std::string tor_path = base_dir + "/tor";
     #ifdef _WIN32
     // Prefer the verified bundle next to neroshopd.exe, independently of the working directory.
     wchar_t exe_path[32768];
@@ -134,7 +149,7 @@ void TorManager::start_tor() {
     if (length == 0 || length >= 32768) throw std::runtime_error("Cannot locate neroshopd.exe");
     program = (std::filesystem::path(exe_path).parent_path() / "tor" / "tor.exe").string();
     #else
-    // Linux/macOS: prefer system Tor
+    // Linux: prefer system Tor
     if (std::filesystem::exists("/usr/bin/tor")) {
         program = "/usr/bin/tor";
     } else if (std::filesystem::exists("/usr/local/bin/tor")) {
@@ -155,6 +170,7 @@ void TorManager::start_tor() {
             throw std::runtime_error("Tor binary not found");
         }
     }
+    #endif
     std::cout << "[TorManager]: Using Tor binary: " << program << "\n";
     tor_binary = program;
     
@@ -189,7 +205,14 @@ void TorManager::start_tor() {
         throw std::system_error(restore_error, "Cannot restore working directory");
     }
     #else
+    #ifdef __APPLE__
+    // Also cover shutdown during bootstrap, before the GUI can open an IPC session.
+    const auto owner = std::to_string(getpid());
+    const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(),
+                             "__OwningControllerProcess", owner.c_str(), nullptr};
+    #else
     const char* command[] = {tor_binary.c_str(), "-f", torrc_path.c_str(), nullptr};
+    #endif
     const int create_result = subprocess_create(command,
             subprocess_option_no_window | subprocess_option_enable_async |
             subprocess_option_combined_stdout_stderr, &tor_proc);
@@ -230,7 +253,7 @@ void TorManager::start_tor() {
             }
         }
     });
-    #ifdef _WIN32
+    #if defined(_WIN32) || defined(__APPLE__)
     tor_reader = std::move(progress_thread);
     #else
     progress_thread.detach();
@@ -252,7 +275,7 @@ void TorManager::stop_tor() {
     int exit_code;
     subprocess_join(&tor_proc, &exit_code);
     
-    #ifdef _WIN32
+    #if defined(_WIN32) || defined(__APPLE__)
     if (tor_reader.joinable()) tor_reader.join(); // Finish reading before closing stdout.
     #endif
     subprocess_destroy(&tor_proc);

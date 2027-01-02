@@ -205,6 +205,7 @@ public:
     //static bool is_valid_wownero_address(const std::string& address);
     static bool is_valid_openalias_address(const std::string& address);
     bool is_cryptonote_based() const;
+    bool session_connected() const { return node_connected && !cancel_payment; }
     bool session_synced() const { return ready && !cancel_payment; }
     // friends
     friend class Seller; // seller can access wallet private members
@@ -238,6 +239,7 @@ private:
         return {};
     }
 
+    std::atomic<bool> node_connected{false};
     std::atomic<bool> ready{false};
     std::atomic<bool> cancel_payment{false};
     PaymentResult payment_result = PaymentResult::NotSent;

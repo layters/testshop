@@ -7,12 +7,18 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 source = (root / "src/gui/user_manager.cpp").read_text()
 start = source.index("Q_INVOKABLE QString neroshop::UserManager::createOrder(")
-create_order = source[start:source.index("\n}", start) + 2]
+create_order = source[start:source.index("\n}", source.index("} catch(...)", start)) + 2]
 
 program = r'''
 #include "core/market/payment_choice.hpp"
 #define Q_INVOKABLE
 #define emit
+template<class T> struct QScopedValueRollback {
+    T& target;
+    T saved;
+    QScopedValueRollback(T& value, T next) : target(value), saved(value) { target = next; }
+    ~QScopedValueRollback() { target = saved; }
+};
 struct QString {
     std::string text;
     QString(const char* s) : text(s) {}
@@ -26,6 +32,8 @@ struct User {
     OrderListings listings;
     int placed = -1;
     bool verified_listings = false, refreshed = false;
+    User* get_wallet() { return this; }
+    bool is_opened() const { return true; }
     User* get_cart() { return this; }
     bool is_empty() const { return placed != -1; }
     void create_order(const std::string&, PaymentOption option, const OrderListings& checked) {
@@ -35,6 +43,7 @@ struct User {
 };
 struct UserManager {
     User* _user;
+    bool placing_order = false;
     void cartQuantityChanged() {}
     void refreshEscrows() { _user->refreshed = true; }
     QString createOrder(const QString&, int);

@@ -23,6 +23,7 @@
 
 #include <set>
 
+#include "cart_listing_state.hpp"
 #include "enum_wrapper.hpp"
 #include "value_loader.hpp"
 
@@ -71,6 +72,41 @@ private:
     QString listingUuid;
     QSet<QString> keys;
     QVariantMap entries;
+};
+
+// Revalidates each listing on entry while showing the last value for this session.
+class CartListings : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString sessionKey MEMBER sessionKey NOTIFY sessionKeyChanged)
+    Q_PROPERTY(QStringList keys MEMBER keys NOTIFY keysChanged)
+    Q_PROPERTY(QVariantMap listings READ listings NOTIFY listingsChanged)
+    Q_PROPERTY(QVariantMap states READ states NOTIFY listingsChanged)
+public:
+    explicit CartListings(QObject * parent = nullptr);
+    ~CartListings() override;
+
+    QVariantMap listings() const { return entries; }
+    QVariantMap states() const { return itemStates; }
+
+    Q_INVOKABLE void refresh();
+
+signals:
+    void sessionKeyChanged();
+    void keysChanged();
+    void listingsChanged();
+
+private:
+    void request(const std::string& key);
+    void syncKeys();
+    void cancelTickets(const std::vector<uint64_t>& tickets);
+    void onFreshLoaded(quint64 ticket, const QString& key, const QByteArray& value, bool lost);
+
+    QString sessionKey;
+    QStringList keys;
+    QPointer<ListingsLoader> loader;
+    CartListingTracker tracker;
+    QVariantMap entries;
+    QVariantMap itemStates;
 };
 
 // A list of listings that fills up while they are being loaded. The delegates get each listing as "modelData"

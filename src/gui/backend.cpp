@@ -1,6 +1,5 @@
 #include "backend.hpp"
 #include "product_photo.hpp"
-#include <QtConcurrent>
 
 #include <QClipboard>
 #include <QFile>

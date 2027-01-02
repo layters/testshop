@@ -17,6 +17,11 @@
 #include <QStandardPaths>
 #else
 #include "core/tools/device.hpp"
+#ifdef __APPLE__
+#include <pwd.h>
+#include <unistd.h>
+#include <stdexcept>
+#endif
 #endif
 
 // Network ports
@@ -93,6 +98,18 @@ inline constexpr int NEROSHOP_MAX_USERNAME_LENGTH = 30;
 
 namespace neroshop {
 
+#if defined(__APPLE__) && !defined(NEROSHOP_USE_QT)
+inline std::string mac_home_directory() {
+    const char* home = std::getenv("HOME");
+    if (home && *home == '/') return home;
+    struct passwd entry, *result = nullptr;
+    char buffer[16384];
+    if (getpwuid_r(geteuid(), &entry, buffer, sizeof(buffer), &result) == 0 && result && entry.pw_dir)
+        return entry.pw_dir;
+    throw std::runtime_error("Cannot find home directory");
+}
+#endif
+
 inline std::string get_default_config_path() {
     #if defined(NEROSHOP_USE_QT)
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation).toStdString(); // or (QStandardPaths::AppLocalDataLocation).toStdString();
@@ -106,7 +123,7 @@ inline std::string get_default_config_path() {
     return "/home/" + neroshop::device::get_user() + "/.config/neroshop"; // or "/etc/xdg/neroshop" or "/home/" + neroshop::device::get_user() + "/.local/share/neroshop";
     #endif
     #if defined(__APPLE__) && defined(__MACH__)
-    return "~/Library/Preferences/neroshop";
+    return mac_home_directory() + "/Library/Preferences/neroshop"; // same as QStandardPaths::AppConfigLocation in the GUI
     #endif
     #if defined(__ANDROID__)
     return "<APPROOT>/files/settings";
@@ -141,6 +158,9 @@ inline std::string get_default_wallet_path() {
     #endif
     #if defined(__linux__) && !defined(__ANDROID__)
     return "/home/" + neroshop::device::get_user() + "/neroshop/wallet";
+    #endif
+    #if defined(__APPLE__) && defined(__MACH__)
+    return mac_home_directory() + "/neroshop/wallet";
     #endif
     #endif
 }

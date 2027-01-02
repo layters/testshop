@@ -7,6 +7,11 @@
 #include <chrono>
 #include <thread>
 
+#ifdef Q_OS_MACOS
+#include <QDebug>
+#include <QTimer>
+#endif
+
 #include "../neroshop_config.hpp"
 #ifdef Q_OS_WIN
 #include "../core/tools/device.hpp"
@@ -18,9 +23,22 @@ neroshop::DaemonManager::DaemonManager(QObject *parent)
 {}
 
 neroshop::DaemonManager::~DaemonManager() {
+    #ifdef Q_OS_MACOS
+    const bool hadSession = m_daemonConnected;
+    #endif
     if(m_daemonConnected) {
         disconnect();
     }
+    #ifdef Q_OS_MACOS
+    // The daemon exits by itself after its last IPC session. Without one there is nothing to wait for.
+    if (daemonProcess.state() != QProcess::NotRunning && (!hadSession || !daemonProcess.waitForFinished(5000))) {
+        daemonProcess.terminate();
+        if (!daemonProcess.waitForFinished(2000)) {
+            daemonProcess.kill();
+            daemonProcess.waitForFinished(2000);
+        }
+    }
+    #endif
     #ifdef NEROSHOP_DEBUG    
     std::cout << "daemon manager deleted\n";
     #endif
@@ -30,6 +48,42 @@ qint64 neroshop::DaemonManager::pid(-1);
 
 void neroshop::DaemonManager::startDaemonProcess()
 {
+    #ifdef Q_OS_MACOS
+    if (m_daemonRunning) return;
+    const bool ours = !isDaemonRunningAlready();
+    if (ours) {
+        const QString dir = QCoreApplication::applicationDirPath();
+        daemonProcess.setWorkingDirectory(dir);
+        daemonProcess.setProcessChannelMode(QProcess::ForwardedChannels);
+        daemonProcess.start(dir + "/neroshopd", QStringList{});
+        if (!daemonProcess.waitForStarted()) {
+            qWarning() << daemonProcess.errorString();
+            return;
+        }
+    }
+    setDaemonRunning(true);
+
+    // Retry on the event loop. Closing the window also cancels retries during bootstrap.
+    auto *retry = new QTimer(this);
+    connect(retry, &QTimer::timeout, this, [this, retry, ours]() {
+        if (ours && daemonProcess.state() == QProcess::NotRunning) {
+            qWarning() << "neroshopd stopped before the window could connect to it";
+            retry->stop();
+            setDaemonRunning(false);
+            return;
+        }
+        if (!isDaemonServerBound()) return;
+        auto *client = Client::get_main_client();
+        if (!client->connect(NEROSHOP_IPC_DEFAULT_PORT, "127.0.0.1")) {
+            client->close();
+            client->create();
+            return;
+        }
+        retry->stop();
+        onConnectionSuccess();
+    });
+    retry->start(500);
+    #else
     // Check if the daemon is already running
     if (m_daemonRunning)
         return;
@@ -60,6 +114,7 @@ void neroshop::DaemonManager::startDaemonProcess()
     } else {
         // Failed to start the daemon process
     }
+    #endif
 }
 
 void neroshop::DaemonManager::startDaemonProcessDetached() {
@@ -251,7 +306,7 @@ bool neroshop::DaemonManager::isDaemonServerBound() {
 
     struct sockaddr_in serverAddress{};
     serverAddress.sin_family = AF_INET;
-    #ifdef Q_OS_WIN
+    #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     #else
     serverAddress.sin_addr.s_addr = INADDR_ANY;
