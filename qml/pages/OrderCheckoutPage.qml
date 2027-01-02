@@ -716,9 +716,12 @@ Page {
                         id: feedback
                         objectName: "checkoutFeedback"
                         width: parent.width
-                        tone: page.result === "changed" || page.result === "partial" || page.summary.issue === "loading" ? "warning" : "error"
+                        readonly property bool needsReview: page.option > 0 && !riskAccepted.checked
+                            && !page.result && !page.summary.issue && !retry
+                        tone: needsReview || page.result === "changed" || page.result === "partial" || page.summary.issue === "loading" ? "warning" : "error"
                         iconText: FontAwesome.circleExclamation
                         text: {
+                            if (needsReview) return qsTr("Review the payment risks before placing your order.")
                             if (page.result === "partial") {
                                 const statuses = page.outcomes.map(function(o) {
                                     const label = Backend.getDisplayNameByUserId(o.seller_id) || o.seller_id
@@ -735,10 +738,13 @@ Page {
                             return code ? page.reason(code) : ""
                         }
                         readonly property bool retry: !!(page.choice && page.choice.problem) || page.summary.issue === "unknown"
-                        actionText: retry ? qsTr("Retry") : page.result === "partial" || page.result === "unknown" ? qsTr("View orders") : ""
+                        actionText: needsReview ? qsTr("Review payment") : retry ? qsTr("Retry") : page.result === "partial" || page.result === "unknown" ? qsTr("View orders") : ""
                         actionVariant: "secondary"
                         onActionClicked: {
-                            if (retry) {
+                            if (needsReview) {
+                                riskAccepted.forceActiveFocus()
+                                scroll.reveal(riskAccepted)
+                            } else if (retry) {
                                 page.refresh()
                                 listings.refresh()
                             } else {

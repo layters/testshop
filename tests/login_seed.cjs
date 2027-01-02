@@ -12,7 +12,7 @@ const ctx = vm.createContext({
     Enum, seedInput, enabled: true, Wallet: {}, User: {},
     walletRestoreStack: {currentIndex: 1}, walletRestoreHeightField: {text: ''},
     Backend: {loginWithMnemonic: () => result}, messageBox: {open() {}}, qsTr: s => s,
-    syncDelayTimer: {start() {}}, pageStack: {pushPage() {}}, StackView: {}, console: {log() {}}
+    syncDelayTimer: {restart() {}}, pageStack: {pushPage() {}}, StackView: {}, console: {log() {}}
 })
 const submit = vm.runInContext('(() => ' + activate + ')', ctx)
 for (const [name, code] of Object.entries(Enum.LoginError)) {

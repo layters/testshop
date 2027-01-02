@@ -90,11 +90,14 @@ Control {
                             C.ListingThumbnail {
                                 Layout.preferredWidth: root.compact ? 39 : 52
                                 Layout.preferredHeight: Layout.preferredWidth
+                                emptyText: ""
+                                Accessible.name: !line.item.image ? qsTr("No photo") : ""
                                 errorText: qsTr("—")
                                 compact: true
                                 listingKey: line.item.key
                                 listing: line.item.listing
                                 imageName: line.item.image
+                                fallbackToThumbnail: Boolean(line.item.image)
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
